@@ -4,7 +4,7 @@
 | --- | --- |
 | `hyprdesk status` | What the session looks like to hyprdesk |
 | `hyprdesk doctor` | Missing dependencies, duplicated autostart entries, what a missing program turns off |
-| `journalctl --user -u hyprdesk -n 50` | The daemon's last messages |
+| `hyprdesk logs -n 50` | The daemon's last messages |
 | `hyprdesk check [file]` | Whether a Lua configuration is valid, without touching the running daemon |
 | `hyprdesk keys` | Every active shortcut with the line that defines it |
 
@@ -22,12 +22,13 @@ failed step and its full output. Fix the cause, then run the installer again.
 the installer cannot reach the myMFA repository, run it again with
 `HYPRDESK_MYMFA_SRC` pointing to a local checkout.
 
-**Hyprbars is missing.** From a terminal inside Hyprland, run `hyprpm update`,
-then `hyprpm add https://github.com/hyprwm/hyprland-plugins`.
+**Hyprbars is missing.** Check that `git`, `make` and `g++` are installed:
+hyprdesk builds the plugin on its own after each Hyprland update. Otherwise,
+from a terminal inside Hyprland, run `hyprpm update`, then `hyprpm add https://github.com/hyprwm/hyprland-plugins`.
 
 ## Starting
 
-**hyprdesk won't start.** Read `journalctl --user -u hyprdesk -n 50` and run
+**hyprdesk won't start.** Read `hyprdesk logs -n 50` and run
 `hyprdesk doctor`.
 
 **A configuration error.** hyprdesk reports the file and line and keeps the
@@ -57,7 +58,7 @@ alone does not help.
 **An app's dialogs are not in hyprdesk's theme** (file dialog, printing,
 screen sharing…). Check that `echo $XDG_CURRENT_DESKTOP` starts with
 `hyprdesk`, that the portal backend runs
-(`systemctl --user status hyprdesk-portal`), then restart the app.
+(`pgrep -a hyprdesk-portal`; D-Bus starts it on the first request), then restart the app.
 
 **Ctrl+O does nothing.** Open **Settings → Applications** and choose another
 file dialog: a choice that cannot work in this session is greyed out, with

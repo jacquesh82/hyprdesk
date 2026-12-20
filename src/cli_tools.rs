@@ -5,6 +5,8 @@
 //! - `hyprdesk autostart [list | add <commande> | remove <commande> | on <commande> | off <commande>]`
 //! - `hyprdesk hyprland-check [--json]`
 //! - `hyprdesk hyprland-fix (--safe | <ligne>… | <fichier>:<ligne>… | backups)`
+//! - `hyprdesk polkit-take [--dry-run | --check]` : rend l'agent polkit à
+//!   hyprdesk (lancements d'un autre agent coupés, MLG-703)
 //! - `hyprdesk window-places [forget]`
 //! - `hyprdesk launch <application>`
 //! - `hyprdesk icons [list | add app <id> | add path <chemin> | add exec <commande> | remove <id>]`
@@ -29,6 +31,7 @@ pub fn run(cmd: &str, config_path: &Path, args: &[String]) -> Option<Result<Stri
         }
         "hyprland-fix" => hyprland_fix(config_path, args),
         "hyprland-adopt" => hyprland_adopt(config_path, args),
+        "polkit-take" => crate::polkit_take::run(config_path, args),
         "window-places" => window_places(args),
         "icons" => icons(config_path, args),
         "app-theme" => app_theme(config_path, args),
@@ -36,6 +39,7 @@ pub fn run(cmd: &str, config_path: &Path, args: &[String]) -> Option<Result<Stri
         "window" => window(args),
         "launch" => launch(config_path, args),
         "ai-ask" => ai_ask(config_path, args),
+        "power" => crate::logind::run(args),
         "lid" => crate::config::lua::load_file(config_path)
             .and_then(|l| crate::lid::run(&l.config.general.idle, args)),
         _ => return None,
@@ -802,7 +806,7 @@ fn colors(config_path: &Path, args: &[String]) -> Result<String, String> {
     }
 }
 
-/// `hyprdesk window minimize|maximize|close` : fenêtre active (boutons de
+/// `hyprdesk window minimize|maximize|close|hide|snap <touche>` : fenêtre active (boutons de
 /// Hyprbars, raccourcis).
 fn window(args: &[String]) -> Result<String, String> {
     use hyprpanel_core::ipc;
@@ -821,8 +825,22 @@ fn window(args: &[String]) -> Result<String, String> {
             dispatch(r#"hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle" })"#)
         }
         "close" => dispatch("hl.dsp.window.close()"),
+        "hide" => crate::hypr::hide_active_app()
+            .map(|n| crate::tr!("{n} fenêtre(s) masquée(s) (le dock les rappelle)", n = n)),
+        // Le démon sait ce qui est en plein bureau, et la zone utile.
+        "snap" => {
+            let key = args
+                .get(1)
+                .and_then(|a| crate::window_snap::Key::parse(a))
+                .ok_or_else(|| {
+                    crate::tr!("window snap : {k}", k = crate::window_snap::Key::NAMES)
+                })?;
+            crate::control::send(crate::control::Command::Snap(key))
+                .map(|_| String::new())
+                .map_err(|e| e.to_string())
+        }
         other => Err(crate::tr!(
-            "window {o} : minimize | maximize | close",
+            "window {o} : minimize | maximize | close | hide | snap <left|right|up|down|restore>",
             o = other
         )),
     }

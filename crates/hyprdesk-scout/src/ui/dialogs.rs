@@ -198,7 +198,11 @@ impl<'a> Ui<'a> {
                     .filter(|app| wanted(app) && !recommended.iter().any(|r| r.id == app.id))
                     .collect();
                 let line = |app: &'a crate::apps::DesktopApp, default: bool| {
-                    let mut label = row![self.body(app.name.as_str()), Space::new().width(Fill)]
+                    let name = self.menu_label(
+                        Cow::Owned(app.name.clone()),
+                        if default { Tone::Default } else { Tone::Plain },
+                    );
+                    let mut label = row![name.size(self.size()), Space::new().width(Fill)]
                         .spacing(8)
                         .align_y(Alignment::Center);
                     if default {
@@ -213,13 +217,9 @@ impl<'a> Ui<'a> {
                 };
                 if !recommended.is_empty() {
                     content = content.push(self.caption(self.tr_label("Recommended applications")));
-                    let first = needle
-                        .is_empty()
-                        .then(|| self.app.apps.for_mimes(mimes).first().map(|a| a.id.clone()))
-                        .flatten();
+                    let default = self.app.apps.default_for(mimes);
                     for app in &recommended {
-                        content =
-                            content.push(line(app, first.as_deref() == Some(app.id.as_str())));
+                        content = content.push(line(app, default.is_some_and(|d| d.id == app.id)));
                     }
                 }
                 if !others.is_empty() {
@@ -391,7 +391,7 @@ impl<'a> Ui<'a> {
                 "Tags"
             }
             Dialog::Properties => {
-                content = content.push(self.inspector(browser, true));
+                content = content.push(self.info_page(browser));
                 "Get Info"
             }
         };
@@ -407,18 +407,26 @@ impl<'a> Ui<'a> {
             ),
         ]
         .align_y(Alignment::Center);
-        let body = column![
-            heading,
-            self.rule(),
-            scrollable(content.padding(2)).width(Fill)
-        ]
-        .spacing(12);
-        self.panel(body, self.design.raised, 15.)
+        // Informations (MLG-732) : les onglets restent en haut, et la fenêtre
+        // garde sa hauteur d'un onglet à l'autre pour qu'ils ne bougent pas.
+        let properties = matches!(dialog, Dialog::Properties);
+        let mut body = column![heading, self.rule()].spacing(12);
+        if properties && let Some(tabs) = self.info_tabs(browser) {
+            body = body.push(tabs);
+        }
+        let body = body.push(scrollable(content.padding(2)).width(Fill));
+        let height = (browser.size.height - 45.).clamp(330., 600.);
+        let panel = self
+            .panel(body, self.design.raised, 15.)
             .padding(16)
             .width(Fill)
             .max_width(500)
-            .max_height((browser.size.height - 45.).clamp(330., 600.))
-            .into()
+            .max_height(height);
+        if properties {
+            panel.height(height.min(540.)).into()
+        } else {
+            panel.into()
+        }
     }
 
     /// Mot de passe pour reprendre en administrateur une opération refusée.

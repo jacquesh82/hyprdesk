@@ -12,8 +12,8 @@
 //!   (Secret Service, `secret-tool`, attributs `service=hyprdesk-backup` et
 //!   `repository=repo-<empreinte>`), lu par restic au moyen de
 //!   `RESTIC_PASSWORD_COMMAND`. Jamais écrit en clair.
-//! - **Planification** : minuteur systemd utilisateur `hyprdesk-backup.timer`
-//!   (`Persistent=true`), qui lance `hyprdesk backup run`.
+//! - **Planification** : échéances tenues par le démon ([`echeance`]), qui
+//!   lance `hyprdesk backup run` ; une copie manquée est rattrapée.
 //! - **Rétention** : après chaque copie, `forget --prune` garde des copies
 //!   horaires, quotidiennes et hebdomadaires (24, 30 et 52 par défaut).
 //! - **Exclusions** : caches (`~/.cache` et tout dossier marqué
@@ -25,7 +25,7 @@
 //!
 //! Ce fichier tient d'abord la logique pure : arguments et environnement de
 //! restic, lecture de ses sorties `--json` et de ses codes de sortie, état et
-//! résumé, unités systemd, nom d'un élément restauré.
+//! résumé, nom d'un élément restauré.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -34,6 +34,8 @@ use std::process::{Command, Stdio};
 use chrono::{DateTime, FixedOffset, TimeZone};
 use serde::{Deserialize, Serialize};
 
+/// Copies automatiques : quand, et par qui (MLG-626).
+pub mod echeance;
 /// Suivi en direct, arrêt, historique, dossiers effectifs, trousseau (MLG-460).
 pub mod live;
 
@@ -41,8 +43,8 @@ pub mod live;
 pub const TAG: &str = "hyprdesk";
 /// Service des entrées du trousseau.
 pub const KEYRING_SERVICE: &str = "hyprdesk-backup";
-/// Nom des unités systemd (`.service`, `.timer`).
-pub const UNIT: &str = "hyprdesk-backup";
+/// Nom des unités systemd des versions d'avant (`.service`, `.timer`).
+const UNIT: &str = "hyprdesk-backup";
 /// Marque d'un dossier à ne pas sauvegarder.
 pub const NOBACKUP: &str = ".nobackup";
 pub mod profiles;
@@ -213,7 +215,7 @@ pub fn disk_destination(mount: &Path) -> String {
         .into_owned()
 }
 
-/// Le minuteur est-il à refaire ? Destination ou fréquence changées.
+/// Les copies automatiques changent-elles ? Destination ou fréquence.
 pub fn needs_reschedule(before: &Options, after: &Options) -> bool {
     before.destination.trim() != after.destination.trim() || before.schedule != after.schedule
 }
@@ -257,15 +259,6 @@ impl Schedule {
             Schedule::Off => None,
             Schedule::Hourly => Some(3600),
             Schedule::Daily => Some(86_400),
-        }
-    }
-
-    /// `OnCalendar=` du minuteur.
-    pub fn on_calendar(self) -> Option<&'static str> {
-        match self {
-            Schedule::Off => None,
-            Schedule::Hourly => Some("hourly"),
-            Schedule::Daily => Some("daily"),
         }
     }
 }
@@ -1040,59 +1033,6 @@ fn summarize_core(
 }
 
 // ---------------------------------------------------------------------------
-// Unités systemd
-
-/// Argument d'`ExecStart=` : `%` doublé, guillemets si nécessaire.
-fn exec_arg(s: &str) -> String {
-    let s = s.replace('%', "%%");
-    if s.chars()
-        .any(|c| c.is_whitespace() || c == '"' || c == '\\' || c == '\'')
-    {
-        format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
-    } else {
-        s
-    }
-}
-
-/// `hyprdesk-backup.service` : une copie, en priorité basse.
-pub fn service_unit(exe: &str) -> String {
-    format!(
-        "# Écrit par hyprdesk (Réglages → Sauvegarde) : refait quand la sauvegarde change.\n\
-         [Unit]\n\
-         Description=hyprdesk : sauvegarde des données (restic)\n\
-         \n\
-         [Service]\n\
-         Type=oneshot\n\
-         ExecStart={} backup run --scheduled\n\
-         Nice=10\n\
-         IOSchedulingClass=idle\n\
-         # Arrêt : SIGTERM à hyprdesk seul, qui arrête restic proprement.\n\
-         KillMode=mixed\n\
-         TimeoutStopSec=2min\n",
-        exec_arg(exe)
-    )
-}
-
-/// `hyprdesk-backup.timer` (`None` : pas de minuteur, copies à la demande).
-pub fn timer_unit(s: Schedule) -> Option<String> {
-    let cal = s.on_calendar()?;
-    Some(format!(
-        "# Écrit par hyprdesk (Réglages → Sauvegarde) : refait quand la sauvegarde change.\n\
-         [Unit]\n\
-         Description=hyprdesk : sauvegarde des données ({id})\n\
-         \n\
-         [Timer]\n\
-         OnCalendar={cal}\n\
-         Persistent=true\n\
-         RandomizedDelaySec=2min\n\
-         \n\
-         [Install]\n\
-         WantedBy=timers.target\n",
-        id = s.id()
-    ))
-}
-
-// ---------------------------------------------------------------------------
 // Mot de passe et restauration
 
 /// Lettres d'un mot de passe tiré au hasard (sans 0/O, 1/l/I).
@@ -1621,86 +1561,23 @@ fn rename_restored(source: &Path, dest: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Dossier des unités systemd de l'utilisateur.
-fn units_dir() -> PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home().join(".config"))
-        .join("systemd/user")
-}
-
-fn systemctl(args: &[&str]) -> bool {
-    Command::new("systemctl")
-        .arg("--user")
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
-}
-
-/// Pose ou retire le minuteur selon les réglages (rien si rien ne change).
+/// Ce que ces réglages donnent comme copies automatiques. Rien à poser : le
+/// démon suit les réglages ([`echeance`]).
 pub fn schedule(o: &Options) -> Result<String, String> {
-    let dir = units_dir();
-    let service = dir.join(format!("{UNIT}.service"));
-    let timer = dir.join(format!("{UNIT}.timer"));
-    let wanted = o.destination(&home()).and_then(|_| timer_unit(o.schedule));
-    // Pas encore de mot de passe pour ce dépôt : le minuteur attend qu'il
-    // soit créé ou relié (Persistent=true lancerait sur-le-champ une copie
-    // vouée à l'échec). `init` le pose ensuite.
-    if wanted.is_some()
-        && let Some(d) = o.destination(&home())
-        && live::keyring(&d.repository()).missing()
-    {
-        if timer.exists() {
-            systemctl(&["disable", "--now", &format!("{UNIT}.timer")]);
-        }
+    if o.schedule == Schedule::Off || o.destination(&home()).is_none() {
+        return Ok(crate::i18n::tr("Sauvegardes automatiques coupées").into());
+    }
+    if !echeance::prêt(o) {
         return Ok(crate::i18n::tr(
-            "Minuteur en attente : il sera posé dès que le dépôt sera créé ou relié",
+            "Sauvegardes automatiques en attente : elles partiront dès que le dépôt sera créé ou relié",
         )
         .into());
-    }
-    let Some(timer_text) = wanted else {
-        if timer.exists() || service.exists() {
-            systemctl(&["disable", "--now", &format!("{UNIT}.timer")]);
-            let _ = std::fs::remove_file(&timer);
-            let _ = std::fs::remove_file(&service);
-            systemctl(&["daemon-reload"]);
-        }
-        return Ok(crate::i18n::tr("Sauvegardes automatiques coupées").into());
-    };
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let exe = live::service_exe(&exe, &home(), |p| p.is_file());
-    let service_text = service_unit(&exe.to_string_lossy());
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{} : {e}", dir.display()))?;
-    let mut changed = false;
-    for (p, t) in [(&service, &service_text), (&timer, &timer_text)] {
-        if std::fs::read_to_string(p).ok().as_deref() != Some(t.as_str()) {
-            std::fs::write(p, t).map_err(|e| format!("{} : {e}", p.display()))?;
-            changed = true;
-        }
-    }
-    if changed {
-        systemctl(&["daemon-reload"]);
-    }
-    if !systemctl(&["enable", "--now", &format!("{UNIT}.timer")]) {
-        return Err(crate::tr!(
-            "activation de {u} impossible",
-            u = format!("{UNIT}.timer")
-        ));
     }
     Ok(match o.schedule {
         Schedule::Daily => crate::i18n::tr("Sauvegarde chaque jour"),
         _ => crate::i18n::tr("Sauvegarde toutes les heures"),
     }
     .into())
-}
-
-/// Le minuteur est-il actif ?
-pub fn timer_active() -> bool {
-    systemctl(&["is-active", "--quiet", &format!("{UNIT}.timer")])
 }
 
 // ---------------------------------------------------------------------------
@@ -1792,7 +1669,8 @@ pub struct Facts {
     pub password: bool,
     /// Disponibilité de la destination réglée (`None` : aucune).
     pub availability: Option<Availability>,
-    pub timer: bool,
+    /// Prochaine copie automatique.
+    pub next: Option<i64>,
     pub summary: Summary,
 }
 
@@ -1805,7 +1683,7 @@ pub fn facts(o: &Options) -> Facts {
         secret_tool,
         password: secret_tool && dest.as_ref().is_some_and(|d| has_password(&d.repository())),
         availability: dest.as_ref().map(|d| d.availability(&mounts())),
-        timer: timer_active(),
+        next: echeance::prochaine(o),
         summary: summary(o),
     }
 }
@@ -1872,11 +1750,10 @@ pub fn report_lines(o: &Options, f: &Facts, home: &Path) -> Vec<(Option<bool>, S
             None,
             tr("copies à la demande seulement (backup.schedule off)").to_string(),
         ),
-        s if f.timer => (
+        s if f.next.is_some() => (
             Some(true),
             crate::tr!(
-                "minuteur {u}.timer actif ({f})",
-                u = UNIT,
+                "copies automatiques par hyprdesk ({f})",
                 f = if s == Schedule::Daily {
                     tr("chaque jour")
                 } else {
@@ -1886,10 +1763,8 @@ pub fn report_lines(o: &Options, f: &Facts, home: &Path) -> Vec<(Option<bool>, S
         ),
         _ => (
             Some(false),
-            crate::tr!(
-                "minuteur {u}.timer inactif : hyprdesk backup schedule le remet",
-                u = UNIT
-            ),
+            tr("copies automatiques arrêtées : hyprdesk ne tourne pas, ou le dépôt attend son mot de passe")
+                .to_string(),
         ),
     });
     out
@@ -2501,31 +2376,6 @@ mod tests {
     }
 
     #[test]
-    fn unites_systemd() {
-        let s = service_unit("/home/u/.local/bin/hyprdesk");
-        assert!(s.contains("ExecStart=/home/u/.local/bin/hyprdesk backup run --scheduled\n"));
-        assert!(s.contains("Type=oneshot"));
-        assert!(s.contains("IOSchedulingClass=idle"));
-        // MLG-460 : systemd arrête hyprdesk seul, qui arrête restic proprement.
-        assert!(s.contains("KillMode=mixed\n"));
-        let q = service_unit("/opt/mon dossier/100%/hyprdesk");
-        assert!(
-            q.contains("ExecStart=\"/opt/mon dossier/100%%/hyprdesk\" backup run"),
-            "{q}"
-        );
-        assert_eq!(timer_unit(Schedule::Off), None);
-        let t = timer_unit(Schedule::Hourly).unwrap();
-        assert!(t.contains("OnCalendar=hourly\n"));
-        assert!(t.contains("Persistent=true"));
-        assert!(t.contains("WantedBy=timers.target"));
-        assert!(
-            timer_unit(Schedule::Daily)
-                .unwrap()
-                .contains("OnCalendar=daily\n")
-        );
-    }
-
-    #[test]
     fn mot_de_passe_tire_au_hasard() {
         let mut rng = rand::rng();
         let a = generate_password(&mut rng);
@@ -2638,7 +2488,7 @@ mod tests {
     }
 
     /// Section de `doctor` : sans destination, la marche à suivre ; avec un
-    /// disque absent, un mot de passe manquant et un minuteur arrêté, trois ✗.
+    /// disque absent, un mot de passe manquant et des copies arrêtées, trois ✗.
     #[test]
     fn rapport_de_doctor() {
         let h = home();
@@ -2647,7 +2497,7 @@ mod tests {
             secret_tool: true,
             password: false,
             availability: None,
-            timer: false,
+            next: None,
             summary: Summary::Unconfigured,
         };
         let o = Options::default();
@@ -2674,14 +2524,13 @@ mod tests {
         assert_eq!(bad.len(), 4, "{bad:?}");
         assert!(bad[0].contains("restic"));
         assert!(bad[1].contains("/run/media/u/Disque/hyprdesk-sauvegarde"));
-        assert!(bad[3].contains("hyprdesk-backup.timer"));
+        assert!(bad[3].contains("copies automatiques"));
 
-        // Copies à la demande : le minuteur arrêté n'est pas une faute.
+        // Copies à la demande : rien d'automatique n'est pas une faute.
         let o = Options {
             schedule: Schedule::Off,
             ..o
         };
-        f.timer = false;
         let last = report_lines(&o, &f, &h).pop().unwrap();
         assert_eq!(last.0, None);
         let text = report(&o, &f, &h, 0);

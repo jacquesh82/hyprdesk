@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
 license = "GPL-3.0-or-later"
-description = "HyprPerf, the system monitor of hyprdesk: performance, task manager and cgroups (systemd user slices) on Linux"
+description = "HyprPerf, the system monitor of hyprdesk: performance, task manager and cgroups v2, with or without systemd, on Linux"
 publish = false
 
 # Crate autonome : ni hyprdesk, ni Lua, ni l'index. La bibliothèque (relevés

@@ -108,7 +108,7 @@ pub fn host(url: &str) -> String {
 /// Texte d'un élément : sections CDATA gardées telles quelles, entités
 /// décodées, balises HTML retirées (certains flux en mettent dans leurs
 /// titres), espaces resserrés.
-fn clean(raw: &str) -> String {
+pub(super) fn clean(raw: &str) -> String {
     let mut s = String::with_capacity(raw.len());
     let mut rest = raw;
     while let Some(i) = rest.find("<![CDATA[") {
@@ -201,7 +201,7 @@ fn local(name: &str) -> &str {
 /// Blocs `<tag …>…</tag>` de `xml` (nom local, préfixe accepté), dans
 /// l'ordre : (attributs de la balise ouvrante, contenu). Une balise
 /// auto-fermante donne un contenu vide.
-fn blocks<'a>(xml: &'a str, tag: &str) -> Vec<(&'a str, &'a str)> {
+pub(super) fn blocks<'a>(xml: &'a str, tag: &str) -> Vec<(&'a str, &'a str)> {
     let mut out = Vec::new();
     let mut at = 0;
     while let Some(i) = xml[at..].find('<').map(|i| at + i) {
@@ -259,7 +259,7 @@ fn find_close(xml: &str, from: usize, close: &str) -> Option<usize> {
 }
 
 /// Valeur de l'attribut `key` d'une balise ouvrante.
-fn attr(head: &str, key: &str) -> Option<String> {
+pub(super) fn attr(head: &str, key: &str) -> Option<String> {
     let mut rest = head;
     while let Some(i) = rest.find(key) {
         let before_ok = i == 0 || rest[..i].ends_with(char::is_whitespace);
@@ -278,7 +278,7 @@ fn attr(head: &str, key: &str) -> Option<String> {
 }
 
 /// Premier élément `tag` d'un bloc, nettoyé.
-fn first(xml: &str, tag: &str) -> Option<String> {
+pub(super) fn first(xml: &str, tag: &str) -> Option<String> {
     blocks(xml, tag)
         .into_iter()
         .map(|(_, body)| clean(body))

@@ -9,10 +9,11 @@ publish = false
 
 [dependencies]
 chrono = "0.4"
-freedesktop-icons = "0.4"
 hyprdesk-theme-client = { path = "../hyprdesk-theme-client" }
 # Règles des objets fichiers communes avec le bureau hyprdesk (MLG-509).
-hyprdesk-files = { path = "../hyprdesk-files" }
+hyprdesk-files = { path = "../hyprdesk-files", features = ["theme"] }
+# Mots de passe des connexions réseau, dans le trousseau (MLG-447).
+hyprdesk-keyring = { path = "../hyprdesk-keyring" }
 # Glisser-déposer Wayland : vers les autres applications, et fichiers reçus
 # (MLG-561, MLG-562).
 hyprdesk-dnd = { path = "../hyprdesk-dnd" }

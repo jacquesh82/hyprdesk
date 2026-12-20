@@ -174,15 +174,15 @@ pub const PLACES: &[(Place, Trace)] = &[
     (("desktop", "dependances"), Trace::None),
     (
         ("desktop", "Focus, barres de titre et voile du mode verre"),
-        Trace::Keys(&[
-            "focus.mode",
-            "focus.threshold",
-            "focus.swallow_click",
-            "focus.on_activate",
-            "focus.on_close",
-            "hyprbars",
-            "glass_opacity",
-        ]),
+        // Un style de fenêtres (MLG-631) pose le focus et les barres de
+        // titre : il n'y a retouche que s'ils s'écartent des siens.
+        Trace::Test(|a, d| {
+            let mine = crate::window_profile::prefs(&a.cfg);
+            let preset = crate::window_profile::style(&a.cfg).preset();
+            mine.focus != preset.focus
+                || mine.bars != preset.bars
+                || touched(&a.cfg, d, &["glass_opacity"])
+        }),
     ),
     (
         ("hyprconfig", "environnement"),
@@ -758,6 +758,22 @@ mod tests {
             a.adv_mark("animations", "Réglages fins des effets"),
             Some(true)
         );
+    }
+
+    /// Choisir un style de fenêtres n'est pas une retouche ; changer ce qu'il
+    /// pose en est une.
+    #[test]
+    fn style_de_fenetres_n_est_pas_une_retouche() {
+        let focus = "Focus, barres de titre et voile du mode verre";
+        for style in crate::window_profile::Style::ALL {
+            let a = app(|g| g.full_desktop_style = style);
+            assert_eq!(a.adv_mark("desktop", focus), None, "{style:?}");
+        }
+        let a = app(|g| {
+            g.full_desktop_style = crate::window_profile::Style::Macos;
+            g.desktop_styles.macos.bars = false;
+        });
+        assert_eq!(a.adv_mark("desktop", focus), Some(true));
     }
 
     /// Un résultat de recherche montre son endroit jusqu'à la fermeture ;

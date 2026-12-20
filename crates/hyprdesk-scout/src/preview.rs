@@ -111,7 +111,72 @@ impl Animation {
 const FRAME_DEFAULT: Duration = Duration::from_millis(100);
 /// Bornes d'une animation : nombre d'images et mémoire de ses images réduites.
 const FRAMES_MAX: usize = 600;
-const FRAMES_BYTES: usize = 384 * 1024 * 1024;
+const FRAMES_BYTES: usize = 192 * 1024 * 1024;
+/// Grand côté sous lequel une animation trop longue est coupée plutôt que
+/// réduite encore.
+const FRAMES_EDGE_MIN: u32 = 320;
+
+/// Les images d'une animation, réduites à `edge` et tenues dans `budget`
+/// octets : une animation qui déborde est réduite de moitié, images déjà lues
+/// comprises, et n'est coupée qu'une fois petite (MLG-636).
+pub(crate) fn collect_frames(
+    frames: image::Frames<'_>,
+    (width, height): (u32, u32),
+    edge: u32,
+    budget: usize,
+    cancel: &AtomicBool,
+) -> Result<Vec<(Handle, Duration)>, String> {
+    let bytes = |(w, h): (u32, u32)| w as usize * h as usize * 4;
+    // Chaque image tient sous le seuil d'un téléversement immédiat : au-delà,
+    // elle arrive en retard et l'animation clignote (voir `bands`).
+    let sync = ((crate::bands::SYNC_UPLOAD - 1) as f64
+        / (f64::from(width) * f64::from(height) * 4.).max(1.))
+    .sqrt();
+    let scale = (f64::from(edge) / f64::from(width.max(height).max(1)))
+        .min(sync)
+        .min(1.);
+    let side = |v: u32| ((f64::from(v) * scale) as u32).max(1);
+    let mut size = (side(width), side(height));
+    let mut out: Vec<(image::RgbaImage, Duration)> = Vec::new();
+    for frame in frames {
+        if cancelled(cancel).is_err() {
+            return Err("Cancelled / Annulé".into());
+        }
+        let Ok(frame) = frame else {
+            break;
+        };
+        let (numer, denom) = frame.delay().numer_denom_ms();
+        let millis = u64::from(numer) / u64::from(denom.max(1));
+        let delay = if millis <= 10 {
+            FRAME_DEFAULT
+        } else {
+            Duration::from_millis(millis)
+        };
+        while (out.len() + 1) * bytes(size) > budget && size.0.max(size.1) / 2 >= FRAMES_EDGE_MIN {
+            size = ((size.0 / 2).max(1), (size.1 / 2).max(1));
+            for (image, _) in &mut out {
+                *image = image::imageops::thumbnail(image, size.0, size.1);
+            }
+        }
+        if out.len() >= FRAMES_MAX || (out.len() + 1) * bytes(size) > budget {
+            break;
+        }
+        let image = frame.into_buffer();
+        let image = if image.dimensions() == size {
+            image
+        } else {
+            image::imageops::thumbnail(&image, size.0, size.1)
+        };
+        out.push((image, delay));
+    }
+    Ok(out
+        .into_iter()
+        .map(|(image, delay)| {
+            let (w, h) = image.dimensions();
+            (Handle::from_rgba(w, h, image.into_raw()), delay)
+        })
+        .collect())
+}
 
 /// Les images d'un GIF, d'un APNG ou d'un WebP animé, réduites à `edge` ;
 /// `None` : une image fixe (ou illisible, que le rendu ordinaire dira).
@@ -162,39 +227,10 @@ fn animation(entry: &Entry, edge: u32, cancel: &AtomicBool) -> Option<Result<Pre
     if width == 0 || height == 0 || width > 12_000 || height > 12_000 {
         return None;
     }
-    let mut out = Vec::new();
-    let mut bytes = 0;
-    for frame in frames {
-        if cancelled(cancel).is_err() {
-            return Some(Err("Cancelled / Annulé".into()));
-        }
-        let Ok(frame) = frame else {
-            break;
-        };
-        let (numer, denom) = frame.delay().numer_denom_ms();
-        let millis = u64::from(numer) / u64::from(denom.max(1));
-        let delay = if millis <= 10 {
-            FRAME_DEFAULT
-        } else {
-            Duration::from_millis(millis)
-        };
-        let buffer = frame.into_buffer();
-        let buffer = if buffer.width().max(buffer.height()) > edge {
-            image::DynamicImage::ImageRgba8(buffer)
-                .thumbnail(edge, edge)
-                .into_rgba8()
-        } else {
-            buffer
-        };
-        bytes += buffer.len();
-        out.push((
-            Handle::from_rgba(buffer.width(), buffer.height(), buffer.into_raw()),
-            delay,
-        ));
-        if out.len() >= FRAMES_MAX || bytes >= FRAMES_BYTES {
-            break;
-        }
-    }
+    let out = match collect_frames(frames, dimensions, edge, FRAMES_BYTES, cancel) {
+        Ok(out) => out,
+        Err(error) => return Some(Err(error)),
+    };
     if out.len() < 2 {
         // Une seule image : le rendu ordinaire suffit.
         return None;
@@ -437,6 +473,29 @@ impl PreviewProvider for Pdf {
 /// L'aperçu fixe de `entry` (vignettes : la première image d'une animation).
 pub fn load(entry: &Entry, edge: u32, cancel: &AtomicBool) -> Result<Preview, String> {
     load_inner(entry, edge, 1, false, false, cancel)
+}
+
+/// Un fichier que la grille et la galerie montrent par son contenu : une
+/// image ou une vidéo. Un lien garde son icône.
+pub fn has_thumbnail(entry: &Entry) -> bool {
+    !entry.link && !entry.is_dir() && (entry.kind == Kind::Image || is_video(entry))
+}
+
+pub fn is_video(entry: &Entry) -> bool {
+    common_kind(&entry.name.to_string_lossy()) == Some(Common::Video)
+}
+
+/// La vignette de `entry` ; `None` : illisible, l'icône du type reste.
+pub fn thumbnail(entry: &Entry, edge: u32, cancel: &AtomicBool) -> Option<Handle> {
+    if is_video(entry) {
+        cancelled(cancel).ok()?;
+        return hyprdesk_preview::rendu::vignette_vidéo(&entry.path, edge, &executable)
+            .map(|p| pixels(p).0);
+    }
+    match load(entry, edge, cancel) {
+        Ok(Preview::Image { handle, .. }) => Some(handle),
+        _ => None,
+    }
 }
 
 /// L'aperçu de `entry` ; `page` : la page d'un PDF ou d'un document ;

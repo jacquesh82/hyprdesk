@@ -1,6 +1,7 @@
 //! Un terminal : l'écran, son analyseur et son pseudo-terminal. Un panneau
 //! en montre un ; un onglet en tient un ou plusieurs (MLG-452).
 
+use crate::config::Profile;
 use crate::request::Request;
 use hyprterm_pty::{Pty, Size, Spawn};
 use hyprterm_view::GridSize;
@@ -16,8 +17,6 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 pub type TermId = u64;
-
-const SCROLLBACK: usize = 10_000;
 
 /// Attente maximale avant de transmettre la sortie du programme (un écran
 /// rafraîchi au plus ~120 fois par seconde pendant un flux, comme le
@@ -42,6 +41,10 @@ pub enum Effect {
     Command(String),
     /// OSC 133 ; D : la commande est finie, avec ce code de sortie.
     Finished(Option<i32>),
+    /// Le shell a annoncé un autre dossier.
+    Cwd,
+    /// Un programme attend un mot de passe (`true`), ou ne l'attend plus.
+    Password(bool),
 }
 
 pub struct Term {
@@ -58,6 +61,10 @@ pub struct Term {
     pub title: String,
     pub hold: bool,
     pub exited: bool,
+    /// Profil du terminal (son nom dans les réglages).
+    pub profile: String,
+    /// Un programme attend un mot de passe.
+    pub password: bool,
     /// Dossier annoncé par le shell (OSC 7).
     osc7: Option<PathBuf>,
     /// Morceaux d'un OSC 52 trop long, en attente de la fin.
@@ -91,6 +98,7 @@ pub fn spawn_spec(req: &Request, cwd: Option<PathBuf>, integrate: bool) -> Spawn
         env.extend(ours.iter().cloned());
         (env, remove)
     };
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut spec = Spawn {
         login: program.is_none(),
         program,
@@ -120,7 +128,7 @@ pub fn spawn_spec(req: &Request, cwd: Option<PathBuf>, integrate: bool) -> Spawn
 }
 
 impl Term {
-    pub fn new(id: TermId, spec: Spawn, hold: bool) -> Term {
+    pub fn new(id: TermId, spec: Spawn, profile: &Profile, hold: bool) -> Term {
         let osc7 = if cfg!(windows) {
             spec.cwd.clone()
         } else {
@@ -128,14 +136,21 @@ impl Term {
         };
         Term {
             id,
-            screen: Screen::new(24, 80, SCROLLBACK),
+            screen: {
+                let mut s = Screen::new(24, 80, profile.scrollback);
+                // Images transmises par fichier ou mémoire partagée.
+                s.set_graphics_io(hyprterm_vt::graphics::io::system());
+                s
+            },
             parser: Parser::new(),
             pty: None,
             pending: Some(spec),
             queued: Vec::new(),
             title: String::new(),
-            hold,
+            hold: hold || profile.hold,
             exited: false,
+            profile: profile.name.clone(),
+            password: false,
             osc7,
             osc52_pending: String::new(),
         }
@@ -244,7 +259,10 @@ impl Term {
                 }
                 ScreenEvent::Bell => out.push(Effect::Bell),
                 ScreenEvent::Cwd(url) => {
-                    if let Some(cwd) = cwd_of_url(&url) {
+                    if let Some(cwd) = path_of_url(&url) {
+                        if self.osc7.as_ref() != Some(&cwd) {
+                            out.push(Effect::Cwd);
+                        }
                         self.osc7 = Some(cwd);
                     }
                 }
@@ -263,6 +281,11 @@ impl Term {
                 }
                 _ => {}
             }
+        }
+        let waiting = self.pty.as_ref().is_some_and(Pty::awaiting_password);
+        if waiting != self.password {
+            self.password = waiting;
+            out.push(Effect::Password(waiting));
         }
         out
     }
@@ -335,6 +358,19 @@ impl Term {
             && self.running().is_none()
     }
 
+    /// Ce qu'on tape ne s'affiche pas : un programme attend un mot de passe,
+    /// ici ou au bout d'un ssh. L'invite du shell coupe aussi l'écho, mais
+    /// montre elle-même ce qu'on tape.
+    pub fn hides_input(&self) -> bool {
+        self.password
+            || (self.running().is_some()
+                && self
+                    .pty
+                    .as_ref()
+                    .and_then(|p| p.foreground().ok())
+                    .is_some_and(|f| f.echo_off))
+    }
+
     /// Ferme le pseudo-terminal et signale la fermeture à son programme.
     pub fn hangup(&mut self) {
         if let Some(p) = self.pty.take() {
@@ -352,8 +388,8 @@ impl Drop for Term {
     }
 }
 
-/// `file://hôte/chemin` (OSC 7) → chemin, s'il est local.
-fn cwd_of_url(url: &str) -> Option<PathBuf> {
+/// `file://hôte/chemin` (OSC 7, OSC 8) → chemin, s'il est local.
+pub fn path_of_url(url: &str) -> Option<PathBuf> {
     let rest = url
         .strip_prefix("file://")
         .or_else(|| url.strip_prefix("kitty-shell-cwd://"))?;
@@ -452,23 +488,23 @@ mod tests {
     #[test]
     fn dossier_osc7() {
         assert_eq!(
-            cwd_of_url("file://machine/home/moi/Mes%20documents"),
+            path_of_url("file://machine/home/moi/Mes%20documents"),
             Some(PathBuf::from("/home/moi/Mes documents"))
         );
-        assert_eq!(cwd_of_url("file:///tmp"), Some(PathBuf::from("/tmp")));
-        assert_eq!(cwd_of_url("http://x/y"), None);
-        assert_eq!(cwd_of_url("file://%"), None);
+        assert_eq!(path_of_url("file:///tmp"), Some(PathBuf::from("/tmp")));
+        assert_eq!(path_of_url("http://x/y"), None);
+        assert_eq!(path_of_url("file://%"), None);
     }
 
     #[cfg(windows)]
     #[test]
     fn dossier_osc7_windows() {
         assert_eq!(
-            cwd_of_url("file://localhost/C:/Mes%20documents/%C3%A9t%C3%A9"),
+            path_of_url("file://localhost/C:/Mes%20documents/%C3%A9t%C3%A9"),
             Some(PathBuf::from("C:/Mes documents/été"))
         );
-        assert_eq!(cwd_of_url("file://remote/C:/Windows"), None);
-        assert_eq!(cwd_of_url("file:///home/moi"), None);
+        assert_eq!(path_of_url("file://remote/C:/Windows"), None);
+        assert_eq!(path_of_url("file:///home/moi"), None);
     }
 
     #[test]

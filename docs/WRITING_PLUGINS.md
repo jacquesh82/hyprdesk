@@ -270,7 +270,7 @@ own, unless another one is already running), so no terminal is needed.
   the last working configuration stays active.
 - **`hyprdesk check`** runs the configuration without touching the daemon.
 - **Logs.** `print()` output and errors go to the daemon's log:
-  `journalctl --user -u hyprdesk -f`. For more detail, set
+  `hyprdesk logs -f`. For more detail, set
   `HYPRDESK_LOG=info,hyprdesk=debug`.
 - **Autocompletion.** Run `hyprdesk stubs` and point LuaLS at the generated
   `hyprdesk.meta.lua`.

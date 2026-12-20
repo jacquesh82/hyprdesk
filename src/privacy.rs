@@ -19,6 +19,8 @@
 
 use std::path::{Path, PathBuf};
 
+use hyprdesk_hote::Service;
+
 pub const PRIVACY: &str = "org.gnome.desktop.privacy";
 pub const LOCATION: &str = "org.gnome.system.location";
 
@@ -306,15 +308,15 @@ pub fn secure_boot(bytes: &[u8]) -> Option<bool> {
 const SECURE_BOOT_VAR: &str =
     "/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c";
 
-/// Pare-feux connus, par leur unité systemd.
-pub const FIREWALLS: [(&str, &str); 4] = [
-    ("firewalld.service", "firewalld"),
-    ("ufw.service", "ufw"),
-    ("nftables.service", "nftables"),
-    ("iptables.service", "iptables"),
+/// Pare-feux connus.
+pub const FIREWALLS: [(Service, &str); 4] = [
+    (Service::Firewalld, "firewalld"),
+    (Service::Ufw, "ufw"),
+    (Service::Nftables, "nftables"),
+    (Service::Iptables, "iptables"),
 ];
 
-/// Lit l'état de sécurité (bloquant : `lsblk`, `systemctl`).
+/// Lit l'état de sécurité (bloquant : `lsblk`, services).
 pub fn security() -> Security {
     let disk = std::process::Command::new("lsblk")
         .args(["-J", "-o", "NAME,TYPE,MOUNTPOINTS"])
@@ -327,16 +329,14 @@ pub fn security() -> Security {
         Some(false) => Check::Off,
         None => Check::Unknown,
     };
-    let firewall = FIREWALLS
-        .iter()
-        .find(|(unit, _)| {
-            std::process::Command::new("systemctl")
-                .args(["is-active", "--quiet", unit])
-                .status()
-                .is_ok_and(|s| s.success())
-        })
-        .map(|(_, name)| Check::On(name.to_string()))
-        .unwrap_or(Check::Off);
+    let firewall = if hyprdesk_hote::hote().services().is_none() {
+        Check::Unknown
+    } else {
+        FIREWALLS
+            .iter()
+            .find(|(s, _)| crate::hote::actif(*s) == Some(true))
+            .map_or(Check::Off, |(_, name)| Check::On(name.to_string()))
+    };
     let secure_boot = if Path::new("/sys/firmware/efi").exists() {
         match std::fs::read(SECURE_BOOT_VAR)
             .ok()

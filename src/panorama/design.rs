@@ -104,7 +104,7 @@ pub fn profile_label(id: &str) -> (&'static str, &'static str) {
 /// Commandes lourdes du profil Système : un premier appui arme, le second
 /// lance (le Panorama est tactile, un frôlement ne doit pas éteindre).
 pub fn needs_confirm(command: &str) -> bool {
-    matches!(command.trim(), "systemctl poweroff" | "systemctl reboot")
+    crate::logind::geste_de(command).is_some_and(|e| e.ferme_la_session())
 }
 
 /// Colonne des touches, commune à tous les profils (même place, même taille
@@ -265,15 +265,23 @@ pub fn profile_shortcuts(id: &str) -> Option<Vec<Shortcut>> {
             (
                 "Mettre en veille",
                 "weather-clear-night-symbolic",
-                "systemctl suspend",
+                "hyprdesk power suspend",
             ),
             (
                 "Mettre à jour",
                 "software-update-available-symbolic",
                 "hyprdesk updates --upgrade",
             ),
-            ("Redémarrer", "system-reboot-symbolic", "systemctl reboot"),
-            ("Éteindre", "system-shutdown-symbolic", "systemctl poweroff"),
+            (
+                "Redémarrer",
+                "system-reboot-symbolic",
+                "hyprdesk power reboot",
+            ),
+            (
+                "Éteindre",
+                "system-shutdown-symbolic",
+                "hyprdesk power poweroff",
+            ),
         ],
         _ => return None,
     };
@@ -428,6 +436,90 @@ pub fn add_tile(tiles: &mut Vec<Tile>, widget: &str) -> usize {
     };
     tiles.push(zone);
     tiles.len() - 1
+}
+
+/// Sépare des zones qui se recouvrent (pages écrites avant MLG-615, ou à la
+/// main) : de deux zones qui se chevauchent, la plus grande se réduit à la
+/// plus grande part d'elle-même laissée libre par l'autre, à gauche, à
+/// droite, au-dessus ou au-dessous (météo sur tout l'écran, horloge dans le
+/// coin : la météo garde la droite). Si rien ne reste d'au moins 5 % de
+/// côté (deux zones confondues), la plus petite se replace comme une zone
+/// ajoutée. Rend vrai si une zone a bougé.
+pub fn separate(tiles: &mut Vec<Tile>) -> bool {
+    const MIN: f32 = 0.05;
+    let mut moved = false;
+    // Chaque passe ôte au moins un recouvrement : une zone réduite reste
+    // dans son ancien rectangle, elle n'en crée pas d'autre.
+    for _ in 0..256 {
+        let pair = (0..tiles.len())
+            .flat_map(|i| (i + 1..tiles.len()).map(move |j| (i, j)))
+            .find(|&(i, j)| tiles[i].overlap(&tiles[j]) > 0.0);
+        let Some((i, j)) = pair else {
+            return moved;
+        };
+        moved = true;
+        // La plus grande cède ; à surface égale, la première (dessous).
+        let (big, small) = if tiles[j].w * tiles[j].h > tiles[i].w * tiles[i].h {
+            (j, i)
+        } else {
+            (i, j)
+        };
+        let (b, s) = (tiles[big].clone(), &tiles[small]);
+        let (bx2, by2, sx2, sy2) = (b.x + b.w, b.y + b.h, s.x + s.w, s.y + s.h);
+        let parts = [
+            (b.x, b.y, s.x - b.x, b.h),
+            (sx2, b.y, bx2 - sx2, b.h),
+            (b.x, b.y, b.w, s.y - b.y),
+            (b.x, sy2, b.w, by2 - sy2),
+        ];
+        let best = parts
+            .into_iter()
+            .filter(|&(_, _, w, h)| w >= MIN - 1e-4 && h >= MIN - 1e-4)
+            .max_by(|p, q| (p.2 * p.3).total_cmp(&(q.2 * q.3)));
+        match best {
+            Some((x, y, w, h)) => {
+                let t = &mut tiles[big];
+                (t.x, t.y, t.w, t.h) = (x, y, w, h);
+            }
+            None => {
+                let t = tiles.remove(small);
+                add_tile(tiles, &t.widget);
+            }
+        }
+    }
+    moved
+}
+
+/// Bornes d'une zone le long d'un axe (`x` ou `y`) sans entrer dans ses
+/// voisines : le bord de la plus proche avant elle, celui de la plus proche
+/// après (0 et 1 sans voisine). Sert aux curseurs de position et de taille.
+pub fn free_span(tiles: &[Tile], i: usize, horizontal: bool) -> (f32, f32) {
+    let Some(t) = tiles.get(i) else {
+        return (0.0, 1.0);
+    };
+    // (début, fin) sur l'axe, puis sur l'axe croisé.
+    let axes = |o: &Tile| {
+        if horizontal {
+            ((o.x, o.x + o.w), (o.y, o.y + o.h))
+        } else {
+            ((o.y, o.y + o.h), (o.x, o.x + o.w))
+        }
+    };
+    let ((a0, a1), (c0, c1)) = axes(t);
+    let (mut lo, mut hi) = (0.0f32, 1.0f32);
+    for (k, o) in tiles.iter().enumerate() {
+        let ((o0, o1), (d0, d1)) = axes(o);
+        // Seules comptent les zones en face sur l'axe croisé.
+        if k == i || c1.min(d1) - c0.max(d0) <= 0.001 {
+            continue;
+        }
+        if o1 <= a0 + 0.001 {
+            lo = lo.max(o1);
+        } else if o0 >= a1 - 0.001 {
+            hi = hi.min(o0);
+        }
+    }
+    (lo, hi)
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -1000,7 +1092,7 @@ pub fn pages_from_lua(l: &Table) -> mlua::Result<Vec<Page>> {
                 }
             }
             Value::Table(p) => {
-                let page = Page {
+                let mut page = Page {
                     name: p
                         .get::<Option<String>>("name")?
                         .unwrap_or_default()
@@ -1012,6 +1104,8 @@ pub fn pages_from_lua(l: &Table) -> mlua::Result<Vec<Page>> {
                     },
                 };
                 page.validate().map_err(err)?;
+                // Jamais deux zones l'une sur l'autre à l'écran.
+                separate(&mut page.tiles);
                 out.push(page);
             }
             _ => return Err(err("panorama.pages : page { name, tiles } attendue.".into())),
@@ -1076,6 +1170,75 @@ mod tests {
         assert_eq!(tiles[0], Tile::new("meteo", 0.0, 0.0, 0.4, 1.0));
         assert!((tiles[1].x - 0.4).abs() < 1e-5 && (tiles[1].w - 0.6).abs() < 1e-5);
         assert_eq!(overlap_total(&tiles), 0.0);
+    }
+    #[test]
+    fn zones_superposees_separees() {
+        // La page de Jacques : météo sur tout l'écran, horloge dans le coin.
+        // L'horloge reste, la météo garde la droite.
+        let mut tiles = vec![
+            Tile::new("meteo", 0.0, 0.0, 1.0, 1.0),
+            Tile::new("clock", 0.0, 0.0, 0.3, 0.5),
+        ];
+        assert!(separate(&mut tiles));
+        assert_eq!(tiles[1], Tile::new("clock", 0.0, 0.0, 0.3, 0.5));
+        assert_eq!(tiles[0], Tile::new("meteo", 0.3, 0.0, 0.7, 1.0));
+        assert_eq!(overlap_total(&tiles), 0.0);
+        // Deux zones confondues : l'une cède sa moitié à l'autre.
+        let mut tiles = vec![
+            Tile::new("meteo", 0.0, 0.0, 1.0, 1.0),
+            Tile::new("clock", 0.0, 0.0, 1.0, 1.0),
+        ];
+        separate(&mut tiles);
+        assert_eq!(overlap_total(&tiles), 0.0, "{tiles:?}");
+        tiles.iter().for_each(|t| t.validate().unwrap());
+        // Une pile désordonnée : plus aucun recouvrement, zones valides.
+        let mut tiles: Vec<Tile> = (0..12)
+            .map(|k| {
+                let f = k as f32;
+                Tile::new("clock", (f * 0.07) % 0.6, (f * 0.11) % 0.5, 0.4, 0.5)
+            })
+            .collect();
+        separate(&mut tiles);
+        assert_eq!(overlap_total(&tiles), 0.0, "{tiles:?}");
+        tiles.iter().for_each(|t| t.validate().unwrap());
+        // Sans recouvrement : rien ne bouge (page Système).
+        let mut tiles = Page::system().tiles;
+        assert!(!separate(&mut tiles));
+        assert_eq!(tiles, Page::system().tiles);
+    }
+
+    #[test]
+    fn page_lue_sans_recouvrement() {
+        let l = mlua::Lua::new();
+        let t: Table = l
+            .load(
+                r#"{ { name = "Météo", tiles = {
+                    { widget = "meteo", x = 0, y = 0, w = 1, h = 1 },
+                    { widget = "clock", x = 0, y = 0, w = 0.3, h = 0.5 } } } }"#,
+            )
+            .eval()
+            .unwrap();
+        let pages = pages_from_lua(&t).unwrap();
+        assert_eq!(overlap_total(&pages[0].tiles), 0.0);
+    }
+
+    #[test]
+    fn bornes_des_curseurs() {
+        // Horloge à gauche, météo à droite : la météo ne recule pas sous
+        // l'horloge ; l'horloge ne s'élargit pas sur la météo.
+        let tiles = vec![
+            Tile::new("clock", 0.0, 0.0, 0.3, 0.5),
+            Tile::new("meteo", 0.3, 0.0, 0.7, 1.0),
+        ];
+        assert_eq!(free_span(&tiles, 1, true), (0.3, 1.0));
+        assert_eq!(free_span(&tiles, 0, true), (0.0, 0.3));
+        assert_eq!(free_span(&tiles, 0, false), (0.0, 1.0));
+        // En face de rien sur l'axe croisé : pas de borne.
+        let tiles = vec![
+            Tile::new("clock", 0.0, 0.0, 0.3, 0.5),
+            Tile::new("meteo", 0.5, 0.5, 0.5, 0.5),
+        ];
+        assert_eq!(free_span(&tiles, 0, true), (0.0, 1.0));
     }
     fn read(src: &str) -> mlua::Result<Design> {
         from_lua(&mlua::Lua::new().load(src).eval::<Table>()?)
@@ -1153,7 +1316,9 @@ mod tests {
         assert_eq!(t.len(), 2);
         assert_eq!(t[1].widget, "modules");
         assert!((t[1].x + t[1].w - 1.0).abs() < 1e-4);
-        assert!(needs_confirm("systemctl poweroff") && !needs_confirm("hyprdesk lock"));
+        assert!(needs_confirm("hyprdesk power poweroff") && !needs_confirm("hyprdesk lock"));
+        // Réglage enregistré avant MLG-625.
+        assert!(needs_confirm("systemctl reboot") && !needs_confirm("systemctl suspend"));
         d.set("shortcut_profile", "system").unwrap();
         // Un préréglage garde le profil choisi.
         d.apply_preset("forest").unwrap();

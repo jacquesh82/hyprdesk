@@ -169,6 +169,21 @@ impl Catalog {
         out
     }
 
+    /// L'application par défaut commune à tous ces types, celle que lance le
+    /// double clic : HyprFiles ne s'ouvre pas un fichier à lui-même.
+    pub fn default_for(&self, mimes: &[String]) -> Option<&DesktopApp> {
+        let one = |mime: &String| {
+            self.for_mime(mime)
+                .into_iter()
+                .find(|app| mime == "inode/directory" || app.id != crate::desktop::APP_ID)
+        };
+        let (first, rest) = mimes.split_first()?;
+        let app = one(first)?;
+        rest.iter()
+            .all(|mime| one(mime).is_some_and(|other| other.id == app.id))
+            .then_some(app)
+    }
+
     /// Les applications qui ouvrent tous ces types, dans l'ordre de
     /// préférence du premier.
     pub fn for_mimes(&self, mimes: &[String]) -> Vec<&DesktopApp> {
@@ -550,24 +565,65 @@ fn expand(app: &DesktopApp, words: &[String], paths: &[PathBuf], coded: bool) ->
 /// `$XDG_CONFIG_HOME/mimeapps.list` ([Default Applications] et [Added
 /// Associations]), le reste du fichier gardé tel quel.
 pub fn set_default(mimes: &[String], id: &str) -> io::Result<()> {
-    let file = config_home().join("mimeapps.list");
+    set_default_in(&config_home(), &current_desktops(), mimes, id)
+}
+
+/// [`set_default`] dans le dossier `config`. Le fichier propre au bureau
+/// (`hyprdesk-mimeapps.list`, que hyprdesk tient) est lu avant le commun :
+/// un type qu'il fixe déjà y est changé aussi, sans quoi le choix n'aurait
+/// aucun effet.
+pub fn set_default_in(
+    config: &Path,
+    desktops: &[String],
+    mimes: &[String],
+    id: &str,
+) -> io::Result<()> {
+    std::fs::create_dir_all(config)?;
+    for desktop in desktops {
+        let file = config.join(format!("{}-mimeapps.list", desktop.to_lowercase()));
+        let text = match std::fs::read_to_string(&file) {
+            Ok(text) => text,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
+        let held: Vec<String> = mimes
+            .iter()
+            .filter(|mime| {
+                text.lines()
+                    .filter_map(|line| line.split_once('='))
+                    .any(|(key, _)| key.trim() == mime.as_str())
+            })
+            .cloned()
+            .collect();
+        if !held.is_empty() {
+            replace(&file, &rewrite(&text, &held, id, false))?;
+        }
+    }
+    let file = config.join("mimeapps.list");
     let text = match std::fs::read_to_string(&file) {
         Ok(text) => text,
         Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e),
     };
-    let text = with_default(&text, mimes, id);
-    if let Some(parent) = file.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
+    replace(&file, &with_default(&text, mimes, id))
+}
+
+/// Remplace `file` d'un coup, jamais à moitié écrit.
+fn replace(file: &Path, text: &str) -> io::Result<()> {
     let mut temporary = tempfile::NamedTempFile::new_in(file.parent().unwrap_or(Path::new(".")))?;
     io::Write::write_all(&mut temporary, text.as_bytes())?;
-    temporary.persist(&file).map_err(|e| e.error)?;
+    temporary.persist(file).map_err(|e| e.error)?;
     Ok(())
 }
 
 /// Le texte d'un `mimeapps.list` où `id` ouvre ces types par défaut.
 pub fn with_default(text: &str, mimes: &[String], id: &str) -> String {
+    rewrite(text, mimes, id, true)
+}
+
+/// `added` : écrit aussi [Added Associations], que la spécification réserve
+/// au `mimeapps.list` commun.
+fn rewrite(text: &str, mimes: &[String], id: &str, added: bool) -> String {
     let desktop = format!("{id}.desktop");
     let mut sections: Vec<(String, Vec<String>)> = vec![(String::new(), Vec::new())];
     for line in text.lines() {
@@ -610,17 +666,19 @@ pub fn with_default(text: &str, mimes: &[String], id: &str) -> String {
         }
     };
     set("Default Applications", &|_| format!("{desktop};"));
-    set("Added Associations", &|old| {
-        let mut ids = vec![desktop.clone()];
-        ids.extend(
-            old.unwrap_or_default()
-                .split(';')
-                .map(str::trim)
-                .filter(|s| !s.is_empty() && *s != desktop)
-                .map(str::to_owned),
-        );
-        format!("{};", ids.join(";"))
-    });
+    if added {
+        set("Added Associations", &|old| {
+            let mut ids = vec![desktop.clone()];
+            ids.extend(
+                old.unwrap_or_default()
+                    .split(';')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && *s != desktop)
+                    .map(str::to_owned),
+            );
+            format!("{};", ids.join(";"))
+        });
+    }
     let mut out = String::new();
     for (name, lines) in sections {
         if !name.is_empty() {

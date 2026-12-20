@@ -1,5 +1,5 @@
 # Build this file from a Hyprdesk source checkout or pass HYPRFILES_SOURCE to makepkg.
-pkgname=hyprdesk-scout
+pkgname=hyprfiles
 pkgver=0.1.0
 pkgrel=1
 pkgdesc='HyprFiles, an Iced file manager for Linux'
@@ -26,10 +26,12 @@ optdepends=(
   'gvfs-dnssd: WebDAV plugin'
   'sshfs: SSHFS plugin'
   'udisks2: detect and mount removable drives'
-  'libsecret: save network passwords in the system keyring'
+  'org.freedesktop.secrets: save network passwords in the system keyring'
 )
-provides=('hyprfiles')
-conflicts=('hyprdesk' 'hyprfiles')
+# hyprdesk contenait HyprFiles jusqu'à la 0.5.1 ; ce paquet s'appelait
+# hyprdesk-scout.
+conflicts=('hyprdesk<0.5.2' 'hyprdesk-scout')
+replaces=('hyprdesk-scout')
 
 _source="${HYPRFILES_SOURCE:-$startdir/../..}"
 
@@ -51,5 +53,5 @@ check() {
 package() {
     cd "$_source"
     bash packaging/hyprfiles/install.sh --prefix "$pkgdir/usr" --binary "$srcdir/target/release/hyprdesk-scout"
-    install -Dm644 -t "$pkgdir/usr/share/doc/hyprdesk-scout/" docs/hyprfiles/*.md
+    install -Dm644 -t "$pkgdir/usr/share/doc/hyprfiles/" docs/hyprfiles/*.md
 }

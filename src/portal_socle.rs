@@ -834,17 +834,16 @@ impl Wallpaper {
 // --- Portail Inhibit (FDO.6, MLG-386) ----------------------------------------
 
 /// Les drapeaux de `Inhibit` de la spec : 1 = Logout, 2 = UserSwitch,
-/// 4 = Suspend, 8 = Idle. Ce que `systemd-inhibit` sait tenir : Suspend
+/// 4 = Suspend, 8 = Idle. Ce que logind sait tenir : Suspend
 /// (`sleep`) et Idle (`idle`) ; Logout et UserSwitch ne passent pas par la
 /// veille du système et sont journalisés sans tenue.
 const INHIBIT_SUSPEND: u32 = 4;
 const INHIBIT_IDLE: u32 = 8;
 
-/// Une demande d'inhibition tenue : le subprocess `systemd-inhibit` qui la
-/// porte (motif du Panorama, MLG-249) — tué quand la demande lâche, il meurt
-/// avec le socle.
+/// Une demande d'inhibition tenue : l'inhibiteur logind qui la porte, lâché
+/// avec elle ou avec le socle.
 struct Tenue {
-    enfant: std::process::Child,
+    _retenue: crate::logind::Retenue,
     qui: String,
 }
 
@@ -865,9 +864,14 @@ impl Default for Inhibiteur {
 }
 
 impl Inhibiteur {
-    /// Prend l'inhibiteur logind pour cette demande : `systemd-inhibit`
-    /// `--what=idle:sleep` d'après les drapeaux, `--who` nomme l'application.
-    fn prendre(&self, handle: &ObjectPath<'_>, app_id: &str, flags: u32) -> Result<(), String> {
+    /// Prend l'inhibiteur logind pour cette demande : `idle:sleep` d'après
+    /// les drapeaux, la raison nomme l'application.
+    async fn prendre(
+        &self,
+        handle: &ObjectPath<'_>,
+        app_id: &str,
+        flags: u32,
+    ) -> Result<(), String> {
         let mut quoi = String::new();
         if flags & INHIBIT_SUSPEND != 0 {
             quoi.push_str("sleep");
@@ -882,34 +886,28 @@ impl Inhibiteur {
             // Rien demandé de tenable : la demande est admise sans effet.
             return Ok(());
         }
-        let enfant = std::process::Command::new("systemd-inhibit")
-            .args([
-                &format!("--what={quoi}"),
-                "--who=hyprdesk-portal",
-                &format!("--why={app_id}"),
-                "--mode=block",
-                "tail",
-                &format!("--pid={}", std::process::id()),
-                "-f",
-                "/dev/null",
-            ])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .map_err(|e| format!("systemd-inhibit : {e}"))?;
         let qui = app_id.to_string();
-        self.tenues
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push((handle.to_owned(), Tenue { enfant, qui }));
+        let pourquoi = qui.clone();
+        let retenue = tokio::task::spawn_blocking(move || {
+            crate::logind::retenir(&quoi, "hyprdesk-portal", &pourquoi)
+        })
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()))
+        .map_err(|e| format!("logind : {e}"))?;
+        self.tenues.lock().unwrap_or_else(|e| e.into_inner()).push((
+            handle.to_owned(),
+            Tenue {
+                _retenue: retenue,
+                qui,
+            },
+        ));
         Ok(())
     }
 
     /// Lâche l'inhibiteur de la demande et retire son objet `Request`
     /// (fermeture de la demande par l'application, ou fin du socle).
     pub async fn lâcher(&self, conn: &Connection, handle: &ObjectPath<'_>) {
-        // Le subprocess tué sous le verrou ; l'objet retiré après, sans lui.
+        // L'inhibiteur retiré sous le verrou ; l'objet après, sans lui.
         let tenu = {
             let mut tenues = self.tenues.lock().unwrap_or_else(|e| e.into_inner());
             tenues
@@ -917,9 +915,7 @@ impl Inhibiteur {
                 .position(|(h, _)| h.as_str() == handle.as_str())
                 .map(|i| tenues.remove(i))
         };
-        if let Some((_, mut tenue)) = tenu {
-            let _ = tenue.enfant.kill();
-            let _ = tenue.enfant.wait();
+        if let Some((_, tenue)) = tenu {
             let _ = conn.object_server().remove::<RequestObj, _>(handle).await;
             tracing::info!("portail inhibit : {} a lâché la veille", tenue.qui);
         }
@@ -935,18 +931,13 @@ impl Inhibiteur {
             .await;
     }
 
-    /// Lâche toutes les tenues (arrêt du socle) ; les subprocess meurent
-    /// avec lui de toute façon, mais proprement et tout de suite.
+    /// Lâche toutes les tenues (arrêt du socle) : elles tombent avec lui de
+    /// toute façon, mais tout de suite.
     fn tout_lâcher(&self) {
-        for (_, mut tenue) in self
-            .tenues
+        self.tenues
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .drain(..)
-        {
-            let _ = tenue.enfant.kill();
-            let _ = tenue.enfant.wait();
-        }
+            .clear();
     }
 }
 
@@ -992,7 +983,7 @@ impl Inhibiteur {
                 return;
             }
         };
-        if let Err(e) = self.prendre(&handle.as_ref(), &app_id, flags) {
+        if let Err(e) = self.prendre(&handle.as_ref(), &app_id, flags).await {
             tracing::warn!("portail inhibit : demande {n} : {e}");
             retirer_request(server, &handle.as_ref()).await;
             return;
@@ -2201,7 +2192,7 @@ mod tests {
     }
 
     /// L'interface Inhibit sur le bus (MLG-386) : une demande prend la veille
-    /// (`systemd-inhibit`), `Close` de la demande la lâche et retire son
+    /// (retenue factice en test), `Close` de la demande la lâche et retire son
     /// objet `Request` ; un monitor crée sa session, `QueryEndResponse`
     /// passe.
     #[tokio::test(flavor = "multi_thread")]
@@ -2244,7 +2235,7 @@ mod tests {
             .interface::<_, RequestObj>(handle.as_str())
             .await
             .expect("Request encore servi");
-        // Le subprocess systemd-inhibit vit (la veille est retenue).
+        // La tenue est gardée (la veille est retenue).
         let inhibiteur = conn
             .object_server()
             .interface::<_, Inhibiteur>(OBJECT_PATH)

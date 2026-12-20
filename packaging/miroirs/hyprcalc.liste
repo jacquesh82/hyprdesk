@@ -1,0 +1,15 @@
+# Miroir public de HyprCalc (scripts/miroir.sh) : ce qui part de hyprdesk
+# vers github.com/jacquesh82/hyprcalc, aux mêmes chemins. Clés : voir
+# hyprterm.liste. Pas d'installeur en une ligne : packaging/hyprcalc/install.sh
+# après cargo build (README du modèle).
+depot   jacquesh82/hyprcalc
+paquet  hyprdesk-calc
+membre  crates/hyprdesk-calc
+membre  crates/hyprdesk-theme-client
+patch   iced_wgpu
+patch   iced_graphics
+patch   iced_tiny_skia
+chemin  assets/fonts/mindlog
+chemin  packaging/hyprcalc
+chemin  LICENSE
+modele  hyprcalc

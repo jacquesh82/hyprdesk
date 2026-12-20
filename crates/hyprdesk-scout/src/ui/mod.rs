@@ -1,14 +1,14 @@
 use crate::keymap::Command;
 use crate::{
     app::{
-        App, Message, column_scroll_id, film_id, input_id, location_label, palette_actions,
-        scroll_id, thumb_edge,
+        App, Message, ROW_THUMBNAILS, THUMB_LARGE, THUMB_SMALL, column_scroll_id, film_id,
+        input_id, location_label, palette_actions, scroll_id, thumb_edge,
     },
     browser::{
         Action, Admin, Browser, Dialog, FILM_PITCH, FileAction, GRID_PADDING, LIST_PADDING, Look,
-        Menu, NavAction, NetAction, PanelAction, PeekAction, PickAction, PrefAction, Route,
-        ServiceAction, ShellAction, Slot, Tab, TabAction, TagAction, TextCommand, grid_columns,
-        grid_pitch, list_pitch, visible,
+        Magnify, Menu, NavAction, NetAction, PanelAction, PeekAction, PickAction, PrefAction,
+        Route, ServiceAction, ShellAction, Slot, Tab, TabAction, TagAction, TextCommand,
+        grid_columns, grid_pitch, list_pitch, visible,
     },
     config::Appearance,
     filename::Filename,
@@ -21,6 +21,7 @@ use crate::{
     plugins::{Protocol, SearchBackend},
     preview::{self, Preview},
     theme::{Design, fill, mix},
+    zoom::{Magnifier, Scale, Zoom},
 };
 use iced::{
     Alignment, Border, Color, ContentFit, Element, Fill, Radians, Rotation, alignment,
@@ -39,6 +40,7 @@ mod archive;
 mod arrange;
 mod chooser;
 mod dialogs;
+mod info;
 mod inspector;
 #[cfg(test)]
 pub(crate) use inspector::path_segments;
@@ -74,10 +76,19 @@ pub fn view(app: &App, id: window::Id) -> Element<'_, Message> {
 
 type El<'a> = Element<'a, Message>;
 
-/// Entrée de menu : libellé, raccourci, action, et si elle détruit.
 /// Entrée de menu : libellé (traduit au rendu s'il est fixe, tel quel s'il
-/// est composé, comme « Ouvrir avec Firefox »), raccourci, action, danger.
-type MenuItem = (Cow<'static, str>, Option<&'static str>, Action, bool);
+/// est composé, comme « Ouvrir avec Firefox »), raccourci, action, ton.
+type MenuItem = (Cow<'static, str>, Option<&'static str>, Action, Tone);
+
+/// Ce qu'une entrée de menu fait remarquer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tone {
+    Plain,
+    /// Elle détruit.
+    Danger,
+    /// L'application par défaut, en gras.
+    Default,
+}
 
 #[derive(Clone, Copy)]
 struct Ui<'a> {
@@ -111,6 +122,25 @@ impl<'a> Ui<'a> {
 
     fn size(self) -> f32 {
         self.design.typography.body_size
+    }
+
+    /// Libellé d'une entrée de menu, au ton qu'elle demande.
+    fn menu_label(self, label: Cow<'static, str>, tone: Tone) -> widget::Text<'a> {
+        let d = self.design;
+        let body = d.typography.body;
+        text(label)
+            .font(match tone {
+                Tone::Default => iced::Font {
+                    weight: iced::font::Weight::Bold,
+                    ..body
+                },
+                _ => body,
+            })
+            .color(if tone == Tone::Danger {
+                d.danger
+            } else {
+                d.ink
+            })
     }
 
     fn caption(self, value: impl widget::text::IntoFragment<'a>) -> widget::Text<'a> {
@@ -231,6 +261,22 @@ impl<'a> Ui<'a> {
         .into()
     }
 
+    /// Ctrl+molette : zoom plutôt que défilement. La couche du dessus ne
+    /// prend la molette que pendant que Ctrl est tenu (`on`) ; elle reste là
+    /// sinon, pour que le contenu garde son état.
+    fn wheel_zoom(
+        self,
+        content: El<'a>,
+        on: bool,
+        action: impl Fn(iced::mouse::ScrollDelta) -> Action + 'a,
+    ) -> El<'a> {
+        let mut wheel = mouse_area(Space::new().width(Fill).height(Fill));
+        if on {
+            wheel = wheel.on_scroll(move |delta| self.act(action(delta)));
+        }
+        stack![content, wheel].width(Fill).height(Fill).into()
+    }
+
     fn browser(self, browser: &'a Browser) -> El<'a> {
         let arranging = browser.arrange.is_some();
         let mut files = row![].height(Fill).width(Fill).spacing(8);
@@ -238,7 +284,12 @@ impl<'a> Ui<'a> {
             let tab = pane.tab();
             // Clic droit sur le fond : menu du dossier. Un élément cliqué
             // capture l'appui et ouvre le sien.
-            let mut body = mouse_area(self.content(tab))
+            let content = self.wheel_zoom(
+                self.content(tab),
+                browser.modifiers.control(),
+                move |delta| Action::Tab(TabAction::Zoom(Some(index), Zoom::Wheel(delta))),
+            );
+            let mut body = mouse_area(content)
                 .on_right_press(self.act(Action::Pick(PickAction::BackgroundMenu(index))));
             // Déposé sur le fond (ou sur un fichier) : dans le dossier affiché.
             if self.dragging().is_some() {
@@ -319,13 +370,17 @@ fn one_line<'a>(name: impl widget::text::IntoFragment<'a>, size: f32) -> widget:
     text(name).size(size).wrapping(text::Wrapping::None)
 }
 
+/// `value` raccourci en son milieu. La fin reste lisible, même courte :
+/// souvent un numéro et l'extension, seuls à distinguer deux noms.
 fn short(value: &str, limit: usize) -> String {
     let characters = value.chars().count();
     if characters <= limit {
         return value.into();
     }
-    let left = limit * 2 / 3;
-    let right = limit - left - 1;
+    let right = (limit / 3)
+        .max(8.min(limit / 2))
+        .min(limit.saturating_sub(1));
+    let left = limit.saturating_sub(right + 1);
     format!(
         "{}…{}",
         value.chars().take(left).collect::<String>(),

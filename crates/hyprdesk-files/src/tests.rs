@@ -467,3 +467,72 @@ fn folders_never_fall_back_to_a_document() {
         "même image, même fichier"
     );
 }
+
+#[cfg(feature = "theme")]
+#[test]
+fn icone_du_design_avant_le_theme() {
+    use hyprdesk_theme_client::desktop::{Preferences, SCHEMA, smartui_apps};
+    let d = tempfile::tempdir().unwrap();
+    let apps = smartui_apps(d.path());
+    let pack = apps.parent().unwrap().join("mimetypes");
+    std::fs::create_dir_all(&pack).unwrap();
+    std::fs::create_dir_all(&apps).unwrap();
+    std::fs::write(pack.join("text-x-generic.svg"), "<svg/>").unwrap();
+    let mut p = Preferences {
+        schema: SCHEMA,
+        smartui: true,
+        icon_theme: None,
+        font: None,
+        text_scale: 1.0,
+        language: "fr".into(),
+        terminal: Vec::new(),
+        index_socket: None,
+        icons_stamp: 0,
+        smartui_pack: true,
+        window_profile: None,
+    };
+    let trouve = crate::icons::find("text-x-generic", Some(&p), &apps, 48);
+    assert_eq!(trouve, Some(pack.join("text-x-generic.svg")));
+    // Pack coupé : plus le design, la recherche passe au thème.
+    p.smartui_pack = false;
+    assert_eq!(crate::icons::find_design("text-x-generic", &p, &apps), None);
+    // Un nom qu'aucun thème n'a.
+    assert_eq!(
+        crate::icons::find("hyprnote-essai-introuvable", None, &apps, 48),
+        None
+    );
+}
+
+#[test]
+fn recherche_langage() {
+    use crate::search::{Criterion, Query, category, sensitive};
+    let q = Query::parse(r#"rapport ext:md OR content:"mot clé" NOT path:archive"#).unwrap();
+    // Branche 1 : nom « rapport » et extension md.
+    let nom_md = |c: &Criterion| {
+        matches!(c, Criterion::Name(n) if n == "rapport")
+            || matches!(c, Criterion::Extension(e) if e == "md")
+    };
+    assert!(q.matches(nom_md));
+    // Branche 2 : contenu, hors d'un chemin « archive ».
+    assert!(q.matches(|c| matches!(c, Criterion::Content(_))));
+    assert!(!q.matches(|c| matches!(c, Criterion::Content(_) | Criterion::Path(_))));
+    assert_eq!(q.contents(), ["mot clé"]);
+    assert!(!q.needs_tags());
+    assert!(Query::parse("tag:rouge").unwrap().requires_tag());
+    for faux in [
+        "\"ouvert",
+        "NOT",
+        "OR",
+        "size:12zz",
+        "modified:demain",
+        "x:y",
+    ] {
+        assert!(Query::parse(faux).is_err(), "{faux}");
+    }
+    assert!(
+        sensitive(std::ffi::OsStr::new(".git")) && sensitive(std::ffi::OsStr::new(".env.local"))
+    );
+    assert!(!sensitive(std::ffi::OsStr::new("src")));
+    assert_eq!(category(std::path::Path::new("a.YML")), "text");
+    assert_eq!(category(std::path::Path::new("a.bin")), "file");
+}

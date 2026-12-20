@@ -41,6 +41,9 @@ pub struct Tally {
 pub struct Occupancy {
     pub computed: i64,
     pub files: u64,
+    /// Dossiers sous la racine (MLG-732).
+    #[serde(default)]
+    pub dirs: u64,
     pub size: u64,
     pub categories: Vec<Share>,
     pub children: Vec<Child>,

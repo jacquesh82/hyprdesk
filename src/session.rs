@@ -1,8 +1,12 @@
 //! hyprdesk, racine de session : il lance et supervise des composants
 //! (`hd.component`) — démarrage avec le démon, relance après un plantage
 //! (délai croissant), arrêt avec le démon. Les composants sont ses enfants.
+//!
+//! [`supervise`] sert aussi à `hyprdesk start`, qui tient le démon lui-même
+//! avec une autre [`Politique`] ([`crate::superviseur`]).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -21,7 +25,7 @@ pub struct Status {
 }
 
 struct Handle {
-    task: tokio::task::JoinHandle<()>,
+    task: tokio::task::JoinHandle<Fin>,
     def: ComponentDef,
     stop: watch::Sender<bool>,
     status: Arc<Mutex<Status>>,
@@ -32,9 +36,62 @@ static COMPONENTS: LazyLock<Mutex<HashMap<String, Handle>>> =
 
 static OPERATIONS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Plus de `MAX_FAILS` arrêts en moins de `FAIL_WINDOW` : on abandonne.
-const MAX_FAILS: usize = 5;
-const FAIL_WINDOW: Duration = Duration::from_secs(60);
+/// Comment un programme supervisé est relancé et arrêté.
+#[derive(Clone, Copy)]
+pub struct Politique {
+    /// Plus de `essais` arrêts en moins de `fenêtre` : on abandonne.
+    pub essais: usize,
+    pub fenêtre: Duration,
+    /// Attente avant la n-ième relance (à partir de 0).
+    pub attente: fn(u32) -> Duration,
+    /// Délai laissé après SIGTERM avant de tuer.
+    pub arrêt: Duration,
+    /// Que faire après la sortie du programme (son code, `None` : signal).
+    pub suite: fn(Option<i32>) -> Suite,
+    /// Fichier où noter ses pid, pour arrêter après un arrêt brutal de
+    /// hyprdesk ceux qui lui ont survécu ([`arrêter_orphelins`]).
+    pub registre: Option<&'static str>,
+}
+
+/// Ce qui suit la sortie d'un programme supervisé.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Suite {
+    /// Arrêt inattendu : compté, relancé après une attente.
+    Relancer,
+    /// Relance demandée par le programme : tout de suite, sans la compter.
+    Aussitôt,
+    /// Arrêt voulu.
+    Finir,
+}
+
+/// Comment une supervision s'est terminée.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fin {
+    /// hyprdesk a demandé l'arrêt.
+    Demandée,
+    /// Le programme s'est arrêté, et n'est pas à relancer.
+    Voulue,
+    /// Trop de plantages rapprochés, ou lancement impossible.
+    Abandon,
+}
+
+/// Registre des composants du démon.
+pub const COMPOSANTS: &str = "hyprdesk.composants";
+
+fn composant(restart: bool) -> Politique {
+    Politique {
+        essais: 5,
+        fenêtre: Duration::from_secs(60),
+        attente: backoff,
+        arrêt: Duration::from_secs(3),
+        suite: if restart {
+            |_| Suite::Relancer
+        } else {
+            |_| Suite::Finir
+        },
+        registre: Some(COMPOSANTS),
+    }
+}
 
 fn backoff(n: u32) -> Duration {
     Duration::from_secs([1, 2, 5, 10, 30][(n as usize).min(4)])
@@ -51,11 +108,86 @@ fn terminate(pid: u32) {
     signal_group(pid, "-TERM");
 }
 
-async fn supervise(def: ComponentDef, mut stop: watch::Receiver<bool>, status: Arc<Mutex<Status>>) {
+/// Les programmes en vie, par registre et par nom.
+static REGISTRES: Mutex<BTreeMap<(&'static str, String), u32>> = Mutex::new(BTreeMap::new());
+
+/// Dossier des registres : celui du verrou, propre à la session.
+fn dossier_des_registres() -> PathBuf {
+    if cfg!(test) {
+        return std::env::temp_dir().join(format!("hyprdesk-registres-{}", std::process::id()));
+    }
+    crate::single::lock_path()
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_default()
+}
+
+/// Démarrage du processus, en tics : avec le pid, il désigne un processus
+/// et un seul.
+fn tics(pid: u32) -> Option<u64> {
+    crate::procfs::tics_de_stat(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+}
+
+/// Note (ou oublie, `None`) le pid d'un programme dans son registre.
+fn noter(registre: Option<&'static str>, nom: &str, pid: Option<u32>) {
+    let Some(registre) = registre else { return };
+    let mut tous = REGISTRES.lock().unwrap_or_else(|e| e.into_inner());
+    let clé = (registre, nom.to_string());
+    match pid {
+        Some(p) => tous.insert(clé, p),
+        None => tous.remove(&clé),
+    };
+    let texte: String = tous
+        .iter()
+        .filter(|((r, _), _)| *r == registre)
+        .filter_map(|((_, n), p)| Some(format!("{p} {} {n}\n", tics(*p)?)))
+        .collect();
+    let _ = std::fs::write(dossier_des_registres().join(registre), texte);
+}
+
+/// Arrête les programmes d'un registre qui ont survécu à un hyprdesk tué net
+/// (hypridle, agent polkit…) : leurs remplaçants feraient double emploi. Un
+/// pid repris depuis par un autre programme est laissé. Bloquant, court.
+pub fn arrêter_orphelins(registre: &str) {
+    let chemin = dossier_des_registres().join(registre);
+    let Ok(texte) = std::fs::read_to_string(&chemin) else {
+        return;
+    };
+    let _ = std::fs::remove_file(&chemin);
+    let survivants: Vec<(u32, u64, &str)> = texte
+        .lines()
+        .filter_map(|l| {
+            let mut mots = l.splitn(3, ' ');
+            let (pid, début) = (mots.next()?.parse().ok()?, mots.next()?.parse().ok()?);
+            (tics(pid) == Some(début)).then_some((pid, début, mots.next().unwrap_or_default()))
+        })
+        .collect();
+    for (pid, _, nom) in &survivants {
+        tracing::info!("{nom} (pid {pid}) : resté d'un arrêt brutal, arrêté");
+        terminate(*pid);
+    }
+    let fin = Instant::now() + Duration::from_secs(2);
+    while survivants.iter().any(|(p, d, _)| tics(*p) == Some(*d)) && Instant::now() < fin {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    for (pid, début, _) in &survivants {
+        if tics(*pid) == Some(*début) {
+            signal_group(*pid, "-KILL");
+        }
+    }
+}
+
+/// Lance `def` et le garde en vie selon `politique`, jusqu'à `stop`.
+pub async fn supervise(
+    def: ComponentDef,
+    politique: Politique,
+    mut stop: watch::Receiver<bool>,
+    status: Arc<Mutex<Status>>,
+) -> Fin {
     let mut fails: Vec<Instant> = Vec::new();
     loop {
         if *stop.borrow() {
-            return;
+            return Fin::Demandée;
         }
         // `exec` : le shell laisse la place au programme, qu'on arrête directement.
         let child = tokio::process::Command::new("sh")
@@ -75,10 +207,12 @@ async fn supervise(def: ComponentDef, mut stop: watch::Receiver<bool>, status: A
                     s.last_exit = Some(e.to_string());
                     s.given_up = true;
                 }
-                return;
+                return Fin::Abandon;
             }
         };
         let pid = child.id();
+        let mut code = None;
+        noter(politique.registre, &def.name, pid);
         tracing::info!(
             "{}",
             crate::tr!(
@@ -92,8 +226,12 @@ async fn supervise(def: ComponentDef, mut stop: watch::Receiver<bool>, status: A
         }
         tokio::select! {
             r = child.wait() => {
+                noter(politique.registre, &def.name, None);
                 let why = match r {
-                    Ok(st) => st.to_string(),
+                    Ok(st) => {
+                        code = st.code();
+                        st.to_string()
+                    }
                     Err(e) => e.to_string(),
                 };
                 tracing::warn!("{}", crate::tr!("composant {p0} arrêté : {why}", p0 = def.name, why = why));
@@ -106,14 +244,15 @@ async fn supervise(def: ComponentDef, mut stop: watch::Receiver<bool>, status: A
                 if let Some(p) = pid {
                     terminate(p);
                 }
-                let how = match tokio::time::timeout(Duration::from_secs(3), child.wait()).await {
+                let how = match tokio::time::timeout(politique.arrêt, child.wait()).await {
                     Ok(Ok(st)) => st.to_string(),
                     Ok(Err(e)) => e.to_string(),
                     Err(_) => {
                         let _ = child.kill().await;
-                        crate::i18n::tr("tué après 3 s").to_string()
+                        crate::tr!("tué après {n} s", n = politique.arrêt.as_secs())
                     }
                 };
+                noter(politique.registre, &def.name, None);
                 if let Ok(mut s) = status.lock() {
                     s.pid = None;
                     s.last_exit = Some(how.clone());
@@ -123,19 +262,24 @@ async fn supervise(def: ComponentDef, mut stop: watch::Receiver<bool>, status: A
                     "{}",
                     crate::tr!("composant {p0} arrêté à la demande de hyprdesk : {how}", p0 = def.name, how = how)
                 );
-                return;
+                return Fin::Demandée;
             }
         }
         if let Some(p) = pid {
             signal_group(p, "-KILL");
         }
-        if !def.restart || *stop.borrow() {
-            return;
+        if *stop.borrow() {
+            return Fin::Demandée;
+        }
+        match (politique.suite)(code) {
+            Suite::Finir => return Fin::Voulue,
+            Suite::Aussitôt => continue,
+            Suite::Relancer => {}
         }
         let now = Instant::now();
-        fails.retain(|t| now.duration_since(*t) < FAIL_WINDOW);
+        fails.retain(|t| now.duration_since(*t) < politique.fenêtre);
         fails.push(now);
-        if fails.len() > MAX_FAILS {
+        if fails.len() > politique.essais {
             tracing::error!(
                 "{}",
                 crate::tr!(
@@ -154,15 +298,15 @@ async fn supervise(def: ComponentDef, mut stop: watch::Receiver<bool>, status: A
             if let Ok(mut s) = status.lock() {
                 s.given_up = true;
             }
-            return;
+            return Fin::Abandon;
         }
         let n = status.lock().map(|mut s| {
             s.restarts += 1;
             s.restarts
         });
         tokio::select! {
-            _ = tokio::time::sleep(backoff(n.unwrap_or(1).saturating_sub(1))) => {}
-            _ = stop.changed() => return,
+            _ = tokio::time::sleep((politique.attente)(n.unwrap_or(1).saturating_sub(1))) => {}
+            _ = stop.changed() => return Fin::Demandée,
         }
     }
 }
@@ -215,7 +359,12 @@ fn sync_one(def: ComponentDef) {
     }
     let (tx, rx) = watch::channel(false);
     let status = Arc::new(Mutex::new(Status::default()));
-    let task = tokio::spawn(supervise(def.clone(), rx, status.clone()));
+    let task = tokio::spawn(supervise(
+        def.clone(),
+        composant(def.restart),
+        rx,
+        status.clone(),
+    ));
     map.insert(
         def.name.clone(),
         Handle {
@@ -264,6 +413,79 @@ pub fn snapshot() -> Vec<(ComponentDef, Status)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Un programme resté d'un arrêt brutal est arrêté ; un pid repris par un
+    /// autre ne l'est pas.
+    #[test]
+    fn orphelins_arretes() {
+        use std::os::unix::process::CommandExt;
+        let dormir = || {
+            std::process::Command::new("sleep")
+                .arg("30")
+                .process_group(0)
+                .spawn()
+                .unwrap()
+        };
+        let (mut resté, mut autre) = (dormir(), dormir());
+        std::fs::create_dir_all(dossier_des_registres()).unwrap();
+        let f = dossier_des_registres().join("essai.orphelins");
+        std::fs::write(
+            &f,
+            format!(
+                "{} {} hypridle\n{} 1 repris\nabîmé\n",
+                resté.id(),
+                tics(resté.id()).unwrap(),
+                autre.id()
+            ),
+        )
+        .unwrap();
+        // Le parent est ici l'essai : il doit recueillir la sortie.
+        let recueil = std::thread::spawn(move || resté.wait().unwrap());
+        arrêter_orphelins("essai.orphelins");
+        assert!(!recueil.join().unwrap().success());
+        assert!(autre.try_wait().unwrap().is_none(), "autre programme tué");
+        let _ = autre.kill();
+        let _ = autre.wait();
+        assert!(!f.exists());
+    }
+
+    /// Codes de sortie : relance demandée aussitôt, arrêt voulu sans relance.
+    #[tokio::test]
+    async fn suites_du_code_de_sortie() {
+        let dossier = std::env::temp_dir().join(format!("hyprdesk-suites-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dossier);
+        std::fs::create_dir_all(&dossier).unwrap();
+        let témoin = dossier.join("passages");
+        // Premier passage : relance demandée (76) ; second : arrêt voulu (75).
+        let def = ComponentDef {
+            name: "codes".into(),
+            exec: format!(
+                "sh -c 'echo x >> {0}; [ $(wc -l < {0}) = 1 ] && exit 76; exit 75'",
+                témoin.display()
+            ),
+            restart: true,
+        };
+        let politique = Politique {
+            attente: |_| Duration::from_secs(60),
+            suite: |c| match c {
+                Some(75) => Suite::Finir,
+                Some(76) => Suite::Aussitôt,
+                _ => Suite::Relancer,
+            },
+            registre: None,
+            ..composant(true)
+        };
+        let (_tx, rx) = watch::channel(false);
+        let fin = tokio::time::timeout(
+            Duration::from_secs(10),
+            supervise(def, politique, rx, Arc::default()),
+        )
+        .await
+        .expect("sans attente");
+        assert_eq!(fin, Fin::Voulue);
+        assert_eq!(std::fs::read_to_string(&témoin).unwrap(), "x\nx\n");
+        let _ = std::fs::remove_dir_all(&dossier);
+    }
 
     #[tokio::test]
     async fn supervision_relance_et_arret() {

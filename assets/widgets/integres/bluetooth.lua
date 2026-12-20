@@ -3,6 +3,7 @@
 -- appairage en un clic, appareils oubliés depuis « Gérer les appareils… ».
 local function devices(kind)
     local list = {}
+    if not hd.has("bluetoothctl") then return list end
     for mac, name in hd.exec("LC_ALL=C bluetoothctl devices " .. kind .. " 2>/dev/null"):gmatch("Device (%S+) ([^\n]+)") do
         list[#list + 1] = { mac = mac, name = name }
     end
@@ -24,6 +25,7 @@ local function reopen()
 end
 
 local function powered()
+    if not hd.has("bluetoothctl") then return nil end
     local show = hd.exec("LC_ALL=C bluetoothctl show 2>/dev/null")
     if show == "" then return nil end
     return show:find("Powered: yes") ~= nil

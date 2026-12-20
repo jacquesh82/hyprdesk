@@ -17,38 +17,32 @@
 //!   préréglage Arrière-plan sont plafonnés à un cœur.
 //! - **Historique** : un relevé par minute, 24 h (`hyprdesk_perfmon::journal`).
 //!
-//! Tout passe par `systemctl --user set-property --runtime` : rien ne
-//! survit au redémarrage, et une valeur réglée par la personne n'est jamais
+//! Tout passe par `hyprdesk_perfmon::cgroup`, avec ou sans systemd. Sans lui,
+//! la veille active d'abord les groupes de la session, si polkit l'accorde
+//! sans mot de passe. Rien ne survit au redémarrage, et une valeur réglée par la personne n'est jamais
 //! écrasée (on ne touche qu'aux unités restées aux valeurs par défaut).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use hyprdesk_perfmon::cgroup::{self, Noeud};
+use hyprdesk_perfmon::cgroup::{self, Moteur, Noeud, Propriete};
 use hyprdesk_perfmon::regles::Config;
-use hyprdesk_perfmon::{journal, systeme};
+use hyprdesk_perfmon::{journal, natif, systeme};
 
-/// Poids processeur du premier plan, du sommeil, et celui de systemd.
+/// Poids processeur du premier plan, du sommeil, et celui du noyau.
 const POIDS_PREMIER: u32 = 300;
 const POIDS_SOMMEIL: u32 = 10;
 const POIDS_DEFAUT: u32 = 100;
 /// Période de la veille.
 pub const PERIODE: Duration = Duration::from_secs(30);
 
-fn systemctl(args: &[&str]) -> bool {
-    std::process::Command::new("systemctl")
-        .arg("--user")
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
-}
+/// Essais d'activation des groupes : une session encore inactive au lancement
+/// (autre terminal affiché) les obtient au tour suivant.
+const ESSAIS: u32 = 5;
 
-fn poser(unite: &str, propriete: &str) -> bool {
-    systemctl(&["set-property", "--runtime", "--", unite, propriete])
+fn poser(unite: &str, propriete: Propriete) -> bool {
+    cgroup::poser(unite, propriete).is_ok()
 }
 
 /// Chemin du cgroup d'un processus (`/proc/<pid>/cgroup`, ligne `0::`).
@@ -62,8 +56,10 @@ fn cgroup_du_pid(pid: u32) -> Option<String> {
 /// Unité réglable d'un chemin de cgroup : une scope ou un service sous le
 /// gestionnaire de la personne (pas le gestionnaire lui-même).
 fn unite_reglable(chemin: &str, gestionnaire: &str) -> Option<String> {
-    let reste = chemin.strip_prefix(gestionnaire)?.strip_prefix('/')?;
-    let unite = reste.rsplit('/').next()?;
+    if !cgroup::reglable(chemin, gestionnaire) {
+        return None;
+    }
+    let unite = chemin.rsplit('/').next()?;
     (unite.ends_with(".scope") || unite.ends_with(".service"))
         .then(|| unite.to_string())
         .filter(|u| u != "init.scope")
@@ -84,6 +80,9 @@ static PREMIER: Mutex<Option<(String, String)>> = Mutex::new(None);
 /// scope, la précédente revient. Bloquant (systemctl) : hors du fil de
 /// l'interface.
 pub fn premier_plan(pid: Option<u32>) {
+    if !cgroup::groupes_disponibles() {
+        return;
+    }
     let cfg = Config::lire();
     let mut garde = PREMIER.lock().unwrap_or_else(|p| p.into_inner());
     let gestionnaire = cgroup::gestionnaire();
@@ -99,13 +98,13 @@ pub fn premier_plan(pid: Option<u32>) {
     if let Some((u, c)) = garde.take()
         && lire_u64(&c, "cpu.weight") == Some(POIDS_PREMIER as u64)
     {
-        poser(&u, "CPUWeight=");
+        poser(&u, Propriete::PoidsCpu(None));
     }
     if let Some((u, c)) = nouveau
         // Seulement une unité restée au poids par défaut : un réglage de la
         // personne (ou le sommeil) ne s'écrase pas.
         && lire_u64(&c, "cpu.weight") == Some(POIDS_DEFAUT as u64)
-        && poser(&u, &format!("CPUWeight={POIDS_PREMIER}"))
+        && poser(&u, Propriete::PoidsCpu(Some(POIDS_PREMIER)))
     {
         *garde = Some((u, c));
     }
@@ -145,6 +144,8 @@ pub struct Veille {
     /// Groupes Arrière-plan plafonnés par l'économie d'énergie.
     economises: Vec<String>,
     dernier_journal: Option<Instant>,
+    /// Essais d'activation des groupes déjà faits.
+    essais: u32,
 }
 
 /// Programme d'une unité : son premier processus.
@@ -173,11 +174,34 @@ fn applications(arbre: &[Noeud]) -> impl Iterator<Item = &Noeud> {
 }
 
 impl Veille {
+    /// Donne ses groupes à la session, là où systemd ne le fait pas. Jamais
+    /// de mot de passe demandé d'ici : HyprPerf a un bouton pour cela.
+    fn activer(&mut self, cfg: &Config) {
+        if cgroup::moteur() != Moteur::Natif
+            || !cfg.scopes
+            || self.essais >= ESSAIS
+            || cgroup::groupes_disponibles()
+        {
+            return;
+        }
+        self.essais += 1;
+        match natif::activer(false) {
+            Ok(()) => tracing::info!("{}", crate::i18n::tr("groupes de HyprPerf activés")),
+            Err(e) => {
+                tracing::info!(
+                    "{}",
+                    crate::tr!("groupes de HyprPerf inactifs : {e}", e = e)
+                )
+            }
+        }
+    }
+
     /// Un tour : relevé, puis ce que les réglages demandent. `profil` :
     /// profil d'énergie actif ; `visibles` : pids des fenêtres visibles.
     /// Rend les emballements à annoncer.
     pub fn tour(&mut self, profil: Option<&str>, visibles: &HashSet<u32>) -> Vec<Alerte> {
         let cfg = Config::lire();
+        self.activer(&cfg);
         let gestionnaire = cgroup::gestionnaire();
         let arbre = cgroup::arbre(&mut self.cgroups, &gestionnaire);
         let releve = self.systeme.relever(false);
@@ -189,7 +213,8 @@ impl Veille {
             && self
                 .dernier_journal
                 .is_none_or(|t| maintenant.duration_since(t) >= Duration::from_secs(59))
-            && !arbre.is_empty()
+            // Un arbre vide : pas encore lu. Sans groupes, il le reste.
+            && (!arbre.is_empty() || !cgroup::groupes_disponibles())
         {
             self.dernier_journal = Some(maintenant);
             let mut groupes: Vec<(String, f32, u64)> = arbre
@@ -263,7 +288,7 @@ impl Veille {
                     >= Duration::from_secs(cfg.sommeil_minutes.max(1) as u64 * 60)
                     && !self.endormies.contains_key(&u)
                     && n.plafonds.cpu_poids == Some(POIDS_DEFAUT)
-                    && poser(&u, &format!("CPUWeight={POIDS_SOMMEIL}"))
+                    && poser(&u, Propriete::PoidsCpu(Some(POIDS_SOMMEIL)))
                 {
                     self.endormies.insert(u.clone(), n.chemin.clone());
                 }
@@ -272,7 +297,7 @@ impl Veille {
                 if let Some(c) = self.endormies.remove(&u)
                     && lire_u64(&c, "cpu.weight") == Some(POIDS_SOMMEIL as u64)
                 {
-                    poser(&u, "CPUWeight=");
+                    poser(&u, Propriete::PoidsCpu(None));
                 }
             }
         }
@@ -290,10 +315,10 @@ impl Veille {
             let reserve = (totale / 8).max(2 << 30).min(totale / 2);
             let plafond = totale - reserve;
             if cfg.protection && !self.protege && app.plafonds.mem_haute.is_none() {
-                self.protege = poser("app.slice", &format!("MemoryHigh={plafond}"));
+                self.protege = poser("app.slice", Propriete::MemoireHaute(Some(plafond)));
             } else if !cfg.protection && self.protege {
                 if app.plafonds.mem_haute == Some(plafond) {
-                    poser("app.slice", "MemoryHigh=");
+                    poser("app.slice", Propriete::MemoireHaute(None));
                 }
                 self.protege = false;
             }
@@ -307,13 +332,16 @@ impl Veille {
                 let arriere_plan = cgroup::dossier_unites()
                     .and_then(|d| std::fs::read_to_string(d.join(u)).ok())
                     .is_some_and(|s| s.contains("préréglage « background »"));
-                if arriere_plan && n.plafonds.cpu_max.is_none() && poser(u, "CPUQuota=100%") {
+                if arriere_plan
+                    && n.plafonds.cpu_max.is_none()
+                    && poser(u, Propriete::QuotaCpu(Some(1.0)))
+                {
                     self.economises.push(u.to_string());
                 }
             }
         } else if !economie && !self.economises.is_empty() {
             for u in self.economises.drain(..) {
-                poser(&u, "CPUQuota=");
+                poser(&u, Propriete::QuotaCpu(None));
             }
         }
         alertes
@@ -467,16 +495,13 @@ async fn annoncer(a: Alerte) {
     let (u, prog) = (a.unite, a.programme);
     let _ = tokio::task::spawn_blocking(move || match cle.as_str() {
         "plafonner" => {
-            poser(
-                &u,
-                &format!("CPUQuota={}%", (plafond * 100.0).round() as u32),
-            );
+            poser(&u, Propriete::QuotaCpu(Some(plafond)));
         }
         "geler" => {
-            systemctl(&["freeze", "--", &u]);
+            let _ = cgroup::geler(&u, true);
         }
         "terminer" => {
-            systemctl(&["stop", "--", &u]);
+            let _ = cgroup::arreter(&u);
         }
         "ignorer" => {
             let mut c = Config::lire();
@@ -538,6 +563,12 @@ mod tests {
             unite_reglable("user.slice/user-1000.slice/user@1000.service/init.scope", g),
             None
         );
+        // Sans systemd : la session déléguée, sauf la feuille qui la tient.
+        assert_eq!(
+            unite_reglable("1/app.slice/app-x-1.scope", "1").as_deref(),
+            Some("app-x-1.scope")
+        );
+        assert_eq!(unite_reglable("1/session-1.scope", "1"), None);
         // La scope de la session (gestionnaire système) : pas réglable.
         assert_eq!(
             unite_reglable("user.slice/user-1000.slice/session-2.scope", g),

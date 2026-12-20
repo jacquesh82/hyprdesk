@@ -45,7 +45,7 @@ struct Preview {
     dialogue: super::filechooser::Dialogue,
 }
 
-const SCENES: [&str; 252] = [
+const SCENES: [&str; 260] = [
     "desktop",
     "typography",
     "icons",
@@ -216,6 +216,9 @@ const SCENES: [&str; 252] = [
     "wizard-9",
     "wizard-10",
     "performance",
+    "fenetres-style",
+    "fenetres-style-windows",
+    "fenetres-style-macos",
     "fenetres-apparence",
     "fenetres-regles",
     "curseur",
@@ -235,11 +238,16 @@ const SCENES: [&str; 252] = [
     "panorama-applications",
     "panorama-webradio",
     "panorama-meteo",
+    "panorama-youtube",
+    "panorama-youtube-bande",
     "panorama-meteo-accueil",
     "panorama-meteo-reglages",
     "panorama-notes-reglages",
     // StreamDeck : le pavé dans la zone d'accueil du côte à côte (deux pages),
     // vide, seul dans la bande du profil Raccourcis, puis son panneau.
+    "panorama-quicklook",
+    "panorama-quicklook-seul",
+    "panorama-quicklook-vide",
     "panorama-streamdeck",
     "panorama-streamdeck-vide",
     "panorama-streamdeck-bande",
@@ -1220,7 +1228,11 @@ impl Preview {
             "son" => Some("sound"),
             "energie" => Some("energy"),
             "performance" => Some("performance"),
-            "fenetres-apparence" | "fenetres-regles" => Some("windows"),
+            "fenetres-style"
+            | "fenetres-style-windows"
+            | "fenetres-style-macos"
+            | "fenetres-apparence"
+            | "fenetres-regles" => Some("windows"),
             "curseur" | "gestes" => Some("input"),
             "environnement" => Some("hyprconfig"),
             "date-heure" => Some("datetime"),
@@ -1368,7 +1380,13 @@ impl Preview {
             ]);
             let keys = &self.app.cfg.general.keys;
             let mut r = crate::keymap::analyse(keys, true, &binds, &source).0;
-            r.essentials = crate::essentials::plan(keys, &binds, &source, &["dwindle".into()]);
+            r.essentials = crate::essentials::plan(
+                keys,
+                &binds,
+                &source,
+                &["dwindle".into()],
+                crate::window_profile::style(&self.app.cfg),
+            );
             r.hyprland = crate::essentials::inventory(&binds, &source);
             if SCENES[self.scene] == "raccourcis-essentiels" {
                 self.app.subtabs.insert("keys", "essentiels");
@@ -2199,6 +2217,36 @@ impl Preview {
             crate::hyprset::seed_gestures(h);
             self.app.subtabs.insert("input", "gestes");
         }
+        // Style des fenêtres (MLG-631) : chaque profil, macOS retouché.
+        if SCENES[self.scene].starts_with("fenetres-style") {
+            use crate::window_profile::Profile;
+            self.app.subtabs.insert("windows", "style");
+            let g = &mut Arc::make_mut(&mut self.app.cfg).general;
+            match SCENES[self.scene] {
+                "fenetres-style-windows" => g.window_profile = Profile::Windows,
+                "fenetres-style-macos" => {
+                    g.window_profile = Profile::Macos;
+                    g.desktop_styles.macos.edges = false;
+                }
+                _ => {}
+            }
+            // Ses raccourcis : deux déjà pris par un hyprland.lua d'exemple.
+            let source = crate::keymap::parse_source(
+                "hl.bind(\"SUPER + left\", hl.dsp.focus({ workspace = \"e-1\" }))\n\
+                 hl.bind(\"SUPER + H\", hl.dsp.focus({ direction = \"left\" }))\n",
+            );
+            let binds = serde_json::json!([
+                { "modmask": 64, "key": "left", "submap": "", "description": "", "dispatcher": "HL.Dispatcher(focus)" },
+                { "modmask": 64, "key": "H", "submap": "", "description": "", "dispatcher": "HL.Dispatcher(focus)" },
+            ]);
+            self.app.key_report.essentials = crate::essentials::plan(
+                &self.app.cfg.general.keys,
+                &binds,
+                &source,
+                &[],
+                crate::window_profile::style(&self.app.cfg),
+            );
+        }
         // Fenêtres, curseur, environnement (MLG-141, 142, 144) : valeurs
         // d'exemple, l'aperçu ne lit pas Hyprland.
         if matches!(
@@ -2584,7 +2632,6 @@ impl Preview {
                     secret_tool: true,
                     password: true,
                     availability: Some(crate::backup::Availability::Ready),
-                    timer: true,
                     disks: vec![disk, demo::OTHER_DISK.into()],
                     repositories: Vec::new(),
                     state: crate::backup::State {
@@ -2877,6 +2924,7 @@ impl Preview {
                 local_rtc: false,
                 zones: vec!["Europe/London".into(), "Europe/Paris".into()],
                 loaded: true,
+                can_set: true,
                 error: None,
             };
         }
@@ -3513,6 +3561,7 @@ impl Preview {
                 workspace: ws.into(),
                 focus: 0,
                 stashed: ws == crate::hypr::STASH,
+                minimized: false,
             };
             self.app.switcher = Some(super::switcher::Switcher {
                 win: iced::window::Id::unique(),
@@ -4847,6 +4896,36 @@ impl Preview {
                 p.meteo = Some(crate::panorama::modules::meteo::sample());
                 p.meteo_read = true;
             }
+            // YouTube : le suivi d'une chaîne d'exemple (aucune requête), en
+            // grand, puis en tuile dans la zone d'accueil.
+            if let Some(scene) = SCENES[self.scene].strip_prefix("panorama-youtube") {
+                use crate::panorama::modules::youtube;
+                let g = &mut Arc::make_mut(&mut self.app.cfg).general;
+                g.panorama.layout = Layout::Dashboard;
+                g.plugin_options = crate::panorama::modules::with_option(
+                    g.plugin_options.clone(),
+                    youtube::ID,
+                    youtube::CHANNEL,
+                    "@exemple",
+                );
+                let p = &mut self.app.panorama;
+                p.youtube = Some(youtube::sample(chrono::Utc::now()));
+                p.youtube_channel = "@exemple".into();
+                p.youtube_at = Some(Instant::now());
+                if scene.is_empty() {
+                    g.panorama.design.tiles = vec![crate::panorama::design::Tile::new(
+                        youtube::ID,
+                        0.0,
+                        0.0,
+                        1.0,
+                        1.0,
+                    )];
+                } else {
+                    g.panorama.design.shortcut_profile = "audio".into();
+                    let sp = p.split.insert(Default::default());
+                    sp.modules = vec!["notes".into(), youtube::ID.into(), "meteo".into()];
+                }
+            }
             // Météo dans la zone d'accueil du côte à côte (profil Musique) :
             // quatre modules, des tuiles plus petites.
             if SCENES[self.scene] == "panorama-meteo-accueil" {
@@ -4858,6 +4937,25 @@ impl Preview {
                 p.meteo_read = true;
                 let sp = p.split.insert(Default::default());
                 sp.modules = vec!["notes".into(), "meteo".into(), "hue".into(), "voice".into()];
+            }
+            // Coup d'œil (MLG-735) dans la zone d'accueil : la mosaïque à côté
+            // d'un autre module, un seul fichier en grand, aucun.
+            if let Some(scene) = SCENES[self.scene].strip_prefix("panorama-quicklook") {
+                use crate::panorama::modules::quicklook;
+                let g = &mut Arc::make_mut(&mut self.app.cfg).general;
+                g.panorama.layout = Layout::Dashboard;
+                g.panorama.design.shortcut_profile = "audio".into();
+                let theme = g.icon_theme.clone();
+                let mut paths = demo::selection();
+                match scene {
+                    "-seul" => paths.truncate(1),
+                    "-vide" => paths.clear(),
+                    _ => {}
+                }
+                let p = &mut self.app.panorama;
+                p.look = panorama::Look::sample(paths, theme.as_deref());
+                let sp = p.split.insert(Default::default());
+                sp.modules = vec![quicklook::ID.into()];
             }
             // StreamDeck : le pavé dans la zone d'accueil du côte à côte
             // (profil Musique) — deux pages de touches de la bibliothèque —,

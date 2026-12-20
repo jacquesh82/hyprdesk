@@ -1,0 +1,14 @@
+[package]
+name = "hyprdesk-hote"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "GPL-3.0-or-later"
+description = "The host init system (systemd, OpenRC or none) behind one interface, for hyprdesk and its root helper"
+publish = false
+
+# Aucune dépendance : le helper root s'en sert.
+[lib]
+name = "hyprdesk_hote"
+path = "src/lib.rs"
+doctest = false

@@ -117,7 +117,9 @@ pub use waycrate_xkbkeycode::xkb_keyboard;
 
 pub mod dpi;
 mod dnd;
+pub use dnd::set_dnd_portal;
 mod events;
+mod power;
 mod seat;
 mod strtoshape;
 use events::DispatchMessageInner;
@@ -495,6 +497,8 @@ impl<T> WindowStateUnitBuilder<T> {
                 request_flag: Default::default(),
                 present_available_state: Default::default(),
                 present_requested_at: None,
+                output_off: false,
+                present_failures: Default::default(),
             },
         }
     }
@@ -589,6 +593,9 @@ pub struct WindowStateUnit<T> {
     present_available_state: PresentAvailableState,
     /// When the pending `wl_surface.frame` request was sent (hyprdesk: see `FRAME_STALL`).
     present_requested_at: Option<Instant>,
+    /// hyprdesk: the output showing this surface is turned off.
+    output_off: bool,
+    present_failures: power::PresentFailures,
 }
 
 impl<T> WindowStateUnit<T> {
@@ -831,17 +838,11 @@ impl<T> WindowStateUnit<T> {
         }
 
         match self.request_flag.refresh {
-            RefreshRequest::NextFrame => {
-                if self.present_available() {
-                    Some(Duration::ZERO)
-                } else {
-                    self.stall_timeout()
-                }
-            }
+            RefreshRequest::NextFrame => self.present_wait(),
             RefreshRequest::At(instant) => {
                 let timeout = instant.saturating_duration_since(Instant::now());
-                if timeout.is_zero() && !self.present_available() {
-                    self.stall_timeout()
+                if timeout.is_zero() {
+                    self.present_wait()
                 } else {
                     Some(timeout)
                 }
@@ -850,26 +851,39 @@ impl<T> WindowStateUnit<T> {
         }
     }
 
-    /// hyprdesk: the present slot is free, or its frame callback is overdue
-    /// (see `FRAME_STALL`).
     fn present_available(&self) -> bool {
-        match self.present_available_state {
-            PresentAvailableState::Available => true,
-            PresentAvailableState::Requested => self
-                .present_requested_at
-                .is_some_and(|t| t.elapsed() >= FRAME_STALL),
-            PresentAvailableState::Taken => false,
-        }
+        self.present_wait() == Some(Duration::ZERO)
     }
 
-    /// hyprdesk: time left before a pending frame callback counts as lost.
-    fn stall_timeout(&self) -> Option<Duration> {
-        match self.present_available_state {
-            PresentAvailableState::Requested => self
-                .present_requested_at
-                .map(|t| FRAME_STALL.saturating_sub(t.elapsed())),
-            _ => None,
+    /// hyprdesk: time left before the present slot is free: at once, when a
+    /// late frame callback counts as lost (see `FRAME_STALL`), or after the
+    /// delay left by failed presentations. `None`: only an event frees it.
+    fn present_wait(&self) -> Option<Duration> {
+        if self.output_off {
+            return None;
         }
+        let slot = match self.present_available_state {
+            PresentAvailableState::Available => Duration::ZERO,
+            PresentAvailableState::Requested => {
+                FRAME_STALL.saturating_sub(self.present_requested_at?.elapsed())
+            }
+            PresentAvailableState::Taken => return None,
+        };
+        Some(slot.max(self.present_failures.wait(Instant::now())))
+    }
+
+    /// hyprdesk: follow the power state of the output (see `power`). Back on,
+    /// the surface is redrawn without waiting for a callback asked for while
+    /// the output was off: it may never come.
+    fn set_output_off(&mut self, off: bool) {
+        if self.output_off && !off {
+            if self.present_available_state == PresentAvailableState::Requested {
+                self.present_available_state = PresentAvailableState::Available;
+            }
+            self.present_failures.clear();
+            self.request_refresh(RefreshRequest::NextFrame);
+        }
+        self.output_off = off;
     }
 
     pub fn take_present_slot(&mut self) -> bool {
@@ -1035,6 +1049,8 @@ pub struct WindowState<T> {
     button_serial: Option<u32>,
 
     xdg_info_cache: Vec<(wl_output::WlOutput, ZxdgOutputInfo)>,
+    /// hyprdesk: outputs turned off.
+    output_powers: power::OutputPowers,
 
     start_mode: StartMode,
     init_finished: bool,
@@ -1547,6 +1563,7 @@ impl<T> Default for WindowState<T> {
             cursor_manager: None,
             viewporter: None,
             xdg_output_manager: None,
+            output_powers: Default::default(),
             globals: None,
             fractional_scale_manager: None,
             virtual_keyboard: None,
@@ -1694,6 +1711,24 @@ impl<T> WindowState<T> {
         }
     }
 
+    /// hyprdesk: the surface could not be presented. It will be drawn again,
+    /// later and later if it keeps failing; returns whether its swapchain
+    /// should be rebuilt first (see `power`).
+    pub fn present_failed(&mut self, id: id::Id) -> bool {
+        let Some(unit) = self.get_mut_unit_with_id(id) else {
+            return false;
+        };
+        unit.request_refresh(RefreshRequest::NextFrame);
+        unit.present_failures.note(Instant::now())
+    }
+
+    fn sync_output_power(&mut self) {
+        for unit in &mut self.units {
+            let off = self.output_powers.is_off(unit.wl_output.as_ref());
+            unit.set_output_off(off);
+        }
+    }
+
     pub fn request_close(&mut self, id: id::Id) {
         self.get_mut_unit_with_id(id)
             .map(WindowStateUnit::request_close);
@@ -1719,9 +1754,10 @@ impl<T: 'static> OutputHandler for WindowState<T> {
     fn new_output(
         &mut self,
         _conn: &Connection,
-        _qh: &QueueHandle<Self>,
+        qh: &QueueHandle<Self>,
         output: wl_output::WlOutput,
     ) {
+        self.output_powers.watch(&output, qh);
         self.outputs.push(output.clone());
         self.message
             .push((None, DispatchMessageInner::NewDisplay(output)));
@@ -1748,6 +1784,7 @@ impl<T: 'static> OutputHandler for WindowState<T> {
         }
         let outputs_removed = self.outputs.extract_if(.., |o| o == &output);
         for output_removed in outputs_removed {
+            self.output_powers.forget(&output_removed);
             self.xdg_info_cache
                 .retain(|info| info.0.id() != output_removed.id());
         }
@@ -2160,6 +2197,7 @@ impl<T> Dispatch<WlCallback, (id::Id, PresentAvailableState)> for WindowState<T>
             && let Some(unit) = state.get_mut_unit_with_id(data.0)
         {
             unit.present_available_state = data.1;
+            unit.present_failures.clear();
         }
     }
 }
@@ -2289,6 +2327,10 @@ impl<T: 'static> WindowState<T> {
             .ok();
 
         self.text_input_manager = text_input_manager;
+        self.output_powers.bind(&globals, &qh);
+        for output in &self.outputs {
+            self.output_powers.watch(output, &qh);
+        }
         event_queue.blocking_dispatch(&mut self)?; // then make a dispatch
 
         // do the step before, you get empty list
@@ -3164,6 +3206,7 @@ impl<T: 'static> WindowState<T> {
         // normal timeout to preserve standard lifecycle.
         let mut force_first_tick = state.raw.units.is_empty();
         loop {
+            state.raw.sync_output_power();
             let timeout = if force_first_tick {
                 Some(Duration::ZERO)
             } else {
@@ -3190,6 +3233,7 @@ impl<T: 'static> WindowState<T> {
             // flush() sends any outgoing requests queued by event handlers:
             // https://docs.rs/wayland-client/latest/wayland_client/struct.EventQueue.html#method.flush
             event_queue_origin.dispatch_pending(window_state)?;
+            window_state.sync_output_power();
             let event_handler = &mut r_window_state.fun;
             if process_window_state(window_state, event_handler) {
                 break;

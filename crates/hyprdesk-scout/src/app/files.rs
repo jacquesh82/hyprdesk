@@ -88,7 +88,7 @@ impl App {
                     return Task::perform(
                         async move {
                             tokio::task::spawn_blocking(move || {
-                                hyprdesk_files::clipboard::write(&paths, cut)
+                                hyprdesk_dnd::clipboard::write(&paths, cut)
                                     .map_err(|e| e.to_string())
                             })
                             .await
@@ -111,7 +111,7 @@ impl App {
                 }
                 return Task::perform(
                     async {
-                        tokio::task::spawn_blocking(hyprdesk_files::clipboard::read)
+                        tokio::task::spawn_blocking(hyprdesk_dnd::clipboard::read)
                             .await
                             .map_err(|e| e.to_string())
                             .and_then(|r| r.map_err(|e| e.to_string()))

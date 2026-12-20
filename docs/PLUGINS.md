@@ -603,7 +603,7 @@ les fenêtres XWayland ouvertes et ce qui les rend floues.
 module de barre `assets/widgets/integres/backup.lua`) : Réglages →
 Sauvegarde, `hyprdesk backup …`, `config set backup.*`. Le dossier personnel
 copié par `restic` vers un disque externe, un dossier ou `sftp:`, à l'heure
-ou chaque jour (minuteur systemd `hyprdesk-backup.timer`), mot de passe du
+ou chaque jour (par hyprdesk ; une copie manquée est rattrapée à l'ouverture de session), mot de passe du
 dépôt au trousseau (`secret-tool`) ; restauration d'un fichier ou d'un
 dossier à côté de l'original. Un seul état (`state.json`) lu par la page, le
 module de barre (`hd.backup_status`, ajouté une fois à la barre : dernière
@@ -725,7 +725,7 @@ Clés par paquet :
 
 | Paquet | Clés |
 |---|---|
-| `desktop` | `show_on`, `mode`, `glass_opacity`, `icon_scope`, `icon_double_click`, `float_launched`, `focus`, `font`, `font_size` |
+| `desktop` | `show_on`, `mode`, `glass_opacity`, `icon_scope`, `icon_double_click`, `float_launched`, `focus`, `window_profile`, `full_desktop_style`, `font`, `font_size` |
 | `keys` | `suspend_binds`, `keys.toggle`, `keys.launcher`, `keys.hide`, `keys.settings`, `keys.lock`, `keys.leave`, `keys.switch`, `keys.search`, `keys.overview`, `keys.focus_bar`, `keys.focus_dock`, `keys.focus_notifications`, `keys.focus_settings`, `keys.force_quit`, `keys.files`, `keys.custom.<combinaison>`, `keys.keyboard_access`, `keys.take`, `keys.media`, `keys.essentials`, `keys.essentials_off` |
 | `input` | `keyboard_access` |
 | `accessibility` | `screen_reader` |
@@ -877,9 +877,10 @@ chaque clé CLI pointe vers un paquet existant.
 | `workspaces` | Workspaces | workspaces permanents, affectation des applications, style du sélecteur de la barre, écran « Espaces de travail » | `hypr.rs` (règles Hyprland), `ui/overview.rs` |
 | `layouts` | Layouts | layout par défaut et par workspace, options de Dwindle, Master, Scrolling, layouts personnalisés (`lua:<nom>`), raccourcis de chaque layout | `tiling.rs` |
 | `apps` | Applications | applications par défaut (navigateur, terminal, fichiers, éditeur, images, vidéo, audio, PDF, mail, IA), appliquées au système (`xdg-mime`) ; seules les applications installées sont proposées (programme de `TryExec` / `Exec` présent), reconnues au type de fichier du rôle ou à leur catégorie freedesktop (`WebBrowser`, `TextEditor`, `FileManager`, `Email`, `TerminalEmulator`), un choix devenu absent est signalé « non installée » | `apps.rs` |
+| `terminal` | Terminal | l'essentiel de HyprTerm (comportement, profil de départ, plugins), lu et écrit par `hyprterm config` ; bouton vers ses Préférences | `companion.rs` (`term_command`) → `hyprdesk-term` |
 | `assistant` | IA | onglets Assistant (LYRA, mindlog.hyprland_tools, avec Claude Code, Codex ou Zcode, et le contexte de hyprdesk), Autres services IA (fournisseurs, fournisseur de chaque fonction, clés au trousseau) et SmartUI design (icônes redessinées par l'IA, thème `hyprdesk-smartui`, génération automatique) | `assistant.rs`, `ai_services.rs`, `smartui.rs` |
 | `share` | Partage | export / import d'un setup ou du thème seul (archive) | `share.rs` |
-| `remote` | Bureau à distance | prise en main du bureau depuis le réseau local, par wayvnc (VNC, service utilisateur `hyprdesk-wayvnc.service`, TLS ou RSA-AES, mot de passe du compte ou VNC, lecture seule, écran, clients) ou RustDesk (par le portail RemoteDesktop : carte d'accord et module de barre ; réseau local seul, accord, mot de passe permanent, par `hyprdesk-helper remote`) ; un seul serveur à la fois | `wayvnc.rs`, `rustdesk.rs` |
+| `remote` | Bureau à distance | prise en main du bureau depuis le réseau local, par wayvnc (VNC, tenu par `hyprdesk start`, TLS ou RSA-AES, mot de passe du compte ou VNC, lecture seule, écran, clients) ou RustDesk (par le portail RemoteDesktop : carte d'accord et module de barre ; réseau local seul, accord, mot de passe permanent, par `hyprdesk-helper remote`) ; un seul serveur à la fois | `wayvnc.rs`, `rustdesk.rs` |
 | `plugins` | Plugins | état et activation des paquets, plugins Lua : actifs, tiers, ajout, retrait | `widgets/plugins.rs` |
 | `about` | À propos | version, système, Hyprland, LYRA, fichiers de configuration, dépendances, thème SmartUI ; copie pour un rapport de bogue | `doctor.rs` |
 | `notifications` | Notifications | par application : l'autorisation d'afficher (interrupteur « Autoriser », coupé = révoquée) et le style de remise (bannières, alertes, aucune) ; effacement de l'historique, à confirmation. La page relit l'état gardé à chaque ouverture et écrit dans le fichier des autorisations, celui que lit la réception | `notifications.rs` (`Authorizations`, `Delivery`) |
@@ -980,7 +981,9 @@ qui est effacée de la mémoire de hyprdesk dès l'envoi. Une entrée `{ image =
 rien n'est téléchargé.
 
 Le même plugin sert sur le bureau et dans la barre (`hd.bar({ right = { "vpn" } })`).
-Aides disponibles : `hd.exec` (sortie d'une commande, temps borné) et
+Aides disponibles : `hd.has` (le premier des programmes nommés qui est
+installé, sinon `nil` ; à demander avant `hd.exec`, où un programme absent
+est une erreur), `hd.exec` (sortie d'une commande, temps borné) et
 `hd.spawn` (lancement par Hyprland) ; `hd.exe` est le chemin du hyprdesk en
 cours, pour l'appeler sans dépendre du PATH (`hd.spawn(hd.exe .. " lock")`). Le Lua s'exécute sur un thread dédié,
 avec un budget de temps par appel. Un plugin en erreur est signalé dans les

@@ -6,7 +6,9 @@
 //! Logique des modules : `crate::panorama::modules`.
 
 use crate::i18n::text;
-use crate::panorama::modules::{self, hue, hue::Bridge, hue::Room, meteo, news, notes, streamdeck};
+use crate::panorama::modules::{
+    self, hue, hue::Bridge, hue::Room, meteo, news, notes, streamdeck, youtube,
+};
 use iced::widget::{button, column, pick_list, row, text_input};
 use iced::{Alignment, Element, Length, Task};
 
@@ -53,6 +55,13 @@ pub struct State {
     pub news_draft: String,
     pub news_status: Option<Result<String, String>>,
     pub news_busy: bool,
+    /// YouTube : chaîne en cours de saisie (aucune : celle de la config),
+    /// clé en cours de saisie ; clé enregistrée ; réponse, lecture en cours.
+    pub youtube_draft: Option<String>,
+    pub youtube_key_draft: String,
+    pub youtube_key: bool,
+    pub youtube_status: Option<Result<String, String>>,
+    pub youtube_busy: bool,
     /// Touche du Stream Deck en cours d'ajout (aucune : vide).
     pub streamdeck_draft: streamdeck::Key,
 }
@@ -87,6 +96,17 @@ pub enum Msg {
     NewsChecked(String, Result<news::Feed, String>),
     NewsRemove(usize),
     NewsDefaults,
+    /// YouTube : chaîne saisie, enregistrée une fois lue.
+    YoutubeDraft(String),
+    YoutubeSubmit,
+    YoutubeChecked(String, Result<youtube::Report, String>),
+    /// YouTube : clé de l'API saisie, essayée puis enregistrée, oubliée ;
+    /// page de Google où la créer.
+    YoutubeKeyDraft(YoutubeKey),
+    YoutubeKeySubmit,
+    YoutubeKeySaved(Result<(), String>),
+    YoutubeKeyForget,
+    YoutubeConsole,
     /// Cast vers la zone vidéo (page du téléphone, récepteur YouTube).
     Cast(bool),
     /// Case « Ne pas relocaliser une vidéo PiP ou plein écran ici ».
@@ -99,6 +119,16 @@ pub enum Msg {
     DeckPreset(usize),
     /// Stream Deck : la case de la touche est libérée.
     DeckRemove(usize),
+}
+
+/// Clé en cours de saisie : absente des journaux (`Debug`).
+#[derive(Clone)]
+pub struct YoutubeKey(pub String);
+
+impl std::fmt::Debug for YoutubeKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("YoutubeKey(…)")
+    }
 }
 
 /// Pont enregistré et ses pièces.
@@ -153,6 +183,124 @@ impl App {
         let icon = (!k.icon.is_empty()).then(|| self.want_icon(&k.icon));
         let save = self.module_option(streamdeck::ID, streamdeck::KEYS, &streamdeck::encode(&keys));
         Task::batch([save, icon.unwrap_or_else(Task::none)])
+    }
+
+    /// Section YouTube : la chaîne suivie, puis la clé des statistiques
+    /// complètes (MLG-619).
+    fn youtube_settings<'a>(
+        &'a self,
+        col: iced::widget::Column<'a, UiMsg>,
+    ) -> iced::widget::Column<'a, UiMsg> {
+        let fg = color(self.cfg.general.theme.fg, 1.0);
+        let dim = self.ink().dim;
+        let m = self.modules_state();
+        let busy = m.is_some_and(|s| s.youtube_busy);
+        let keyed = m.is_some_and(|s| s.youtube_key);
+        let channel = m
+            .and_then(|s| s.youtube_draft.clone())
+            .unwrap_or_else(|| youtube::channel(&self.cfg));
+        let key = m.map(|s| s.youtube_key_draft.clone()).unwrap_or_default();
+        let note = |s: &'a str| {
+            text(s)
+                .font(self.font)
+                .size(crate::ui::tokens::ts(12.0))
+                .color(dim)
+        };
+        let label = |s: &'a str| {
+            text(s)
+                .font(self.font)
+                .size(crate::ui::tokens::ts(13.0))
+                .color(fg)
+        };
+        let action = |s: &'a str| {
+            button(text(s).font(self.font).size(crate::ui::tokens::ts(12.0))).padding([4, 10])
+        };
+        let mut col = col
+            .push(self.section("YouTube"))
+            .push(note(
+                "Le suivi d'une chaîne : vues, rythme et engagement de ses vidéos, comparées à \
+                 leur médiane. YouTube ne donne que des totaux : les gains apparaissent à mesure \
+                 des relevés, gardés sur ce poste. Module à ajouter à la bande, à la zone \
+                 d'accueil ou à une page du Panorama.",
+            ))
+            .push(label("Chaîne suivie"))
+            .push(
+                row![
+                    text_input(crate::i18n::tr("@nom ou adresse de la chaîne"), &channel)
+                        .font(self.font)
+                        .size(crate::ui::tokens::ts(13.0))
+                        .padding(6)
+                        .width(Length::Fill)
+                        .on_input(|v| wrap(Msg::YoutubeDraft(v)))
+                        .on_submit(wrap(Msg::YoutubeSubmit)),
+                    action("Enregistrer").on_press_maybe((!busy).then(|| wrap(Msg::YoutubeSubmit))),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            )
+            .push(label("Clé API, pour les statistiques complètes"))
+            .push(note(
+                "Sans clé : les 15 dernières vidéos, leurs vues et mentions J'aime. Avec une clé \
+                 YouTube Data v3 (gratuite) : aussi les abonnés, les vues de la chaîne, les \
+                 commentaires et les 50 dernières vidéos. Chez Google : activer l'API, puis \
+                 Identifiants → Créer une clé API. La clé reste sur ce poste, hors de la \
+                 configuration partagée.",
+            ));
+        if keyed {
+            col = col.push(
+                row![
+                    label("Clé enregistrée.").width(Length::Fill),
+                    action("Oublier la clé")
+                        .style(button::secondary)
+                        .on_press_maybe((!busy).then(|| wrap(Msg::YoutubeKeyForget))),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            );
+        }
+        col = col.push(
+            row![
+                text_input(
+                    crate::i18n::tr(if keyed {
+                        "Remplacer la clé"
+                    } else {
+                        "Coller la clé API"
+                    }),
+                    &key,
+                )
+                .secure(true)
+                .font(self.font)
+                .size(crate::ui::tokens::ts(13.0))
+                .padding(6)
+                .width(Length::Fill)
+                .on_input(|v| wrap(Msg::YoutubeKeyDraft(YoutubeKey(v))))
+                .on_submit(wrap(Msg::YoutubeKeySubmit)),
+                action("Vérifier et enregistrer").on_press_maybe(
+                    (!busy && !key.trim().is_empty()).then(|| wrap(Msg::YoutubeKeySubmit))
+                ),
+                action("Créer une clé…")
+                    .style(button::secondary)
+                    .on_press(wrap(Msg::YoutubeConsole)),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
+        if busy {
+            col = col.push(note("Lecture…"));
+        }
+        if let Some(st) = m.and_then(|s| s.youtube_status.as_ref()) {
+            let (msg, c) = match st {
+                Ok(m) => (m.clone(), dim),
+                Err(e) => (e.clone(), crate::ui::tone::warning()),
+            };
+            col = col.push(
+                text(msg)
+                    .font(self.font)
+                    .size(crate::ui::tokens::ts(12.0))
+                    .color(c),
+            );
+        }
+        col
     }
 
     pub(in crate::ui) fn panorama_modules_tab(&self) -> Element<'_, UiMsg> {
@@ -467,6 +615,8 @@ impl App {
             );
         }
 
+        col = self.youtube_settings(col);
+
         // Hue
         col = col.push(self.section("Hue"));
         let Some(s) = self.modules_state().filter(|s| s.hue_loaded) else {
@@ -613,20 +763,37 @@ impl App {
 
         // Notes
         let (command, monitor) = notes::options(&self.cfg);
-        let shown = s.notes_draft.clone().unwrap_or(command);
-        col = col.push(self.section("Notes")).push(
-            text(
-                "La commande lancée par la tuile Notes : un éditeur de texte, une application de \
-                 notes, un script… Elle s'ouvre sur le workspace actif de l'écran choisi.",
+        let shown = s
+            .notes_draft
+            .clone()
+            .unwrap_or_else(|| notes::commande_reglee(&self.cfg));
+        let explication = if notes::lance_hyprnote(&command) {
+            crate::i18n::tr(
+                "La tuile Notes ouvre une nouvelle note dans HyprNote, sur le workspace actif de \
+                 l'écran choisi (en onglet si HyprNote y est déjà). Une autre commande peut la \
+                 remplacer : réglage avancé.",
             )
-            .font(self.font)
-            .size(crate::ui::tokens::ts(12.0))
-            .color(dim),
+        } else if command.is_empty() {
+            crate::i18n::tr(
+                "HyprNote n'est pas installé : la tuile Notes lance la commande réglée (avancé), \
+                 un éditeur de texte ou un script, sur le workspace actif de l'écran choisi.",
+            )
+        } else {
+            crate::i18n::tr(
+                "La tuile Notes lance la commande réglée, sur le workspace actif de l'écran \
+                 choisi. Videz-la pour revenir à HyprNote.",
+            )
+        };
+        col = col.push(self.section("Notes")).push(
+            text(explication)
+                .font(self.font)
+                .size(crate::ui::tokens::ts(12.0))
+                .color(dim),
         );
         // La commande lancée : avancé (par défaut, un éditeur détecté).
         col = col.push(self.adv("Commande de la tuile Notes", || {
             row![
-                text_input("gnome-text-editor", &shown)
+                text_input(notes::HYPRNOTE, &shown)
                     .font(self.font)
                     .size(crate::ui::tokens::ts(13.0))
                     .padding(6)
@@ -689,6 +856,19 @@ impl App {
                     .color(warn),
             );
         }
+
+        // Coup d'œil : rien à régler, ce qu'il montre.
+        col = col.push(self.section("Coup d'œil")).push(
+            text(
+                "L'aperçu des fichiers choisis dans HyprFiles ou sur le bureau : un seul en \
+                 grand, plusieurs en mosaïque. Une vignette touchée passe en grand ; « Coup \
+                 d'œil » ouvre la fenêtre d'aperçu, qui lit les sons et les vidéos. Rien à \
+                 régler.",
+            )
+            .font(self.font)
+            .size(crate::ui::tokens::ts(12.0))
+            .color(dim),
+        );
 
         // StreamDeck : ses touches. Le pavé se règle aussi au doigt, d'un
         // appui long sur une de ses cases.
@@ -987,6 +1167,123 @@ impl App {
             }
             // Option retirée : les flux par défaut reviennent.
             Msg::NewsDefaults => self.module_option(news::ID, news::FEEDS, ""),
+            Msg::YoutubeDraft(v) => {
+                if let Some(s) = self.panel.as_mut().map(|p| &mut p.panorama_modules) {
+                    s.youtube_draft = Some(v);
+                    s.youtube_status = None;
+                }
+                Task::none()
+            }
+            // La chaîne est lue avant d'être enregistrée ; vide : plus de suivi.
+            Msg::YoutubeSubmit => {
+                let current = youtube::channel(&self.cfg);
+                let Some(s) = self.panel.as_mut().map(|p| &mut p.panorama_modules) else {
+                    return Task::none();
+                };
+                let v = s.youtube_draft.clone().unwrap_or(current);
+                if v.trim().is_empty() {
+                    s.youtube_draft = None;
+                    s.youtube_status = Some(youtube::check(""));
+                    let save = self.module_option(youtube::ID, youtube::CHANNEL, "");
+                    return Task::batch([save, self.panorama_youtube_refresh()]);
+                }
+                let Some(channel) = youtube::normalize(&v) else {
+                    s.youtube_status = Some(Err(crate::i18n::tr(
+                        "Chaîne invalide : @nom, ou l'adresse de sa page.",
+                    )
+                    .to_string()));
+                    return Task::none();
+                };
+                s.youtube_busy = true;
+                s.youtube_status = None;
+                let read = channel.clone();
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || youtube::fetch(&read))
+                            .await
+                            .unwrap_or_else(|e| Err(e.to_string()))
+                    },
+                    move |r| wrap(Msg::YoutubeChecked(channel.clone(), r)),
+                )
+            }
+            Msg::YoutubeChecked(channel, r) => {
+                if let Some(s) = self.panel.as_mut().map(|p| &mut p.panorama_modules) {
+                    s.youtube_busy = false;
+                    s.youtube_status = Some(match &r {
+                        Ok(r) => match &r.warning {
+                            Some(w) => Err(w.clone()),
+                            None => Ok(youtube::summary(r)),
+                        },
+                        Err(e) => Err(e.clone()),
+                    });
+                    if r.is_ok() {
+                        s.youtube_draft = None;
+                    }
+                }
+                if r.is_err() {
+                    return Task::none();
+                }
+                let save = self.module_option(youtube::ID, youtube::CHANNEL, &channel);
+                let show = self.panorama_update(
+                    crate::ui::plugins::panorama::surface::PMsg::YoutubeRead(channel, r),
+                );
+                Task::batch([save, show])
+            }
+            Msg::YoutubeKeyDraft(k) => {
+                if let Some(s) = self.panel.as_mut().map(|p| &mut p.panorama_modules) {
+                    s.youtube_key_draft = k.0;
+                    s.youtube_status = None;
+                }
+                Task::none()
+            }
+            Msg::YoutubeKeySubmit => {
+                let Some(s) = self.panel.as_mut().map(|p| &mut p.panorama_modules) else {
+                    return Task::none();
+                };
+                if s.youtube_busy || s.youtube_key_draft.trim().is_empty() {
+                    return Task::none();
+                }
+                s.youtube_busy = true;
+                s.youtube_status = None;
+                let key = s.youtube_key_draft.clone();
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || youtube::save_key(&key))
+                            .await
+                            .unwrap_or_else(|e| Err(e.to_string()))
+                    },
+                    |r| wrap(Msg::YoutubeKeySaved(r)),
+                )
+            }
+            Msg::YoutubeKeySaved(r) => {
+                let ok = r.is_ok();
+                if let Some(s) = self.panel.as_mut().map(|p| &mut p.panorama_modules) {
+                    s.youtube_busy = false;
+                    if ok {
+                        s.youtube_key = true;
+                        s.youtube_key_draft.clear();
+                    }
+                    s.youtube_status = Some(r.map(|()| {
+                        crate::i18n::tr("Clé acceptée : statistiques complètes.").to_string()
+                    }));
+                }
+                if ok {
+                    self.panorama_youtube_refresh()
+                } else {
+                    Task::none()
+                }
+            }
+            Msg::YoutubeKeyForget => {
+                youtube::forget_key();
+                if let Some(s) = self.panel.as_mut().map(|p| &mut p.panorama_modules) {
+                    s.youtube_key = false;
+                    s.youtube_status = None;
+                }
+                self.panorama_youtube_refresh()
+            }
+            Msg::YoutubeConsole => self.panorama_update(
+                crate::ui::plugins::panorama::surface::PMsg::YoutubeOpen(youtube::CONSOLE.into()),
+            ),
             Msg::NotesOpen => {
                 let (command, monitor) = notes::options(&self.cfg);
                 Task::perform(
@@ -1007,6 +1304,7 @@ impl App {
                     Msg::HueLoaded(b, rooms) => {
                         s.hue_loaded = true;
                         s.busy = false;
+                        s.youtube_key = youtube::key().is_some();
                         s.bridge = b;
                         match rooms {
                             Ok(r) => s.rooms = r,

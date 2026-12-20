@@ -17,6 +17,7 @@ pub mod reexport {
     pub use layershellev::OutputOption;
     pub use layershellev::PopupPlacement;
     pub use layershellev::WithConnection;
+    pub use layershellev::set_dnd_portal;
     pub use layershellev::reexport::Anchor;
     pub use layershellev::reexport::KeyboardInteractivity;
     pub use layershellev::reexport::Layer;
@@ -33,6 +34,8 @@ pub mod reexport {
 }
 
 mod ime_preedit;
+
+pub use iced_graphics::watch;
 
 pub use iced_layershell_macros::to_layer_message;
 

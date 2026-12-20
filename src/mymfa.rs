@@ -516,7 +516,7 @@ fn dropin() -> Option<PathBuf> {
 /// Pose une fois le complément d'unit (pris en compte au prochain
 /// démarrage du démon). Renvoie `true` s'il vient d'être écrit.
 pub fn ensure_dropin() -> bool {
-    let Some(f) = dropin() else {
+    let (Some(f), Some(services)) = (dropin(), hyprdesk_hote::hote().service_utilisateur()) else {
         return false;
     };
     if f.exists() {
@@ -529,25 +529,28 @@ pub fn ensure_dropin() -> bool {
         && std::fs::create_dir_all(d).is_ok()
         && std::fs::write(&f, body).is_ok()
     {
-        let _ = std::process::Command::new("systemctl")
-            .args(["--user", "daemon-reload"])
-            .status();
+        services.appel(&["daemon-reload"]).réussit();
         return true;
     }
     false
 }
 
-/// gnome-keyring encore actif côté systemd (socket non masquée).
+/// gnome-keyring encore actif : sa socket de service n'est pas masquée, ou
+/// il tourne.
 pub fn gnome_keyring_in_use() -> bool {
-    std::process::Command::new("systemctl")
-        .args(["--user", "is-enabled", "gnome-keyring-daemon.socket"])
-        .output()
-        .map(|o| {
+    hyprdesk_hote::hote()
+        .service_utilisateur()
+        .and_then(|s| {
+            s.appel(&["is-enabled", "gnome-keyring-daemon.socket"])
+                .préparer()
+                .output()
+                .ok()
+        })
+        .is_some_and(|o| {
             let s = String::from_utf8_lossy(&o.stdout);
             let s = s.trim();
             !s.is_empty() && s != "masked" && s != "not-found"
         })
-        .unwrap_or(false)
         // Celui de cette session : le gnome-keyring d'un autre compte ne
         // tient pas notre trousseau (MLG-379).
         || std::process::Command::new("pgrep")
@@ -559,21 +562,7 @@ pub fn gnome_keyring_in_use() -> bool {
 /// Programme qui tient `org.freedesktop.secrets` : (nom, pid). Le nom de
 /// processus tronqué de gnome-keyring (`gnome-keyring-d`) est rendu entier.
 pub fn secret_service_holder() -> Option<(String, u32)> {
-    let out = std::process::Command::new("busctl")
-        .args(["--user", "status", "org.freedesktop.secrets"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
-    let field = |k: &str| {
-        text.lines()
-            .find_map(|l| l.strip_prefix(k))
-            .map(|v| v.trim().to_string())
-    };
-    let pid = field("PID=")?.parse().ok()?;
-    let comm = field("Comm=")?;
+    let (pid, comm) = crate::bus::teneur("org.freedesktop.secrets")?;
     let name = if comm == "gnome-keyring-d" {
         "gnome-keyring-daemon".to_string()
     } else {
@@ -600,8 +589,8 @@ pub fn lyra_prompt(holder: &str, s: &State) -> String {
 }
 
 /// Reprise de gnome-keyring : import de ses secrets (par le Secret
-/// Service, pendant qu'il le tient encore), puis arrêt et masquage de ses
-/// units ; le démon mymfa, en file, reprend aussitôt le nom.
+/// Service, pendant qu'il le tient encore), puis arrêt, et masquage de ses
+/// units s'il en a ; le démon mymfa, en file, reprend aussitôt le nom.
 pub fn take_over_gnome_keyring() -> Result<(), String> {
     let out = std::process::Command::new("mymfa")
         .arg("import-gnome-keyring")
@@ -615,20 +604,19 @@ pub fn take_over_gnome_keyring() -> Result<(), String> {
             e
         });
     }
-    let st = std::process::Command::new("systemctl")
-        .args([
-            "--user",
+    let masqué = hyprdesk_hote::hote().service_utilisateur().is_none_or(|s| {
+        s.appel(&[
             "mask",
             "--now",
             "gnome-keyring-daemon.service",
             "gnome-keyring-daemon.socket",
         ])
-        .status()
-        .map_err(|e| e.to_string())?;
-    if !st.success() {
+        .réussit()
+    });
+    if !masqué {
         return Err(crate::i18n::tr("gnome-keyring n'a pas pu être arrêté.").to_string());
     }
-    // Lancé hors systemd (démarrage automatique XDG) : arrêté aussi.
+    // Lancé hors de ses units (démarrage automatique XDG) : arrêté aussi.
     let _ = std::process::Command::new("pkill")
         .args(["-u", &crate::procfs::uid_arg(), "-x", "gnome-keyring-d"])
         .status();
@@ -636,24 +624,38 @@ pub fn take_over_gnome_keyring() -> Result<(), String> {
 }
 
 /// Retour à gnome-keyring : ses units démasquées et relancées (le démon
-/// mymfa repasse en file).
+/// mymfa repasse en file). Sans units, mymfa rend la main et gnome-keyring
+/// est lancé à sa place.
 pub fn give_back_to_gnome_keyring() -> Result<(), String> {
-    let st = std::process::Command::new("systemctl")
-        .args([
-            "--user",
-            "unmask",
-            "gnome-keyring-daemon.service",
-            "gnome-keyring-daemon.socket",
-        ])
-        .status()
-        .map_err(|e| e.to_string())?;
-    let _ = std::process::Command::new("systemctl")
-        .args(["--user", "restart", "mymfa.service"])
-        .status();
-    let _ = std::process::Command::new("systemctl")
-        .args(["--user", "start", "gnome-keyring-daemon.socket"])
-        .status();
-    if st.success() {
+    let rétabli = match hyprdesk_hote::hote().service_utilisateur() {
+        Some(s) => {
+            let ok = s
+                .appel(&[
+                    "unmask",
+                    "gnome-keyring-daemon.service",
+                    "gnome-keyring-daemon.socket",
+                ])
+                .réussit();
+            s.appel(&["restart", "mymfa.service"]).réussit();
+            s.appel(&["start", "gnome-keyring-daemon.socket"]).réussit();
+            ok
+        }
+        None => {
+            if let Some((nom, pid)) = secret_service_holder()
+                && nom.starts_with("mymfa")
+            {
+                // SAFETY : un signal à un processus de l'utilisateur.
+                unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+            }
+            std::process::Command::new("gnome-keyring-daemon")
+                .args(["--start", "--components=secrets"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+        }
+    };
+    if rétabli {
         Ok(())
     } else {
         Err(crate::i18n::tr("gnome-keyring n'a pas pu être rétabli.").to_string())

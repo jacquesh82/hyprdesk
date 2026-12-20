@@ -612,13 +612,14 @@ impl App {
         let unified = self.cfg.general.apps_launcher.unified;
         let config_path = self.config_path.clone();
         let layouts = crate::tiling::in_use(&super::layouts::effective(&self.cfg));
+        let look = crate::window_profile::style(&self.cfg);
         let cp = config_path.clone();
         Task::batch([
             Task::perform(
                 async move {
                     tokio::task::spawn_blocking(move || {
                         let source = crate::keymap::load_source(&config_path);
-                        crate::hypr::key_report(&keys, unified, &source, &layouts)
+                        crate::hypr::key_report(&keys, unified, &source, &layouts, look)
                             .map_err(|e| e.to_string())
                     })
                     .await

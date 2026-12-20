@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=HyprDisk
+GenericName=Disk Usage Analyzer
+GenericName[fr]=Analyseur d'occupation des disques
+Comment=See what takes up space: rings, map, file types, largest files
+Comment[fr]=Voir ce qui prend la place : anneaux, carte, types et plus gros fichiers
+Keywords=disk;storage;space;usage;size;folder;cleanup;
+Keywords[fr]=disque;stockage;espace;place;occupation;taille;dossier;ménage;
+Exec=hyprdisk %f
+TryExec=hyprdesk-disk
+Icon=io.github.jacquesh82.HyprDisk
+Terminal=false
+Categories=System;Filesystem;
+StartupNotify=true
+StartupWMClass=io.github.jacquesh82.HyprDisk

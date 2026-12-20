@@ -29,6 +29,18 @@ impl Pixels {
             rgba,
         }
     }
+
+    /// L'image réduite pour tenir dans `côté` ; telle quelle si elle y tient.
+    pub fn réduite(self, côté: u32) -> Pixels {
+        if self.largeur.max(self.hauteur) <= côté {
+            return self;
+        }
+        let (w, h) = fit(self.largeur, self.hauteur, côté);
+        match ::image::RgbaImage::from_raw(self.largeur, self.hauteur, self.rgba) {
+            Some(image) => Pixels::de(w, h, ::image::imageops::thumbnail(&image, w, h).into_raw()),
+            None => Pixels::de(0, 0, Vec::new()),
+        }
+    }
 }
 
 impl std::fmt::Debug for Pixels {
@@ -90,6 +102,35 @@ pub struct Aperçu {
 }
 
 impl Aperçu {
+    /// Pour une vignette (MLG-735) : images réduites à `côté`, une page
+    /// longue coupée à son début, la première page seule d'un document.
+    pub fn réduit(mut self, côté: u32) -> Aperçu {
+        self.corps = match self.corps {
+            Corps::Image(p) => Corps::Image(p.réduite(côté)),
+            Corps::Trames(v) => Corps::Trames(
+                v.into_iter()
+                    .take(1)
+                    .map(|(p, d)| (p.réduite(côté), d))
+                    .collect(),
+            ),
+            Corps::Pages(v) => {
+                Corps::Pages(v.into_iter().take(1).map(|p| p.réduite(côté)).collect())
+            }
+            Corps::Son(p) => Corps::Son(p.map(|p| p.réduite(côté))),
+            c => c,
+        };
+        self.page = self.page.map(|mut page| {
+            // Toute la hauteur réduite à la vignette serait un filet.
+            let p = &mut page.image;
+            let haut = p.hauteur.min(p.largeur);
+            p.rgba.truncate(p.largeur as usize * haut as usize * 4);
+            p.hauteur = haut;
+            page.image = page.image.réduite(côté);
+            page
+        });
+        self
+    }
+
     /// La fiche a sa grande icône : rien d'autre à montrer du contenu.
     pub fn veut_une_icône(&self) -> bool {
         matches!(
@@ -494,14 +535,41 @@ fn thumbnail(
     let out = ql::cache_file(&dir, path, meta.mtime(), meta.len());
     if !out.is_file() {
         std::fs::create_dir_all(&dir).ok()?;
-        let (prog, args) = ql::thumb_command(tool, path, &out, at);
-        if ql::run_tool(&prog, &args, TOOL_LIMIT).is_none() {
-            let _ = std::fs::remove_file(&out);
+        // Écrite à côté puis renommée : la grille de HyprFiles et un Coup
+        // d'œil peuvent demander le même fichier, aucun ne lit une image
+        // à moitié écrite.
+        static NUMÉRO: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NUMÉRO.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let brouillon = out.with_extension(format!("{}-{n}.png", std::process::id()));
+        let (prog, args) = ql::thumb_command(tool, path, &brouillon, at);
+        let fait = ql::run_tool(&prog, &args, TOOL_LIMIT).is_some()
+            && std::fs::rename(&brouillon, &out).is_ok();
+        if !fait {
+            let _ = std::fs::remove_file(&brouillon);
             return None;
         }
         ql::prune_cache(&dir);
     }
     still_image(&out)
+}
+
+/// La vignette d'une vidéo pour une grille de fichiers, réduite à `côté` :
+/// la même image que le Coup d'œil, dans le même cache, sans le reste de
+/// l'aperçu (`ffprobe` n'est lancé que si `ffmpeg` a besoin de la durée).
+/// Une extraction commencée va à son terme : le défilement suivant la
+/// trouve au cache. `None` : aucun outil, ou fichier illisible.
+pub fn vignette_vidéo(
+    path: &Path, côté: u32, présent: &dyn Fn(&str) -> bool
+) -> Option<Pixels> {
+    let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
+    let tool = ql::thumb_tool(Kind::Video, présent)?;
+    let at = (tool == ql::Tool::Ffmpeg && présent("ffprobe"))
+        .then(|| ql::run_tool("ffprobe", &ql::ffprobe_args(path), TOOL_LIMIT))
+        .flatten()
+        .and_then(|o| ql::parse_ffprobe(&o))
+        .and_then(|m| ql::video_seek(m.duration));
+    let p = thumbnail(tool, path, &meta, at)?;
+    Some(p.réduite(côté))
 }
 
 /// Forme d'onde d'un son (MLG-437) : ses crêtes, reprises du cache si le

@@ -4,7 +4,7 @@
 //! Tables partagées par les tampons d'un écran (principal, alternatif,
 //! historique) : les cellules n'y gardent que des index.
 
-use crate::cell::CellStyle;
+use crate::cell::{Cell, CellStyle};
 use std::collections::HashMap;
 
 /// Nombre maximal de points de code d'une cellule (caractère et marques
@@ -16,7 +16,12 @@ pub const MAX_NUM_CODEPOINTS_PER_CELL: usize = 24;
 pub struct TextCache {
     texts: Vec<Box<[u32]>>,
     index: HashMap<Box<[u32]>, u32>,
+    /// Textes gardés au dernier ménage.
+    kept: usize,
 }
+
+/// Textes ajoutés au moins entre deux ménages.
+const ADDS_BETWEEN_GCS: usize = 8192;
 
 impl TextCache {
     /// Index de `chars`, ajouté s'il manque.
@@ -34,6 +39,32 @@ impl TextCache {
     /// Texte d'un index (vide s'il est inconnu).
     pub fn get(&self, idx: u32) -> &[u32] {
         self.texts.get(idx as usize).map_or(&[], |t| t)
+    }
+
+    /// Assez de textes sont venus depuis le dernier ménage pour en faire un
+    /// autre. Le seuil suit le nombre de textes vivants : le coût reste
+    /// amorti.
+    pub(crate) fn should_gc(&self) -> bool {
+        self.texts.len() - self.kept > ADDS_BETWEEN_GCS.max(self.kept)
+    }
+
+    /// Ne garde que les textes des cellules de `rows`, et y refait les index.
+    pub(crate) fn collect<'a>(&mut self, rows: impl Iterator<Item = &'a mut [Cell]>) {
+        let old = std::mem::take(self);
+        let mut map = vec![u32::MAX; old.texts.len()];
+        for c in rows.flatten() {
+            let Some(i) = c.text_index() else { continue };
+            match map.get_mut(i as usize) {
+                Some(new) => {
+                    if *new == u32::MAX {
+                        *new = self.get_or_insert(&old.texts[i as usize]);
+                    }
+                    c.set_text_index(*new);
+                }
+                None => c.set_char(0),
+            }
+        }
+        self.kept = self.texts.len();
     }
 
     pub fn len(&self) -> usize {
@@ -123,6 +154,16 @@ mod tests {
         assert_eq!(t.get_or_insert(&[0x65, 0x301]), a);
         assert_ne!(t.get_or_insert(&[0x65, 0x300]), a);
         assert_eq!(t.get(a), &[0x65, 0x301]);
+
+        // Ménage : le texte sans cellule s'en va, l'autre change d'index.
+        let b = t.get_or_insert(&[0x65, 0x300]);
+        let mut cells = [Cell::default(); 2];
+        cells[0].set_char('x' as u32);
+        cells[1].set_text_index(b);
+        t.collect(std::iter::once(&mut cells[..]));
+        assert_eq!(t.len(), 1);
+        assert_eq!(cells[0].single_char(), Some('x' as u32));
+        assert_eq!(t.get(cells[1].text_index().unwrap()), &[0x65, 0x300]);
 
         let mut s = StyleTable::default();
         assert_eq!(s.intern(&CellStyle::default()), 0);

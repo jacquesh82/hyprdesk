@@ -146,6 +146,14 @@ impl Pty {
         })
     }
 
+    /// Un programme attend un mot de passe : il a coupé l'écho en gardant la
+    /// lecture par lignes (les shells coupent les deux pour leur invite).
+    pub fn awaiting_password(&self) -> bool {
+        tcgetattr(&self.master).is_ok_and(|t| {
+            !t.local_modes.contains(LocalModes::ECHO) && t.local_modes.contains(LocalModes::ICANON)
+        })
+    }
+
     /// Envoie un signal au groupe de processus au premier plan (fermeture
     /// d'un onglet : SIGHUP).
     pub fn hangup(&self) -> io::Result<()> {
@@ -219,16 +227,31 @@ mod tests {
 
     #[test]
     fn size_and_resize() {
-        let p = sh("stty size; sleep 0.3; stty size", SIZE);
-        std::thread::sleep(Duration::from_millis(100));
+        // Sans délai fixe (MLG-733) : redimensionné une fois la première
+        // taille lue, et la seconde demandée par une ligne envoyée ensuite ;
+        // sur un runner chargé, 100 ms ne suffisaient pas au premier `stty`.
+        let mut p = sh("stty size; read l; stty size", SIZE);
+        let mut r = p.reader().unwrap();
+        let mut out = Vec::new();
+        let mut buf = [0u8; 4096];
+        while !String::from_utf8_lossy(&out).contains("24 80") {
+            match r.read(&mut buf) {
+                Ok(n) if n > 0 => out.extend_from_slice(&buf[..n]),
+                _ => panic!(
+                    "première taille jamais lue : {:?}",
+                    String::from_utf8_lossy(&out)
+                ),
+            }
+        }
         p.resize(Size {
             rows: 10,
             cols: 33,
             ..SIZE
         })
         .unwrap();
+        p.write_all(b"\r").unwrap();
         let out = read_all(&p);
-        assert!(out.contains("24 80") && out.contains("10 33"), "{out:?}");
+        assert!(out.contains("10 33"), "{out:?}");
     }
 
     #[test]

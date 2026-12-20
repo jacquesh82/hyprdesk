@@ -3,16 +3,23 @@
 //! que leurs numéros, ce qui permet de le déplacer d'une fenêtre à l'autre.
 
 use crate::complete::{self, Item, Query};
+use crate::config::{self, Config, Profile, Store};
 use crate::dock::{self, Drop};
+use crate::finder::{Find, Finder};
 use crate::history::{self, History};
 use crate::hypr;
 #[cfg(unix)]
 use crate::ipc::{self, Server};
-use crate::options::Options;
+use crate::options::{self, Options};
+use crate::picker::{Pick, Picker};
+use crate::plugins::{self, Plugins};
+use crate::prefs::{Pref, Prefs};
 use crate::request::Request;
-use crate::shortcuts::Action;
+use crate::secrets::Secret;
+use crate::shortcuts::{Action, Bound, Keymap};
 use crate::term::{self, Effect, Term, TermId};
 use hyprdesk_theme_client::{Palette, ThemeClient};
+use hyprterm_plugin::Event;
 use hyprterm_view::{Appearance, Context, GridSize};
 use hyprterm_vt::Screen;
 use hyprterm_vt::colors::{Dynamic, default_color_table};
@@ -31,7 +38,7 @@ pub const APP_ID: &str = "io.github.jacquesh82.HyprTerm";
 pub const DEFAULT_FONT: &str = "Mindlog Terminal";
 
 /// Taille du texte de départ (12 pt à 96 ppp, comme kitty).
-const DEFAULT_SIZE: f32 = 16.0;
+pub const DEFAULT_SIZE: f32 = 16.0;
 
 /// Hauteur de la barre des onglets (barre de titre).
 pub const BAR_HEIGHT: f32 = 36.0;
@@ -39,13 +46,31 @@ pub const BAR_HEIGHT: f32 = 36.0;
 /// Espace entre deux panneaux.
 pub const PANE_SPACING: f32 = 2.0;
 
-fn default_appearance() -> Appearance {
-    Appearance {
-        font: iced::Font::with_name(DEFAULT_FONT),
-        size: DEFAULT_SIZE,
-        ..Appearance::default()
-    }
+/// Police de ce nom. Les noms de police d'iced sont `&'static str` : chacun
+/// n'est gardé qu'une fois.
+fn font(name: &str) -> iced::Font {
+    static NAMES: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+    let mut names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+    let known = names.iter().find(|n| **n == name).copied();
+    iced::Font::with_name(known.unwrap_or_else(|| {
+        let n: &'static str = Box::leak(name.to_owned().into_boxed_str());
+        names.push(n);
+        n
+    }))
 }
+
+/// Maj est enfoncée (Maj+clic dans le sélecteur). Tenu à part des messages : chaque message redessine les fenêtres.
+static SHIFT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Un bouton de la souris est enfoncé : sélection, séparation ou panneau
+/// tirés ; le clavier ne suit pas la souris pendant un glisser.
+static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn shift() -> bool {
+    SHIFT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Durée d'un message en bas de la fenêtre.
+const NOTICE: Duration = Duration::from_secs(6);
 
 /// Couleurs de l'interface autour des terminaux (barre, menus), tirées du
 /// thème du bureau.
@@ -85,7 +110,10 @@ impl Default for Chrome {
 pub enum Message {
     /// Demande d'un autre lancement (serveur unique).
     #[cfg(unix)]
-    Request(Box<Request>),
+    Request(ipc::Incoming),
+    /// Commande à distance dont le mot de passe vient d'être relu.
+    #[cfg(unix)]
+    RemoteChecked(Vec<String>, ipc::Answering, Result<bool, String>),
     Output(TermId, Vec<u8>),
     Exited(TermId),
     Input(TermId, Vec<u8>),
@@ -98,6 +126,8 @@ pub enum Message {
     WindowClosed(window::Id),
     Do(window::Id, Action),
     PaneClicked(window::Id, Pane),
+    /// Le pointeur entre dans un panneau (MLG-727).
+    PaneHovered(window::Id, Pane),
     PaneResized(window::Id, pane_grid::ResizeEvent),
     CloseTabAt(window::Id, usize),
     /// Bouton pressé sur un onglet : choisi, et peut-être glissé.
@@ -120,8 +150,32 @@ pub enum Message {
     Paste(TermId),
     Pasted(TermId, Option<String>),
     OpenUrl(String),
-    /// Ctrl + clic sur un chemin (MLG-598) : ses formes possibles.
-    OpenPath(TermId, Vec<String>),
+    /// Ctrl + clic sur le motif `n` d'un plugin, et le texte reconnu.
+    Hint(TermId, usize, String),
+    /// Une image animée de ce terminal passe à la suivante.
+    Animate(TermId),
+    /// Sélection faite à la souris, ou défaite.
+    Selected(TermId, Option<String>),
+    /// Appel d'un plugin.
+    Plugin(hyprterm_plugin::Call),
+    PluginAction(window::Id, String, String),
+    /// Entrée `n` qu'un plugin a mise dans le menu contextuel.
+    PluginMenu(TermId, String, usize),
+    /// Une notification est finie : cliquée, elle ramène au terminal.
+    Notified(TermId, bool),
+    Find(window::Id, Find),
+    Picker(window::Id, Pick),
+    /// Mot de passe lu dans le trousseau, à écrire dans ce terminal.
+    Secret(TermId, Result<Option<Secret>, String>),
+    /// Préférences (MLG-453).
+    Prefs(Pref),
+    /// Un fichier de réglages ou un plugin a changé sur le disque.
+    Reload,
+    /// Le message de la fenêtre a assez duré.
+    NoticeDone(window::Id, Instant),
+    /// Touche utile à une barre ou une liste ouverte, même prise par un
+    /// champ de texte.
+    Overlay(window::Id, OverlayKey),
     /// Montrer ce chemin dans HyprFiles.
     ShowPath(PathBuf),
     DetachTab(window::Id, usize),
@@ -147,18 +201,13 @@ pub enum Message {
     Drag(window::Id),
     ToggleMaximize(window::Id),
     Escape(window::Id),
-    Enter(window::Id),
+    /// Entrée que personne n'a prise ; `true` : avec Maj.
+    Enter(window::Id, bool),
     /// Connexion Wayland d'une fenêtre ouverte, pour les fichiers qu'on y
     /// lâche (MLG-562).
     DndReady(window::Id, Option<hyprdesk_dnd::Handles>),
     /// Glisser-déposer Wayland : fichiers lâchés sur une fenêtre.
     Dnd(hyprdesk_dnd::Event),
-    /// Option « Complétion à la saisie » (MLG-573).
-    ToggleCompletion,
-    /// Option « Intégration au shell » (MLG-574).
-    ToggleIntegration,
-    /// Option « Suggestion de l'historique » (MLG-575).
-    ToggleGhost,
     /// Les historiques ont été lus.
     History(History),
     /// Accepter le texte fantôme du terminal : en entier, ou (`true`) son
@@ -172,6 +221,16 @@ pub enum Message {
     CompletePick(TermId, usize),
     /// Propositions calculées pour une demande (son numéro, son préfixe).
     Candidates(TermId, u64, String, bool, Vec<Item>),
+}
+
+/// Touches du sélecteur et de la recherche.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverlayKey {
+    Escape,
+    Up,
+    Down,
+    /// F3 ; `true` : Maj+F3.
+    Next(bool),
 }
 
 /// Ce que le clavier fait de la liste de complétion.
@@ -277,6 +336,12 @@ pub enum Menu {
         /// Chemin existant sous le clic (MLG-598).
         path: Option<PathBuf>,
         selection: Option<String>,
+        /// Terminal cliqué.
+        term: TermId,
+        /// Motif d'un plugin sous le clic : son rang et le texte.
+        hint: Option<(usize, String)>,
+        /// Entrées des plugins : (plugin, rang, libellé).
+        plugins: Vec<(String, usize, String)>,
     },
     /// Menu d'un onglet, ouvert sans le rendre courant.
     Tab {
@@ -325,6 +390,12 @@ pub struct Win {
     /// Un onglet d'une autre fenêtre survole celle-ci : où il irait.
     pub dropping: Option<Drop>,
     pub fullscreen: bool,
+    /// Barre de recherche ouverte.
+    pub find: Option<Finder>,
+    /// Sélecteur ouvert (palette, profils, trousseau).
+    pub picker: Option<Picker>,
+    /// Message passager, en bas.
+    pub notice: Option<(String, Instant)>,
 }
 
 impl Win {
@@ -339,6 +410,9 @@ impl Win {
             drag: None,
             dropping: None,
             fullscreen: false,
+            find: None,
+            picker: None,
+            notice: None,
         }
     }
 
@@ -348,6 +422,25 @@ impl Win {
 
     fn tab_mut(&mut self) -> Option<&mut Tab> {
         self.tabs.get_mut(self.active)
+    }
+
+    /// Le pointeur entre dans `pane` : il prend le clavier si l'onglet en a
+    /// plusieurs à l'écran et que rien d'autre ne le tient (menu,
+    /// confirmation, sélecteur, recherche en cours de saisie, onglet tiré).
+    /// Rend le terminal qui vient de prendre le clavier.
+    fn follow_pointer(&mut self, pane: Pane) -> Option<TermId> {
+        let busy = self.menu.is_some()
+            || self.confirm.is_some()
+            || self.picker.is_some()
+            || self.drag.is_some()
+            || self.find.as_ref().is_some_and(|f| f.typing);
+        let t = self.tabs.get_mut(self.active).filter(|_| !busy)?;
+        if t.focus == pane || t.panes.len() < 2 || t.panes.maximized().is_some() {
+            return None;
+        }
+        let term = *t.panes.get(pane)?;
+        t.focus = pane;
+        Some(term)
     }
 
     /// Taille de la zone des panneaux.
@@ -465,11 +558,25 @@ pub struct App {
     pub terms: HashMap<TermId, Term>,
     pub windows: BTreeMap<window::Id, Win>,
     next_term: TermId,
-    pub appearance: Appearance,
+    /// Réglages (MLG-453) : leurs couches, et ce qui en vaut.
+    pub store: Store,
+    pub config: Config,
+    /// Ce qui n'allait pas dans les réglages, montré dans les préférences.
+    pub config_errors: Vec<String>,
+    pub keymap: Keymap,
+    pub plugins: Plugins,
+    pub prefs: Option<Prefs>,
+    /// Sélection de chaque terminal, pour les plugins.
+    pub selections: HashMap<TermId, String>,
+    /// Agrandissement du texte (Ctrl++, Ctrl+-), en plus de la taille du
+    /// profil.
+    zoom: f32,
+    /// Commande en cours de chaque terminal, et son départ.
+    started: HashMap<TermId, (String, Instant)>,
     pub chrome: Chrome,
     palette: Option<Palette>,
     /// Dernière fenêtre active (`--tab` y ouvre l'onglet).
-    last: Option<window::Id>,
+    pub last: Option<window::Id>,
     /// Fenêtres et bureaux de Hyprland pendant qu'un onglet est tiré hors de
     /// sa barre.
     scene: Option<hypr::Scene>,
@@ -495,8 +602,10 @@ pub struct App {
     pub ghost: Option<Ghost>,
 }
 
-pub fn window_settings() -> window::Settings {
+/// `translucent` : un profil laisse voir à travers son fond.
+pub fn window_settings(translucent: bool) -> window::Settings {
     window::Settings {
+        transparent: translucent,
         size: Size::new(900.0, 560.0),
         min_size: Some(Size::new(360.0, 200.0)),
         // Les onglets tiennent lieu de barre de titre.
@@ -516,19 +625,29 @@ impl App {
         request: Request,
         #[cfg(unix)] server: Option<Arc<Server>>,
     ) -> (App, Task<Message>) {
+        let store = Store::load(config::dir(), options::legacy_file().as_deref());
+        let (config, config_errors) = store.config();
         let mut app = App {
+            options: Options::from(&config),
+            store,
+            config,
+            config_errors,
+            keymap: Keymap::default(),
+            plugins: Plugins::new(),
+            prefs: None,
+            selections: HashMap::new(),
+            zoom: 0.0,
+            started: HashMap::new(),
             #[cfg(unix)]
             server,
             terms: HashMap::new(),
             windows: BTreeMap::new(),
             next_term: 1,
-            appearance: default_appearance(),
             chrome: Chrome::default(),
             palette: None,
             last: None,
             scene: None,
             addresses: HashMap::new(),
-            options: Options::load(),
             popup: None,
             typed: None,
             complete_seq: 0,
@@ -542,6 +661,8 @@ impl App {
         {
             app.apply_palette(&p);
         }
+        app.plugins.sync(&app.config.plugins);
+        app.bind_keys();
         let task = app.open(&request);
         let history = Task::perform(
             async {
@@ -554,7 +675,134 @@ impl App {
         (app, Task::batch([task, history]))
     }
 
+    /// Réglages relus du disque : ce qui a changé s'applique aussitôt.
+    pub fn reload(&mut self) {
+        self.store = Store::load(config::dir(), options::legacy_file().as_deref());
+        self.plugins.sync(&self.config.plugins);
+        self.configure();
+    }
+
+    /// Applique les réglages tels qu'ils sont en mémoire.
+    pub fn configure(&mut self) {
+        let (config, errors) = self.store.config();
+        self.options = Options::from(&config);
+        self.config_errors = errors;
+        self.config = config;
+        self.plugins.apply(&self.config.plugins);
+        self.bind_keys();
+        self.recolor();
+        if !self.options.completion {
+            self.popup = None;
+            self.typed = None;
+        }
+        if !self.options.ghost {
+            self.ghost = None;
+        }
+    }
+
+    fn bind_keys(&mut self) {
+        let keys: Vec<_> = self
+            .plugins
+            .actions()
+            .into_iter()
+            .map(|(p, a, _, k)| (p, a, k))
+            .collect();
+        self.keymap = Keymap::new(&self.config.shortcuts, &keys);
+    }
+
+    /// Écrit les préférences et les applique.
+    pub fn save_settings(&mut self) {
+        let saved = self.store.save();
+        self.configure();
+        if let Err(e) = saved {
+            self.config_errors
+                .push(hyprdesk_i18n::tr!("réglages non enregistrés : {e}", e = e));
+        }
+    }
+
+    pub fn profile_of(&self, t: &Term) -> &Profile {
+        self.config.profile(Some(&t.profile))
+    }
+
+    /// Apparence d'un profil : la sienne, et pour le reste celle du thème.
+    pub fn appearance(&self, p: &Profile) -> Appearance {
+        let themed = self
+            .palette
+            .as_ref()
+            .filter(|_| p.follow_theme)
+            .and_then(|p| p.fonts.as_ref()?.size)
+            .map(|s| s as f32);
+        Appearance {
+            font: font(p.font.as_deref().unwrap_or(DEFAULT_FONT)),
+            size: (p.size.or(themed).unwrap_or(DEFAULT_SIZE) + self.zoom).clamp(6.0, 72.0),
+            line_height: p.line_height,
+            padding: p.padding,
+            background_opacity: p.opacity,
+        }
+    }
+
+    /// Couleurs du thème et des profils, reposées dans chaque terminal.
+    fn recolor(&mut self) {
+        for t in self.terms.values_mut() {
+            let p = self.config.profile(Some(&t.profile));
+            configure_colors(&mut t.screen, self.palette.as_ref(), p);
+        }
+    }
+
+    /// Message passager en bas d'une fenêtre.
+    pub fn notice(&mut self, w: window::Id, text: String) -> Task<Message> {
+        let Some(win) = self.windows.get_mut(&w) else {
+            return Task::none();
+        };
+        let now = Instant::now();
+        win.notice = Some((text, now));
+        Task::perform(tokio::time::sleep(NOTICE), move |()| {
+            Message::NoticeDone(w, now)
+        })
+    }
+
+    pub fn focused_term(&self, w: window::Id) -> Option<TermId> {
+        self.windows.get(&w)?.tab()?.focused_term()
+    }
+
+    /// Ferme un terminal sans rien demander (commande à distance).
+    #[cfg(unix)]
+    pub fn close_term(&mut self, id: TermId) -> Task<Message> {
+        match self.locate(id) {
+            Some((w, tab, pane)) => self.remove_pane(w, tab, pane),
+            None => Task::none(),
+        }
+    }
+
+    /// Rend courants l'onglet et le panneau d'un terminal, dans sa fenêtre.
+    pub fn select_term(&mut self, id: TermId) -> Option<window::Id> {
+        let (w, i, pane) = self.locate(id)?;
+        let win = self.windows.get_mut(&w).expect("fenêtre");
+        win.select(i);
+        let t = &mut win.tabs[i];
+        if t.panes.maximized().is_some_and(|m| m != pane) {
+            t.panes.maximize(pane);
+        }
+        t.focus = pane;
+        Some(w)
+    }
+
+    /// Amène un terminal sous les yeux : sa fenêtre, son onglet, son panneau.
+    pub fn show_term(&mut self, id: TermId) -> Task<Message> {
+        let Some(w) = self.select_term(id) else {
+            return Task::none();
+        };
+        let mut tasks = vec![window::gain_focus(w)];
+        if let Some(a) = self.addresses.get(&w).cloned() {
+            tasks.push(Task::future(hypr::focus(a)).discard());
+        }
+        Task::batch(tasks)
+    }
+
     pub fn title(&self, id: window::Id) -> String {
+        if self.prefs.as_ref().is_some_and(|p| p.window == id) {
+            return hyprdesk_i18n::tr("Préférences de HyprTerm").into();
+        }
         let Some(t) = self
             .windows
             .get(&id)
@@ -578,13 +826,62 @@ impl App {
     fn new_term(&mut self, req: &Request, cwd: Option<PathBuf>) -> TermId {
         let id = self.next_term;
         self.next_term += 1;
-        let spec = term::spawn_spec(req, cwd, self.options.shell_integration);
-        let mut t = Term::new(id, spec, req.args.hold);
-        if let Some(p) = &self.palette {
-            configure_colors(&mut t.screen, p);
-        }
+        let profile = self.config.profile(req.args.profile.as_deref());
+        let cwd = cwd.or_else(|| profile.cwd.clone().filter(|d| d.is_dir()));
+        let mut spec = if req.args.command.is_empty() && !profile.command.is_empty() {
+            let mut own = req.clone();
+            own.args.command = profile.command.iter().map(Into::into).collect();
+            term::spawn_spec(&own, cwd, self.options.shell_integration)
+        } else {
+            term::spawn_spec(req, cwd, self.options.shell_integration)
+        };
+        // Le terminal d'où part une commande à distance.
+        spec.env
+            .push(("HYPRTERM_PANE".into(), id.to_string().into()));
+        let mut t = Term::new(id, spec, profile, req.args.hold);
+        configure_colors(&mut t.screen, self.palette.as_ref(), profile);
         self.terms.insert(id, t);
         id
+    }
+
+    /// Un terminal voisin : même profil que celui qui a la main.
+    fn neighbor(&self, w: window::Id) -> Request {
+        let mut r = Request::default();
+        r.args.profile = self
+            .focused_term(w)
+            .and_then(|t| self.terms.get(&t))
+            .map(|t| t.profile.clone());
+        r
+    }
+
+    /// Dossier d'un terminal ouvert à côté de celui qui a la main : le sien,
+    /// sauf si le profil demandé a son dossier de départ.
+    fn beside(&self, w: window::Id, req: &Request) -> Option<PathBuf> {
+        let own = req.args.profile.is_some()
+            && self
+                .config
+                .profile(req.args.profile.as_deref())
+                .cwd
+                .is_some();
+        if own { None } else { self.focused_cwd(w) }
+    }
+
+    /// Nouvel onglet juste après le courant, comme gnome-terminal.
+    pub fn add_tab(&mut self, w: window::Id, req: &Request) -> Task<Message> {
+        let cwd = self.beside(w, req);
+        self.add_tab_in(w, req, cwd)
+    }
+
+    fn add_tab_in(&mut self, w: window::Id, req: &Request, cwd: Option<PathBuf>) -> Task<Message> {
+        if !self.windows.contains_key(&w) {
+            return Task::none();
+        }
+        let id = self.new_term(req, cwd);
+        let win = self.windows.get_mut(&w).expect("fenêtre");
+        let at = (win.active + 1).min(win.tabs.len());
+        win.tabs.insert(at, Tab::new(id));
+        win.select(at);
+        Task::none()
     }
 
     /// Dossier du terminal qui a la main dans une fenêtre (un voisin s'y
@@ -595,7 +892,10 @@ impl App {
     }
 
     /// Une demande : nouvelle fenêtre, ou onglet de la dernière (`--tab`).
-    fn open(&mut self, req: &Request) -> Task<Message> {
+    pub fn open(&mut self, req: &Request) -> Task<Message> {
+        if req.args.preferences {
+            return self.open_prefs();
+        }
         if req.args.tab
             && let Some(w) = self.last.filter(|w| self.windows.contains_key(w))
         {
@@ -611,7 +911,7 @@ impl App {
     }
 
     fn open_window(&mut self, tab: Tab) -> Task<Message> {
-        let (id, task) = window::open(window_settings());
+        let (id, task) = window::open(window_settings(self.translucent()));
         self.windows.insert(id, Win::new(tab));
         self.last = Some(id);
         // Dès l'ouverture : les fichiers lâchés sur la fenêtre (MLG-562).
@@ -621,10 +921,11 @@ impl App {
         })
     }
 
+    fn translucent(&self) -> bool {
+        self.config.profiles.values().any(|p| p.opacity < 1.0)
+    }
+
     fn apply_palette(&mut self, p: &Palette) {
-        for t in self.terms.values_mut() {
-            configure_colors(&mut t.screen, p);
-        }
         let slot = |n: &str| p.slot(n).map(color);
         let d = Chrome::default();
         self.chrome = Chrome {
@@ -639,36 +940,34 @@ impl App {
             menu: slot("surface_raised").unwrap_or(d.menu),
             danger: slot("danger").unwrap_or(d.danger),
         };
-        let mono = p
-            .fonts
-            .as_ref()
-            .and_then(|f| f.mono_family.clone())
-            .or_else(|| {
-                p.design
-                    .as_ref()
-                    .and_then(|d| d.typography.as_ref())
-                    .and_then(|t| t.mono_family.clone())
-            });
-        if let Some(name) = mono
-            && self.appearance.font == iced::Font::MONOSPACE
-        {
-            // Les noms de police d'iced sont `&'static str` : une fuite par thème.
-            self.appearance.font = iced::Font::with_name(Box::leak(name.into_boxed_str()));
-        }
-        if let Some(size) = p.fonts.as_ref().and_then(|f| f.size) {
-            self.appearance.size = size as f32;
-        }
         self.palette = Some(p.clone());
+        self.recolor();
     }
 
     /// Fenêtre, onglet et panneau d'un terminal.
-    fn locate(&self, id: TermId) -> Option<(window::Id, usize, Pane)> {
+    pub fn locate(&self, id: TermId) -> Option<(window::Id, usize, Pane)> {
         self.windows.iter().find_map(|(w, win)| {
             win.tabs
                 .iter()
                 .enumerate()
                 .find_map(|(i, t)| t.pane_of(id).map(|p| (*w, i, p)))
         })
+    }
+
+    /// Le terminal s'en va, et tout ce qui le concerne.
+    fn forget_term(&mut self, id: TermId) {
+        self.terms.remove(&id);
+        self.selections.remove(&id);
+        self.started.remove(&id);
+        self.last_command.remove(&id);
+        self.plugins.status.remove(&id);
+        self.close_ghost(id);
+        self.close_popup(id);
+        for w in self.windows.values_mut() {
+            if w.find.as_ref().is_some_and(|f| f.term == id) {
+                w.find = None;
+            }
+        }
     }
 
     /// Retire un panneau ; l'onglet vide s'en va, la fenêtre vide se ferme.
@@ -691,7 +990,7 @@ impl App {
         }
         let empty = win.tabs.is_empty();
         if let Some(id) = id {
-            self.terms.remove(&id);
+            self.forget_term(id);
         }
         if empty {
             return window::close(w);
@@ -708,7 +1007,7 @@ impl App {
         };
         let empty = win.tabs.is_empty();
         for (_, id) in tab.panes.iter() {
-            self.terms.remove(id);
+            self.forget_term(*id);
         }
         if empty {
             return window::close(w);
@@ -731,7 +1030,7 @@ impl App {
         let Some(win) = self.windows.get(&w) else {
             return Task::none();
         };
-        if !confirmed {
+        if !confirmed && self.config.confirm_close {
             let ids: Vec<TermId> = match what {
                 Closing::Pane => win.tab().and_then(Tab::focused_term).into_iter().collect(),
                 Closing::Tab(i) => win
@@ -761,16 +1060,19 @@ impl App {
             Closing::Window => {
                 let ids: Vec<_> = win.terms().collect();
                 for id in ids {
-                    self.terms.remove(&id);
+                    self.forget_term(id);
                 }
                 window::close(w)
             }
         }
     }
 
-    fn split(&mut self, w: window::Id, axis: Option<Axis>) -> Task<Message> {
-        let cwd = self.focused_cwd(w);
-        let id = self.new_term(&Request::default(), cwd);
+    pub fn split(&mut self, w: window::Id, axis: Option<Axis>, req: &Request) -> Task<Message> {
+        if !self.windows.contains_key(&w) {
+            return Task::none();
+        }
+        let cwd = self.beside(w, req);
+        let id = self.new_term(req, cwd);
         let Some(win) = self.windows.get_mut(&w) else {
             self.terms.remove(&id);
             return Task::none();
@@ -998,7 +1300,7 @@ impl App {
         }
     }
 
-    fn act(&mut self, w: window::Id, a: Action) -> Task<Message> {
+    pub fn act(&mut self, w: window::Id, a: Action) -> Task<Message> {
         use Action::*;
         let Some(win) = self.windows.get_mut(&w) else {
             return Task::none();
@@ -1009,21 +1311,25 @@ impl App {
         let focused = win.tab().and_then(Tab::focused_term);
         match a {
             NewTab => {
-                let cwd = self.focused_cwd(w);
-                let id = self.new_term(&Request::default(), cwd);
-                let win = self.windows.get_mut(&w).expect("fenêtre");
-                // Juste après l'onglet courant, comme gnome-terminal.
-                let at = (win.active + 1).min(win.tabs.len());
-                win.tabs.insert(at, Tab::new(id));
-                win.select(at);
+                let (r, cwd) = (self.neighbor(w), self.focused_cwd(w));
+                return self.add_tab_in(w, &r, cwd);
             }
             NewWindow => {
-                let cwd = self.focused_cwd(w);
-                let id = self.new_term(&Request::default(), cwd);
+                let (r, cwd) = (self.neighbor(w), self.focused_cwd(w));
+                let id = self.new_term(&r, cwd);
                 return self.open_window(Tab::new(id));
             }
-            Split(axis) => return self.split(w, Some(axis)),
-            SplitAuto => return self.split(w, None),
+            Split(axis) => {
+                let r = self.beside_request(w);
+                return self.split(w, Some(axis), &r);
+            }
+            SplitAuto => {
+                let r = self.beside_request(w);
+                return self.split(w, None, &r);
+            }
+            Palette => return self.open_palette(w),
+            ChooseProfile => return self.open_profiles(w),
+            Preferences => return self.open_prefs(),
             ClosePane => return self.close(w, Closing::Pane, false),
             CloseTab => {
                 let i = win.active;
@@ -1096,20 +1402,27 @@ impl App {
                     };
                 }
             }
-            FontBigger => self.appearance.size = (self.appearance.size + 1.0).min(72.0),
-            FontSmaller => self.appearance.size = (self.appearance.size - 1.0).max(6.0),
-            FontReset => self.appearance.size = DEFAULT_SIZE,
+            FontBigger => self.zoom = (self.zoom + 1.0).min(60.0),
+            FontSmaller => self.zoom = (self.zoom - 1.0).max(-30.0),
+            FontReset => self.zoom = 0.0,
             ContextMenu => {
                 let at = Point::new(
                     (win.size.width - crate::ui::MENU_WIDTH) / 2.0,
                     win.size.height / 4.0,
                 );
+                let Some(term) = focused else {
+                    return Task::none();
+                };
                 win.menu = Some(Menu::Term {
                     at,
                     link: None,
                     path: None,
-                    selection: None,
+                    selection: self.selections.get(&term).cloned(),
+                    term,
+                    hint: None,
+                    plugins: Vec::new(),
                 });
+                self.ask_menu(term);
             }
             NextTab | PrevTab | MoveTab(_) => {}
         }
@@ -1119,12 +1432,26 @@ impl App {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             #[cfg(unix)]
-            Message::Request(r) => return self.open(&r),
+            Message::Request(ipc::Incoming::Open(r)) => return self.open(&r),
+            #[cfg(unix)]
+            Message::Request(ipc::Incoming::Remote {
+                args,
+                password,
+                reply,
+            }) => return self.remote_asked(args, password, reply),
+            #[cfg(unix)]
+            Message::RemoteChecked(args, reply, allowed) => {
+                return self.remote_checked(args, reply, allowed);
+            }
             Message::Output(id, bytes) => {
                 let Some(t) = self.terms.get_mut(&id) else {
                     return Task::none();
                 };
                 let effects = t.output(&bytes);
+                if self.config.profile(Some(&t.profile)).scroll_on_output {
+                    t.screen.scrolled_by = 0;
+                }
+                let rings = self.config.profile(Some(&t.profile)).bell;
                 let mut tasks = Vec::new();
                 let place = self.locate(id);
                 for e in effects {
@@ -1134,15 +1461,31 @@ impl App {
                             tasks.push(iced::clipboard::write_primary(text))
                         }
                         Effect::Bell => {
-                            if let Some((w, i, _)) = place
+                            if rings
+                                && let Some((w, i, _)) = place
                                 && let Some(win) = self.windows.get_mut(&w)
                                 && (i != win.active || !win.focused)
                             {
                                 win.tabs[i].bell = true;
                             }
+                            self.plugin_event(Event::Bell, id);
                         }
-                        Effect::Command(cmd) => tasks.push(self.note_command(id, &cmd, None)),
+                        Effect::Command(cmd) => {
+                            self.started.insert(id, (cmd.clone(), Instant::now()));
+                            tasks.push(self.note_command(id, &cmd, None));
+                        }
                         Effect::Finished(status) => {
+                            if let Some((command, at)) = self.started.remove(&id) {
+                                self.plugin_event(
+                                    |ctx| Event::CommandEnd {
+                                        ctx,
+                                        command,
+                                        status,
+                                        duration: at.elapsed(),
+                                    },
+                                    id,
+                                );
+                            }
                             // Introuvable : à ne plus proposer.
                             if status == Some(history::NOT_FOUND)
                                 && let Some(cmd) = self.last_command.get(&id).cloned()
@@ -1150,9 +1493,18 @@ impl App {
                                 tasks.push(self.note_command(id, &cmd, status));
                             }
                         }
-                        Effect::Title => {}
+                        Effect::Title => self.plugin_event(Event::Title, id),
+                        Effect::Cwd => self.plugin_event(Event::Cwd, id),
+                        Effect::Password(true) => self.plugin_event(Event::Password, id),
+                        // Le mot de passe a été donné : plus rien à offrir.
+                        Effect::Password(false) => {
+                            if let Some(s) = self.plugins.status.get_mut(&id) {
+                                s.remove("keyring");
+                            }
+                        }
                     }
                 }
+                self.refresh_search(id);
                 if let Some((w, i, _)) = place
                     && let Some(win) = self.windows.get_mut(&w)
                     && i != win.active
@@ -1184,12 +1536,10 @@ impl App {
                     t.exited = true;
                     return Task::none();
                 }
-                self.last_command.remove(&id);
-                self.close_ghost(id);
                 if let Some((w, tab, pane)) = self.locate(id) {
                     return self.remove_pane(w, tab, pane);
                 }
-                self.terms.remove(&id);
+                self.forget_term(id);
             }
             Message::Input(id, bytes) => {
                 if self.terms.get(&id).is_some_and(|t| t.exited) {
@@ -1259,16 +1609,22 @@ impl App {
                     win.size = s;
                 }
             }
+            Message::CloseRequested(w) if self.prefs.as_ref().is_some_and(|p| p.window == w) => {
+                return window::close(w);
+            }
             Message::CloseRequested(w) => return self.close(w, Closing::Window, false),
             Message::WindowClosed(w) => {
                 hyprdesk_dnd::unregister(w);
                 self.addresses.remove(&w);
+                if self.prefs.as_ref().is_some_and(|p| p.window == w) {
+                    self.prefs = None;
+                }
                 if let Some(win) = self.windows.remove(&w) {
                     for id in win.terms() {
-                        self.terms.remove(&id);
+                        self.forget_term(id);
                     }
                 }
-                if self.windows.is_empty() {
+                if self.windows.is_empty() && self.prefs.is_none() {
                     return iced::exit();
                 }
             }
@@ -1277,9 +1633,22 @@ impl App {
                 self.popup = None;
                 if let Some(win) = self.windows.get_mut(&w) {
                     win.menu = None;
+                    if let Some(f) = &mut win.find {
+                        f.typing = false;
+                    }
                     if let Some(t) = win.tab_mut() {
                         t.focus = p;
                     }
+                }
+            }
+            Message::PaneHovered(w, p) => {
+                if self.config.focus_follows_mouse
+                    && !HELD.load(std::sync::atomic::Ordering::Relaxed)
+                    && let Some(win) = self.windows.get_mut(&w)
+                    && let Some(term) = win.follow_pointer(p)
+                    && self.popup.as_ref().is_some_and(|q| q.term != term)
+                {
+                    self.popup = None;
                 }
             }
             Message::PaneResized(w, e) => {
@@ -1425,6 +1794,10 @@ impl App {
                 self.popup = None;
                 let cwd = self.terms.get(&id).and_then(Term::prompt_cwd);
                 let path = resolve_path(&c.paths, cwd.as_deref());
+                let hint = self
+                    .terms
+                    .get(&id)
+                    .and_then(|t| self.plugins.hint_at(&t.screen, c.cell));
                 if let Some(win) = self.windows.get_mut(&w) {
                     if let Some(t) = win.tab_mut()
                         && let Some(p) = t.pane_of(id)
@@ -1435,9 +1808,17 @@ impl App {
                         at: c.position,
                         link: c.link,
                         path,
-                        selection: c.selection,
+                        selection: c.selection.clone(),
+                        term: id,
+                        hint,
+                        plugins: Vec::new(),
                     });
                 }
+                match c.selection {
+                    Some(s) => self.selections.insert(id, s),
+                    None => self.selections.remove(&id),
+                };
+                self.ask_menu(id);
             }
             Message::TabMenu(w, i) => {
                 if let Some(win) = self.windows.get_mut(&w) {
@@ -1496,15 +1877,85 @@ impl App {
                     return self.update(Message::Pasted(id, Some(quoted_paths(&paths))));
                 }
             }
-            Message::Dnd(_) => {}
-            Message::OpenUrl(url) => open_url(&url),
-            Message::OpenPath(id, paths) => {
-                let cwd = self.terms.get(&id).and_then(Term::prompt_cwd);
-                if let Some(path) = resolve_path(&paths, cwd.as_deref()) {
-                    show_in_files(&path);
+            // Un texte lâché se colle, avec les mêmes précautions.
+            Message::Dnd(hyprdesk_dnd::Event::Text { window, at, text }) => {
+                if let Some(id) = self.term_at(window, at) {
+                    return self.update(Message::Pasted(id, Some(text)));
                 }
             }
+            Message::Dnd(_) => {}
+            // Un lien vers un fichier d'ici se montre comme un chemin ; pas
+            // sous Windows, où « explorer » lancerait un programme.
+            Message::OpenUrl(url) => match crate::term::path_of_url(&url) {
+                Some(path) if cfg!(unix) && path.exists() => show_in_files(&path),
+                _ => open_url(&url),
+            },
             Message::ShowPath(path) => show_in_files(&path),
+            Message::Hint(id, n, text) => {
+                if let Some(h) = self.plugins.hints.get(n) {
+                    self.plugins.send(
+                        &h.plugin,
+                        Event::Hint(h.index, text, self.plugin_context(id)),
+                    );
+                }
+            }
+            Message::Animate(t) => {
+                if let Some(t) = self.terms.get_mut(&t) {
+                    t.screen.tick_animations(std::time::Instant::now());
+                }
+            }
+            Message::Selected(id, text) => {
+                match text {
+                    Some(t) => self.selections.insert(id, t),
+                    None => self.selections.remove(&id),
+                };
+            }
+            Message::Plugin(c) => return self.plugin_call(c),
+            Message::PluginAction(w, p, a) => return self.plugin_action(w, &p, &a),
+            Message::PluginMenu(id, p, n) => {
+                self.plugins
+                    .send(&p, Event::MenuPick(n, self.plugin_context(id)));
+            }
+            Message::Notified(id, clicked) => {
+                if clicked {
+                    return self.show_term(id);
+                }
+            }
+            Message::Find(w, m) => return self.find(w, m),
+            Message::Picker(w, m) => return self.picker(w, m),
+            Message::Secret(id, r) => return self.secret_read(id, r),
+            Message::Prefs(m) => return self.pref(m),
+            Message::Reload => self.reload(),
+            Message::NoticeDone(w, at) => {
+                if let Some(win) = self.windows.get_mut(&w)
+                    && win.notice.as_ref().is_some_and(|(_, t)| *t == at)
+                {
+                    win.notice = None;
+                }
+            }
+            Message::Overlay(w, k) => {
+                let Some(win) = self.windows.get(&w) else {
+                    return Task::none();
+                };
+                if win.picker.is_some() {
+                    let m = match k {
+                        OverlayKey::Escape => Pick::Close,
+                        OverlayKey::Up => Pick::Up,
+                        OverlayKey::Down => Pick::Down,
+                        OverlayKey::Next(_) => return Task::none(),
+                    };
+                    return self.picker(w, m);
+                }
+                if win.find.as_ref().is_some_and(|f| f.typing) {
+                    let m = match k {
+                        OverlayKey::Escape => Find::Close,
+                        OverlayKey::Up => Find::Older,
+                        OverlayKey::Down => Find::Newer,
+                        OverlayKey::Next(newer) => Find::Submit(newer),
+                    };
+                    return self.find(w, m);
+                }
+            }
             Message::DetachTab(w, i) => {
                 let Some(win) = self.windows.get_mut(&w) else {
                     return Task::none();
@@ -1561,26 +2012,22 @@ impl App {
                     win.menu = None;
                     win.confirm = None;
                 }
+                return self.update(Message::Overlay(w, OverlayKey::Escape));
             }
-            Message::Enter(w) => {
+            Message::Enter(w, shift) => {
+                if let Some(win) = self.windows.get(&w)
+                    && win.confirm.is_none()
+                {
+                    if win.picker.is_some() {
+                        return self.picker(w, Pick::Accept(None, shift));
+                    }
+                    if win.find.as_ref().is_some_and(|f| f.typing) {
+                        return self.find(w, Find::Submit(shift));
+                    }
+                }
                 if self.windows.get(&w).is_some_and(|w| w.confirm.is_some()) {
                     return self.update(Message::Confirm(w, true));
                 }
-            }
-            Message::ToggleCompletion => {
-                self.options.completion = !self.options.completion;
-                self.options.save();
-                self.popup = None;
-                self.typed = None;
-            }
-            Message::ToggleIntegration => {
-                self.options.shell_integration = !self.options.shell_integration;
-                self.options.save();
-            }
-            Message::ToggleGhost => {
-                self.options.ghost = !self.options.ghost;
-                self.options.save();
-                self.ghost = None;
             }
             Message::History(read) => {
                 // Ce qui a été noté pendant la lecture vient après.
@@ -1882,7 +2329,67 @@ impl App {
         }
     }
 
+    /// Les plugins qui ont des entrées de menu les donnent pour ce terminal.
+    fn ask_menu(&self, id: TermId) {
+        for p in self.plugins.having(|m| m.menu) {
+            self.plugins.send(&p, Event::Menu(self.plugin_context(id)));
+        }
+    }
+
+    /// Même profil que le terminal partagé ; son dossier aussi, même si le
+    /// profil en a un de départ.
+    fn beside_request(&self, w: window::Id) -> Request {
+        let mut r = self.neighbor(w);
+        r.args.working_directory = self.focused_cwd(w);
+        r
+    }
+
+    /// Écrit un mot de passe du trousseau dans un terminal, s'il en attend
+    /// un : ailleurs, il s'afficherait.
+    fn secret_read(&mut self, id: TermId, r: Result<Option<Secret>, String>) -> Task<Message> {
+        let Some((w, ..)) = self.locate(id) else {
+            return Task::none();
+        };
+        let Some(t) = self.terms.get_mut(&id) else {
+            return Task::none();
+        };
+        let refused = match r {
+            Ok(Some(s)) if s.expose().contains(['\r', '\n']) => {
+                hyprdesk_i18n::tr("Ce mot de passe tient sur plusieurs lignes").to_owned()
+            }
+            Ok(Some(s)) if t.hides_input() => {
+                t.input(s.expose().as_bytes());
+                t.input(b"\r");
+                return Task::none();
+            }
+            Ok(Some(_)) => {
+                hyprdesk_i18n::tr("Aucun mot de passe n'est attendu ici : il se serait affiché")
+                    .to_owned()
+            }
+            Ok(None) => hyprdesk_i18n::tr("Cette entrée n'est plus dans le trousseau").to_owned(),
+            Err(e) => e,
+        };
+        self.notice(w, refused)
+    }
+
+    /// Touche d'un raccourci de l'application ou d'un plugin.
+    pub fn shortcut(
+        &self,
+        w: window::Id,
+        key: &iced::keyboard::Key,
+        physical: iced::keyboard::key::Physical,
+        m: iced::keyboard::Modifiers,
+    ) -> Option<Message> {
+        Some(match self.keymap.find(key, physical, m)? {
+            Bound::Action(a) => Message::Do(w, a),
+            Bound::Plugin(p, a) => Message::PluginAction(w, p, a),
+        })
+    }
+
     pub fn view(&self, id: window::Id) -> Element<'_, Message> {
+        if let Some(p) = self.prefs.as_ref().filter(|p| p.window == id) {
+            return crate::prefs::view(self, p);
+        }
         crate::ui::window(self, id)
     }
 
@@ -1896,16 +2403,18 @@ impl App {
             subs.push(Subscription::run(palette));
         }
         subs.push(Subscription::run(hyprdesk_dnd::events).map(Message::Dnd));
+        subs.push(Subscription::run(plugins::calls));
+        subs.push(Subscription::run(watch));
+        if self.prefs.as_ref().is_some_and(|p| p.recording.is_some()) {
+            subs.push(event::listen_with(crate::prefs::record));
+        }
         // Un onglet tiré hors de sa barre : le curseur est suivi par Hyprland.
         if self.scene.is_some() && self.dragged_out().is_some() {
             subs.push(iced::time::every(Duration::from_millis(33)).map(|_| Message::DragTick));
         }
         #[cfg(unix)]
         if let Some(s) = &self.server {
-            subs.push(
-                Subscription::run_with(s.clone(), ipc::subscription)
-                    .map(|r| Message::Request(Box::new(r))),
-            );
+            subs.push(Subscription::run_with(s.clone(), ipc::subscription).map(Message::Request));
         }
         // La lecture d'un programme ne démarre qu'une fois celui-ci lancé
         // (première taille connue).
@@ -1963,47 +2472,90 @@ fn trace(args: std::fmt::Arguments) {
     }
 }
 
+/// Réglages et plugins surveillés sur le disque : un message seulement quand
+/// quelque chose a changé.
+fn watch() -> impl Stream<Item = Message> {
+    stream::channel(1, async |mut out| {
+        let mut seen = plugins::stamp();
+        loop {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let now = tokio::task::spawn_blocking(plugins::stamp)
+                .await
+                .unwrap_or_default();
+            if now != seen {
+                seen = now;
+                if out.send(Message::Reload).await.is_err() {
+                    return;
+                }
+            }
+        }
+    })
+}
+
 fn events(e: iced::Event, status: event::Status, id: window::Id) -> Option<Message> {
     use iced::keyboard::{self, key::Named};
     use iced::{Event, mouse};
     match e {
+        Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
+            SHIFT.store(m.shift(), std::sync::atomic::Ordering::Relaxed);
+            None
+        }
         Event::Window(window::Event::Focused) => Some(Message::WindowFocus(id, true)),
         Event::Window(window::Event::Unfocused) => Some(Message::WindowFocus(id, false)),
         Event::Window(window::Event::Opened { size, .. } | window::Event::Resized(size)) => {
             Some(Message::WindowSize(id, size))
         }
-        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
-            Some(Message::Release(id))
+        Event::Mouse(mouse::Event::ButtonPressed(_)) => {
+            HELD.store(true, std::sync::atomic::Ordering::Relaxed);
+            None
+        }
+        Event::Mouse(mouse::Event::ButtonReleased(b)) => {
+            HELD.store(false, std::sync::atomic::Ordering::Relaxed);
+            (b == mouse::Button::Left).then_some(Message::Release(id))
         }
         Event::Keyboard(keyboard::Event::KeyPressed {
             key: keyboard::Key::Named(n),
+            modifiers,
             ..
-        }) if status == event::Status::Ignored => match n {
-            Named::Escape => Some(Message::Escape(id)),
-            Named::Enter => Some(Message::Enter(id)),
+        }) => match n {
+            Named::Escape if status == event::Status::Ignored => Some(Message::Escape(id)),
+            Named::Enter if status == event::Status::Ignored => {
+                Some(Message::Enter(id, modifiers.shift()))
+            }
+            Named::Escape => Some(Message::Overlay(id, OverlayKey::Escape)),
+            Named::ArrowUp => Some(Message::Overlay(id, OverlayKey::Up)),
+            Named::ArrowDown => Some(Message::Overlay(id, OverlayKey::Down)),
+            Named::F3 => Some(Message::Overlay(id, OverlayKey::Next(modifiers.shift()))),
             _ => None,
         },
         _ => None,
     }
 }
 
-/// Couleurs du thème du bureau dans un écran : 16 couleurs ANSI, texte,
-/// fond, curseur, sélection.
-fn configure_colors(screen: &mut Screen, p: &Palette) {
+/// Couleurs d'un écran : 16 couleurs ANSI, texte, fond, curseur, sélection.
+/// Celles du thème du bureau si le profil le suit, puis celles du profil.
+fn configure_colors(screen: &mut Screen, theme: Option<&Palette>, profile: &Profile) {
+    let theme = theme.filter(|_| profile.follow_theme);
     let mut table = default_color_table();
     for (i, t) in table.iter_mut().enumerate().take(16) {
-        if let Some(c) = p.ansi(i as u8) {
+        if let Some(c) = theme.and_then(|p| p.ansi(i as u8)) {
             *t = rgb(c);
         }
+        if let Some(c) = profile.ansi.get(i) {
+            *t = *c;
+        }
     }
-    let slot = |name: &str| p.slot(name).map(rgb);
+    let slot = |name: &str| theme.and_then(|p| p.slot(name)).map(rgb);
     screen.colors.set_configured(
         table,
         &[
-            (Dynamic::Foreground, slot("fg")),
-            (Dynamic::Background, slot("bg")),
-            (Dynamic::Cursor, slot("accent")),
-            (Dynamic::CursorText, slot("accent_fg")),
+            (Dynamic::Foreground, profile.foreground.or(slot("fg"))),
+            (Dynamic::Background, profile.background.or(slot("bg"))),
+            (Dynamic::Cursor, profile.cursor_color.or(slot("accent"))),
+            (
+                Dynamic::CursorText,
+                slot("accent_fg").filter(|_| profile.cursor_color.is_none()),
+            ),
             (Dynamic::SelectionBackground, slot("selection")),
             (Dynamic::SelectionForeground, slot("selection_fg")),
         ],
@@ -2089,7 +2641,7 @@ fn show_in_files(path: &Path) {
 
 /// Ouvre un lien avec l'application par défaut, détachée.
 #[cfg(unix)]
-fn open_url(url: &str) {
+pub fn open_url(url: &str) {
     use std::process::{Command, Stdio};
     // Seulement des adresses, jamais une option de xdg-open.
     if url.starts_with('-') {
@@ -2104,7 +2656,7 @@ fn open_url(url: &str) {
 }
 
 #[cfg(windows)]
-fn open_url(url: &str) {
+pub fn open_url(url: &str) {
     use std::ptr::null;
     use std::ptr::null_mut;
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
@@ -2192,6 +2744,29 @@ mod join_tests {
             w.tabs.push(Tab::new(*id));
         }
         w
+    }
+
+    /// Le clavier suit la souris d'un panneau à l'autre, sauf quand un
+    /// menu, la recherche en saisie ou l'agrandissement le retiennent
+    /// (MLG-727).
+    #[test]
+    fn le_clavier_suit_la_souris() {
+        let mut w = win(&[1]);
+        let t = w.tab_mut().unwrap();
+        let first = t.focus;
+        let (second, _) = t.panes.split(Axis::Vertical, first, 2).unwrap();
+        assert_eq!(w.follow_pointer(second), Some(2));
+        assert_eq!(w.tab().unwrap().focused_term(), Some(2));
+        // Déjà le sien : rien à faire.
+        assert_eq!(w.follow_pointer(second), None);
+        w.menu = Some(Menu::App { at: Point::ORIGIN });
+        assert_eq!(w.follow_pointer(first), None);
+        w.menu = None;
+        w.tab_mut().unwrap().panes.maximize(second);
+        assert_eq!(w.follow_pointer(first), None);
+        w.tab_mut().unwrap().panes.restore();
+        assert_eq!(w.follow_pointer(first), Some(1));
+        assert_eq!(w.tab().unwrap().focused_term(), Some(1));
     }
 
     /// Partager un onglet avec le courant : côte à côte s'il y a la place,

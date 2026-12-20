@@ -113,12 +113,64 @@ pub fn supports_context_dir() -> bool {
     lyra_help().contains("context.d")
 }
 
-/// Service d'intégration de LYRA (`hyprpanel.service`) actif.
+/// Le serveur d'outils de LYRA (`hyprpanel serve`), composant de session.
+pub const COMPONENT: &str = "hyprpanel";
+
+/// Dossier de configuration de hyprpanel, créé par `hyprpanel init`.
+fn hyprpanel_dir() -> PathBuf {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
+        })
+        .join("hyprpanel")
+}
+
+/// Port d'écoute de `hyprpanel serve` ; `None` si hyprpanel n'est pas configuré.
+fn port() -> Option<u16> {
+    let texte = std::fs::read_to_string(hyprpanel_dir().join("config.toml")).ok()?;
+    Some(port_de(&texte))
+}
+
+/// Le `port` de config.toml, en tête du fichier ; sinon celui de hyprpanel.
+fn port_de(texte: &str) -> u16 {
+    texte
+        .lines()
+        .take_while(|l| !l.trim_start().starts_with('['))
+        .filter_map(|l| l.split_once('='))
+        .find(|(clé, _)| clé.trim() == "port")
+        .and_then(|(_, v)| v.split('#').next()?.trim().parse().ok())
+        .unwrap_or(8765)
+}
+
+/// Le serveur d'outils de LYRA répond, quel que soit celui qui l'a lancé.
 pub fn service_active() -> bool {
-    std::process::Command::new("systemctl")
-        .args(["--user", "is-active", "--quiet", "hyprpanel.service"])
-        .status()
-        .is_ok_and(|s| s.success())
+    port().is_some_and(|p| {
+        std::net::TcpStream::connect_timeout(
+            &std::net::SocketAddr::from(([127, 0, 0, 1], p)),
+            std::time::Duration::from_millis(200),
+        )
+        .is_ok()
+    })
+}
+
+/// Serveur d'outils de LYRA à superviser : installé à côté d'elle (jamais un
+/// `hyprpanel` pris au PATH, la barre HyprPanel porte le même nom), configuré,
+/// et pas déjà servi par un autre, comme son propre service systemd.
+pub fn component() -> Option<crate::config::ComponentDef> {
+    let serveur = lyra()?.with_file_name("hyprpanel");
+    port()?;
+    let à_nous = crate::session::snapshot()
+        .iter()
+        .any(|(d, _)| d.name == COMPONENT);
+    (serveur.is_file() && (à_nous || !service_active())).then(|| crate::config::ComponentDef {
+        name: COMPONENT.into(),
+        exec: format!(
+            "{} serve",
+            crate::launch::sh_quote(&serveur.to_string_lossy())
+        ),
+        restart: true,
+    })
 }
 
 /// Fournisseur LYRA d'après le choix « Assistant IA » (`apps.ai`).
@@ -362,6 +414,37 @@ pub fn context(cfg: &Config, config_path: &std::path::Path) -> String {
           - `hyprdesk open <rôle>` : lance l'application par défaut d'un rôle\n\
           - `hyprdesk status`, `hyprdesk check` : état du démon, vérification de la config\n",
     );
+    o += crate::i18n::tr(
+        "\n## Le bureau au quotidien\n\n\
+          - fenêtre active : `hyprdesk window minimize|maximize|close|hide`, `hyprdesk window snap left|right|up|down|restore` ; façon de ranger les fenêtres : clé `window_profile`\n\
+          - notifications : `hyprdesk notifications`, `hyprdesk notifications dnd on|off [1h|soir]`, `hyprdesk notifications focus <mode>|off`\n\
+          - captures : `hyprdesk capture zone|fenetre|ecran|texte|enregistrer|arreter`\n\
+          - thèmes : `hyprdesk theme list`, `hyprdesk theme apply <nom>`, `hyprdesk theme new <image>`\n\
+          - retour en arrière sur la configuration : `hyprdesk config history`, `hyprdesk config diff <id>`, `hyprdesk config rollback <id>` (sans `--yes` : montre ce qui changerait)\n\
+          - sauvegarde des données : `hyprdesk backup status|snapshots|run` ; `hyprdesk backup restore <copie> <chemin>` écrit à côté de l'original\n\
+          - bureau complet dans une archive : `hyprdesk export`, `hyprdesk import <archive> --dry-run`\n\
+          - session : `hyprdesk lock`, `hyprdesk screens-off` ; mises à jour en attente : `hyprdesk updates`\n",
+    );
+    o += crate::i18n::tr(
+        "\n## HyprFiles (gestionnaire de fichiers)\n\n\
+          - `hyprdesk browse <dossier>` l'ouvre, `hyprdesk reveal <chemin>` y montre un fichier, `hyprdesk quicklook <fichier>` en donne l'aperçu\n\
+          - `hyprdesk dirstats <dossier> --json` : ce qui occupe la place\n",
+    );
+    if crate::companion::term_command(&[]).is_some() {
+        o += crate::i18n::tr(
+            "\n## HyprTerm (terminal)\n\n\
+              - réglages, profils, raccourcis et plugins : `hyprterm config list --json`, `hyprterm config set <clé> <valeur>`, `hyprterm config unset <clé>`\n\
+              - profils : `hyprterm config add-profile <nom>`, `hyprterm config remove-profile <nom>` ; plugins : `hyprterm plugin list|enable|disable <id>` (l'allumer lui donne ses permissions : les dire avant)\n\
+              - piloter les terminaux ouverts : `hyprterm @ ls`, `hyprterm @ new-tab`, `hyprterm @ split --right`, `hyprterm @ get-text --pane <n>`, `hyprterm @ send-text --pane <n> <texte>`\n\
+              - cette commande à distance est refusée au départ ; seul l'utilisateur la permet, dans les Préférences de HyprTerm (page Comportement)\n",
+        );
+    }
+    if crate::companion::store_command(&[]).is_some() {
+        o += crate::i18n::tr(
+            "\n## HyprStore (centre logiciel)\n\n\
+              - `hyprstore --search <texte>`, `hyprstore --page mises-a-jour|installees|sources`, `hyprstore --app <source:identifiant>` : ouvre la fenêtre ; l'utilisateur installe lui-même\n",
+        );
+    }
     // HyprPerf (crates/hyprdesk-perfmon) : LYRA peut lire la machine et
     // proposer des groupes depuis une conversation.
     if crate::companion::perfmon_installed() {
@@ -442,12 +525,7 @@ module de barre `voice`. En demande vocale, réponds en une ou deux phrases cour
 
 /// Dossier des contextes partagés avec LYRA (s'il est installé).
 pub fn context_dir() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
-        });
-    let dir = base.join("hyprpanel");
+    let dir = hyprpanel_dir();
     dir.is_dir().then(|| dir.join("context.d"))
 }
 
@@ -504,6 +582,13 @@ mod tests {
     }
 
     #[test]
+    fn port_du_serveur_d_outils() {
+        assert_eq!(port_de("port = 9001 # à part\ntoken = \"x\"\n"), 9001);
+        assert_eq!(port_de("token = \"x\"\n[autre]\nport = 1\n"), 8765);
+        assert_eq!(port_de("port = \"faux\"\n"), 8765);
+    }
+
+    #[test]
     fn fournisseur_et_contexte() {
         assert_eq!(provider(Some("claude")), Some("claude_code"));
         assert_eq!(provider(Some("zcode")), Some("zcode"));
@@ -516,6 +601,7 @@ mod tests {
         assert!(md.contains("Assistant IA (`ai`) : claude"));
         assert!(md.contains("1 à 5"));
         assert!(md.contains("hyprdesk config set"));
+        assert!(md.contains("config rollback") && md.contains("hyprdesk reveal"));
         // Assistant coupé : pas de commande LYRA (repli sur l'outil direct).
         cfg.general.disabled_plugins.insert("assistant".into());
         assert!(command(&cfg).is_none());

@@ -210,13 +210,7 @@ pub fn managed(
     clipboard: bool,
 ) -> Managed {
     let mut v: Managed = vec![(
-        &[
-            "polkit-kde-authentication-agent-1",
-            "polkit-gnome-authentication-agent-1",
-            "hyprpolkitagent",
-            "lxpolkit",
-            "polkit-mate-authentication-agent-1",
-        ],
+        crate::takeover::POLKIT_AGENTS,
         "hyprdesk est l'agent polkit de la session",
     )];
     if wallpaper {
@@ -730,7 +724,7 @@ fn comment_in(dir: &Path, fixes: &[Fix]) -> Result<usize, String> {
 /// anciens écrans et règles de workspace en commentaire (tenus par hyprdesk),
 /// mentions d'outils qui ne tiennent plus rien (hyprdmc), et
 /// `systemctl --user import-environment` déjà couvert par une ligne
-/// précédente.
+/// précédente (`hyprdesk start` transmet les siennes).
 pub fn contradictions(src: &str, workspaces: bool, monitors_ours: bool) -> Vec<Finding> {
     let lines: Vec<&str> = src.lines().collect();
     let mut out = Vec::new();
@@ -784,7 +778,13 @@ pub fn contradictions(src: &str, workspaces: bool, monitors_ours: bool) -> Vec<F
     let mut seen: std::collections::BTreeSet<String> = Default::default();
     for (i, l) in lines.iter().enumerate() {
         let t = l.trim_start();
-        if t.starts_with("--") || !t.contains("import-environment") {
+        if t.starts_with("--") {
+            continue;
+        }
+        if t.contains("hyprdesk start") {
+            seen.extend(crate::superviseur::SESSION.map(String::from));
+        }
+        if !t.contains("import-environment") {
             continue;
         }
         let after = t.split("import-environment").nth(1).unwrap_or("");
@@ -1133,5 +1133,12 @@ end)
         assert_eq!(lines, vec![1, 2, 3, 4, 6, 9], "{f:#?}");
         assert!(f.iter().all(|x| x.safe));
         assert!(matches!(f.last().unwrap().fix, Some(Fix::Comment(8, _))));
+        let nouvelle = "hl.exec_cmd(\"/usr/bin/hyprdesk start\")
+hl.exec_cmd(\"systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP\")
+hl.exec_cmd(\"systemctl --user import-environment AUTRE\")
+";
+        let f = contradictions(nouvelle, true, true);
+        assert_eq!(f.len(), 1, "{f:#?}");
+        assert_eq!(f[0].line, Some(2));
     }
 }

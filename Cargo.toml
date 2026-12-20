@@ -1,6 +1,6 @@
 [package]
 name = "hyprdesk"
-version = "0.4.0"
+version = "0.5.2"
 edition = "2024"
 rust-version = "1.99"
 license = "GPL-3.0-or-later"
@@ -53,16 +53,23 @@ members = [
     "crates/hyprdesk-preview",
     "crates/hyprdesk-files",
     "crates/hyprdesk-dnd",
+    "crates/hyprdesk-keyring",
+    "crates/hyprdesk-hote",
     "crates/hyprdesk-scout",
     "crates/hyprterm-vt",
     "crates/hyprterm-pty",
     "crates/hyprterm-view",
+    "crates/hyprterm-plugin",
     "crates/hyprdesk-term",
     "crates/hyprdesk-index",
     "crates/hyprdesk-screensaver",
     "crates/hyprdesk-helper",
     "crates/hyprdesk-perfmon",
     "crates/hyprdesk-store",
+    "crates/hyprdesk-calc",
+    "crates/hyprdesk-disk",
+    "crates/hyprdesk-note",
+    "crates/hyprnote-plugin",
 ]
 default-members = [
     ".",
@@ -83,6 +90,7 @@ hyprdesk-auth = { path = "crates/hyprdesk-auth" }
 hyprdesk-theme-client = { path = "crates/hyprdesk-theme-client" }
 # Gestes root par le helper (verbes vérifiés, pkexec, polkit : MLG-507).
 hyprdesk-helper = { path = "crates/hyprdesk-helper" }
+hyprdesk-hote = { path = "crates/hyprdesk-hote" }
 # Terminal de l'assistant d'installation : install.sh y tourne, sudo y
 # demande le mot de passe (moteur et widget de HyprTerm).
 hyprterm-pty = { path = "crates/hyprterm-pty" }
@@ -93,11 +101,17 @@ hyprterm-vt = { path = "crates/hyprterm-vt" }
 hyprdesk-preview = { path = "crates/hyprdesk-preview" }
 # Règles des objets fichiers communes avec HyprFiles (MLG-509, MLG-511).
 hyprdesk-files = { path = "crates/hyprdesk-files" }
+# Presse-papiers de fichiers et portail de transfert (Flatpak), communs avec
+# HyprFiles (MLG-643).
+hyprdesk-dnd = { path = "crates/hyprdesk-dnd" }
 # Index de fichiers (MLG-466), repris sous crate::fileindex.
 hyprdesk-index = { path = "crates/hyprdesk-index" }
 # Relevés de HyprPerf (capteurs, processus, cgroups) sans sa fenêtre : la
 # barre, les widgets et le Panorama lisent le même code que hyprdesk-perfmon.
 hyprdesk-perfmon = { path = "crates/hyprdesk-perfmon", default-features = false }
+# Graphiques d'occupation (anneaux, carte) de HyprDisk, sans sa fenêtre :
+# Réglages → Stockage → Occupation montre les mêmes.
+hyprdesk-disk = { path = "crates/hyprdesk-disk", default-features = false, features = ["graphe"] }
 # Format .hyprscene et dossier des scènes, sans l'interface du binaire
 # autonome hyprdesk-screensaver (MLG-489).
 hyprdesk-screensaver = { path = "crates/hyprdesk-screensaver", default-features = false }

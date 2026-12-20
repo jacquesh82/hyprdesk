@@ -74,12 +74,20 @@ pub fn of(module: &str) -> &'static [Setting] {
             },
             verify: Some(super::news::check),
         }],
+        "youtube" => &[Setting {
+            key: super::youtube::CHANNEL,
+            label: "Chaîne YouTube (@nom, adresse ou identifiant)",
+            kind: Kind::Text {
+                placeholder: "@nom",
+            },
+            verify: Some(super::youtube::check),
+        }],
         "notes" => &[
             Setting {
                 key: "command",
                 label: "Commande",
                 kind: Kind::Text {
-                    placeholder: "gnome-text-editor",
+                    placeholder: super::notes::HYPRNOTE,
                 },
                 verify: None,
             },
@@ -135,6 +143,7 @@ mod tests {
             "calendar",
             "system",
             "streamdeck",
+            "quicklook",
             "inconnu",
         ] {
             assert!(of(m).is_empty(), "{m}");

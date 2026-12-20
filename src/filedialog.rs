@@ -48,6 +48,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::bus::{self, Activation, Bus};
+
 /// Interface des implémentations du dialogue de fichiers.
 pub const FILECHOOSER: &str = "org.freedesktop.impl.portal.FileChooser";
 /// Drapeau d'Electron et de Chromium : dialogue du portail dès sa version 3
@@ -425,25 +427,22 @@ pub enum Refus {
     SansDialogue,
 }
 
-/// La sortie de `busctl introspect` liste l'interface du dialogue.
-pub fn expose_dialogue(introspection: &str) -> bool {
-    introspection.lines().any(|l| {
-        let mut w = l.split_whitespace();
-        w.next() == Some(FILECHOOSER) && w.next() == Some("interface")
-    })
+/// L'interface du dialogue est-elle parmi celles de l'objet ?
+pub fn expose_dialogue(interfaces: &[String]) -> bool {
+    interfaces.iter().any(|i| i == FILECHOOSER)
 }
 
-/// Le choix `b` tient-il ? `introspection` : ce que l'implémentation
+/// Le choix `b` tient-il ? `interfaces` : ce que l'implémentation
 /// expose sur le bus (`None` : elle ne répond pas).
 pub fn verdict(
     installed: &[Backend],
     b: Backend,
-    introspection: Option<&str>,
+    interfaces: Option<&[String]>,
 ) -> Result<(), Refus> {
     if !installed.contains(&b) {
         return Err(Refus::NonInstalle);
     }
-    match introspection {
+    match interfaces {
         None => Err(Refus::Muet),
         Some(i) if !expose_dialogue(i) => Err(Refus::SansDialogue),
         Some(_) => Ok(()),
@@ -489,16 +488,12 @@ pub fn refus_texte(b: Backend, r: Refus, desktops: &[String]) -> String {
 
 /// Ce que `bus` expose sous l'objet du portail (démarré au besoin par le
 /// bus) ; `None` s'il ne répond pas.
-fn introspect(bus: &str) -> Option<String> {
-    busctl(&["introspect", bus, "/org/freedesktop/portal/desktop"])
+fn introspect(nom: &str) -> Option<Vec<String>> {
+    bus::interfaces(Activation::Permise, nom, crate::portal_relance::CHEMIN)
 }
 
-/// Sonde le choix `b` sur le bus de la session. Sans `busctl`, le `.portal`
-/// fait foi.
+/// Sonde le choix `b` sur le bus de la session.
 pub fn sonder(installed: &[Backend], b: Backend) -> Result<(), Refus> {
-    if installed.contains(&b) && !crate::apptheme::in_path("busctl") {
-        return Ok(());
-    }
     verdict(installed, b, introspect(&b.bus_name()).as_deref())
 }
 
@@ -640,25 +635,10 @@ fn bureaux(v: &str) -> Vec<String> {
         .collect()
 }
 
-/// Environnement du portail en cours (processus principal du service
-/// `xdg-desktop-portal`) ; `None` s'il ne tourne pas.
+/// Environnement du portail en cours (le programme qui tient son nom sur
+/// le bus) ; `None` s'il ne tourne pas.
 pub fn portail_en_cours() -> Option<Vec<(String, String)>> {
-    let out = std::process::Command::new("systemctl")
-        .args([
-            "--user",
-            "show",
-            "-p",
-            "MainPID",
-            "--value",
-            "xdg-desktop-portal.service",
-        ])
-        .output()
-        .ok()?;
-    let pid: u32 = String::from_utf8_lossy(&out.stdout)
-        .trim()
-        .parse()
-        .ok()
-        .filter(|p| *p > 0)?;
+    let pid = bus::pid_du_nom(crate::portal_relance::FRONTEND)?;
     Some(parse_environ(
         &std::fs::read(format!("/proc/{pid}/environ")).ok()?,
     ))
@@ -1382,47 +1362,25 @@ pub fn etat(roots: &Roots) -> Etat {
     }
 }
 
-fn busctl(args: &[&str]) -> Option<String> {
-    let out = std::process::Command::new("busctl")
-        .args(["--user", "--timeout=3"])
-        .args(args)
-        .output()
-        .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
-}
-
-/// `u 4` → 4 (sortie de `busctl get-property`).
-pub fn parse_version(out: &str) -> Option<u32> {
-    out.split_whitespace().nth(1)?.parse().ok()
-}
-
 /// Version de l'interface FileChooser du portail ; `None` s'il ne répond
 /// pas ou n'a aucune implémentation du dialogue.
 pub fn portal_version() -> Option<u32> {
-    busctl(&[
-        "get-property",
-        "org.freedesktop.portal.Desktop",
-        "/org/freedesktop/portal/desktop",
-        "org.freedesktop.portal.FileChooser",
+    bus::propriété(
+        Bus::Session,
+        Activation::Permise,
+        bus::Cible {
+            nom: crate::portal_relance::FRONTEND,
+            chemin: crate::portal_relance::CHEMIN,
+            iface: "org.freedesktop.portal.FileChooser",
+        },
         "version",
-    ])
-    .as_deref()
-    .and_then(parse_version)
+    )
 }
 
 /// Le socle du backend tient le nom sur le bus (`hyprdesk-portal`,
 /// MLG-384) : le portail peut l'appeler quand une interface lui est confiée.
 pub fn socle_responds() -> bool {
-    busctl(&[
-        "call",
-        crate::filechooser::BUS_NAME,
-        "/org/freedesktop/portal/desktop",
-        "org.freedesktop.DBus.Peer",
-        "Ping",
-    ])
-    .is_some()
+    bus::répond(crate::filechooser::BUS_NAME, crate::portal_relance::CHEMIN)
 }
 
 /// Le nom privé que tenait la carte du démon avant MLG-462 (le socle lui
@@ -1432,14 +1390,7 @@ pub const ANCIEN_NOM_DE_LA_CARTE: &str = "today.mindlog.hyprdesk.FileChooser";
 
 /// Un démon d'avant MLG-462 tient-il encore l'ancien nom de la carte ?
 pub fn ancienne_carte_tenue() -> bool {
-    busctl(&[
-        "call",
-        ANCIEN_NOM_DE_LA_CARTE,
-        "/org/freedesktop/portal/desktop",
-        "org.freedesktop.DBus.Peer",
-        "Ping",
-    ])
-    .is_some()
+    bus::répond(ANCIEN_NOM_DE_LA_CARTE, crate::portal_relance::CHEMIN)
 }
 
 /// Lignes d'état (Réglages et `doctor`) : le portail, le dialogue choisi,
@@ -1542,7 +1493,7 @@ pub fn lignes_du_portail(
     desktops: &[String],
     en_cours: bool,
     setting: Option<Backend>,
-    introspect: impl Fn(&str) -> Option<String>,
+    introspect: impl Fn(&str) -> Option<Vec<String>>,
 ) -> Vec<(bool, String)> {
     let mut out = Vec::new();
     let d = desktops.join(":");
@@ -2270,31 +2221,34 @@ mod tests {
         let _ = std::fs::remove_dir_all(r.config.parent().unwrap());
     }
 
-    const INTRO_GTK: &str = "NAME                                        TYPE      SIGNATURE RESULT/VALUE FLAGS\n\
-org.freedesktop.impl.portal.Access          interface -         -            -\n\
-org.freedesktop.impl.portal.FileChooser     interface -         -            -\n\
-.OpenFile                                   method    osssa{sv} ua{sv}       -\n";
-    const INTRO_GNOME: &str = "NAME                                 TYPE      SIGNATURE RESULT/VALUE FLAGS\n\
-org.freedesktop.impl.portal.Settings interface -         -            -\n\
-.Read                                method    ss        v            -\n";
+    /// Interfaces relevées sur le bus : GTK sert le dialogue, GNOME hors de
+    /// GNOME non.
+    fn intro(noms: &[&str]) -> Vec<String> {
+        noms.iter().map(|n| n.to_string()).collect()
+    }
 
     #[test]
     fn implementation_absente_ou_muette() {
         let tous = [Backend::Gtk, Backend::Gnome];
-        assert!(expose_dialogue(INTRO_GTK));
-        assert!(!expose_dialogue(INTRO_GNOME));
-        assert!(!expose_dialogue(""));
-        assert_eq!(verdict(&tous, Backend::Gtk, Some(INTRO_GTK)), Ok(()));
+        let gtk = intro(&[
+            "org.freedesktop.impl.portal.Access",
+            "org.freedesktop.impl.portal.FileChooser",
+        ]);
+        let gnome = intro(&["org.freedesktop.impl.portal.Settings"]);
+        assert!(expose_dialogue(&gtk));
+        assert!(!expose_dialogue(&gnome));
+        assert!(!expose_dialogue(&[]));
+        assert_eq!(verdict(&tous, Backend::Gtk, Some(&gtk)), Ok(()));
         // Absente : pas de .portal qui déclare le dialogue.
         assert_eq!(
-            verdict(&[Backend::Gtk], Backend::Gnome, Some(INTRO_GTK)),
+            verdict(&[Backend::Gtk], Backend::Gnome, Some(&gtk)),
             Err(Refus::NonInstalle)
         );
         // Muette : rien ne répond sous son nom.
         assert_eq!(verdict(&tous, Backend::Gtk, None), Err(Refus::Muet));
         // Répond, sans le dialogue : GNOME hors de GNOME.
         assert_eq!(
-            verdict(&tous, Backend::Gnome, Some(INTRO_GNOME)),
+            verdict(&tous, Backend::Gnome, Some(&gnome)),
             Err(Refus::SansDialogue)
         );
         let hypr = vec!["Hyprland".to_string()];
@@ -2454,8 +2408,8 @@ org.freedesktop.impl.portal.Settings interface -         -            -\n\
         std::fs::write(r.portals_conf(), portals_conf(SYSTEM, Backend::Gnome)).unwrap();
         let bureau = vec!["hyprdesk".to_string(), "Hyprland".to_string()];
         let bus = |n: &str| match n {
-            "bus.gtk" => Some(INTRO_GTK.to_string()),
-            "bus.gnome" => Some(INTRO_GNOME.to_string()),
+            "bus.gtk" => Some(intro(&[FILECHOOSER])),
+            "bus.gnome" => Some(intro(&["org.freedesktop.impl.portal.Settings"])),
             _ => None,
         };
         let l = lignes_du_portail(&r, &bureau, true, Some(Backend::Gnome), bus);
@@ -2610,12 +2564,6 @@ org.freedesktop.impl.portal.Settings interface -         -            -\n\
             "file:///srv\nfile:///home/moi/Projets%20A Projets & co\n"
         );
         assert_eq!(gtk_add(&gtk, &k), gtk);
-    }
-
-    #[test]
-    fn version_du_portail() {
-        assert_eq!(parse_version("u 4\n"), Some(4));
-        assert_eq!(parse_version(""), None);
     }
 
     #[test]

@@ -5,8 +5,8 @@
 use crate::{
     app::{App, Message},
     browser::{
-        Action, Browser, Dialog, Drag, Menu, NavAction, Pane, PanelAction, PickAction, Tab,
-        TabAction, TextCommand,
+        Action, Browser, Dialog, Drag, Menu, NavAction, Pane, PanelAction, PeekAction, PickAction,
+        PrefAction, Tab, TabAction, TextCommand,
     },
     cli::Request,
     config::Roots,
@@ -81,6 +81,16 @@ impl Bench {
         let _ = self.app.update(Message::Modifiers(self.id, modifiers));
     }
 
+    /// Touche qu'aucun champ n'a prise.
+    fn key(&mut self, key: &str, modifiers: Modifiers) {
+        let _ = self.app.update(Message::Key {
+            window: self.id,
+            key: iced::keyboard::Key::Character(key.into()),
+            modifiers,
+            captured: false,
+        });
+    }
+
     fn browser(&self) -> &Browser {
         &self.app.browsers[&self.id]
     }
@@ -153,6 +163,31 @@ fn fill(tab: &mut Tab, folder: &Path) {
 }
 
 // ── Sélection ────────────────────────────────────────────────────────────
+
+#[test]
+fn selection_told_to_the_desktop_once_per_change() {
+    let mut bench = Bench::new();
+    assert_eq!(
+        bench.app.selection_to_publish(false),
+        None,
+        "rien de choisi"
+    );
+    bench.click(FILES[0]);
+    let first = bench.folder.join(FILES[0]);
+    assert_eq!(
+        bench.app.selection_to_publish(false),
+        Some(vec![first.clone()])
+    );
+    assert_eq!(bench.app.selection_to_publish(false), None, "déjà dite");
+    assert_eq!(
+        bench.app.selection_to_publish(true),
+        Some(vec![first]),
+        "redite quand la fenêtre reprend le clavier"
+    );
+    bench.act(Action::Pick(PickAction::SelectAll));
+    let all = bench.app.selection_to_publish(false).unwrap();
+    assert_eq!(all.len(), bench.browser().tab().slot().entries.len());
+}
 
 #[test]
 fn a_click_selects_one_entry_and_replaces_the_selection() {
@@ -387,6 +422,24 @@ fn escape_closes_the_dialog_first_then_clears_the_selection() {
     assert_eq!(bench.selected(), bench.names(&["a.txt"]));
     bench.act(Action::Panel(PanelAction::Dismiss));
     assert!(bench.selected().is_empty());
+}
+
+/// Ctrl tenu depuis Ctrl+L ou Ctrl+F : le champ, né après l'appui, laisse
+/// passer Ctrl+A et Ctrl+V. Elles ne doivent pas viser les fichiers (MLG-621).
+#[test]
+fn held_control_keeps_editing_keys_in_the_field_it_opened() {
+    for opener in ["l", "f"] {
+        let mut bench = Bench::new();
+        bench.modifiers(Modifiers::CTRL);
+        bench.key(opener, Modifiers::CTRL);
+        bench.key("a", Modifiers::CTRL);
+        assert!(bench.selected().is_empty(), "Ctrl+{opener}");
+        // Relâché puis repris hors du champ : Ctrl+A vise les fichiers.
+        bench.modifiers(Modifiers::empty());
+        bench.modifiers(Modifiers::CTRL);
+        bench.key("a", Modifiers::CTRL);
+        assert_eq!(bench.selected().len(), FILES.len() + 1, "Ctrl+{opener}");
+    }
 }
 
 #[test]
@@ -806,19 +859,378 @@ fn extraction_destination_expands_home_and_refuses_a_relative_path() {
     assert_eq!(destination_path("", home), None);
 }
 
-// MLG-595 : double clic sur une image ou une vidéo, le Coup d'œil ; un son
-// ou un document gardent leur application.
+// Le double clic lance l'application par défaut, image et vidéo comprises :
+// le Coup d'œil à sa place (MLG-595) rendait « Toujours utiliser » sans effet.
 #[test]
-fn quick_look_takes_pictures_and_videos_only() {
-    let bench = Bench::new();
-    let kind = |name: &str| {
-        let path = bench.folder.join(name);
-        std::fs::write(&path, b"x").unwrap();
-        crate::app::is_picture_or_video(&crate::fs::entry(path).unwrap())
+fn double_clicking_a_video_does_not_open_the_quick_look() {
+    let mut bench = Bench::new();
+    let film = bench.folder.join("film.mkv");
+    std::fs::write(&film, b"x").unwrap();
+    let entry = scout_fs::entry(film.clone()).unwrap();
+    let id = bench.id;
+    let browser = bench.app.browsers.get_mut(&id).unwrap();
+    browser.tab_mut().slot_mut().entries.push(entry);
+    let index = bench.index("film.mkv");
+    let (tab, slot) = (bench.browser().tab().id, bench.browser().tab().active);
+    bench.act(Action::Pick(PickAction::Entry {
+        tab,
+        slot,
+        index,
+        path: film,
+        open: true,
+        menu: false,
+    }));
+    assert!(bench.browser().quicklook.is_none());
+    // Espace l'ouvre toujours.
+    bench.act(Action::Peek(PeekAction::QuickLook));
+    assert!(bench.browser().quicklook.is_some());
+}
+
+// MLG-636 : un aperçu que plus rien ne montre est rendu.
+
+impl Bench {
+    /// Un aperçu chargé dans l'onglet, comme à la réponse du décodage.
+    fn previewed(&mut self) {
+        let path = self.folder.join("a.txt");
+        let browser = self.app.browsers.get_mut(&self.id).unwrap();
+        browser.tab_mut().preview = Some((path, Ok(crate::preview::Preview::Details)));
+    }
+
+    fn has_preview(&self) -> bool {
+        self.browser().tab().preview.is_some()
+    }
+}
+
+#[test]
+fn closing_the_quick_look_releases_the_preview() {
+    let mut bench = Bench::new();
+    bench.app.settings.inspector = false;
+    bench.click("a.txt");
+    bench.act(Action::Peek(PeekAction::QuickLook));
+    let look = bench.browser().quicklook.expect("Coup d'œil ouvert");
+    bench.previewed();
+    // Une action pendant qu'il est ouvert garde l'aperçu.
+    bench.act(Action::Tab(TabAction::Mode(Mode::List)));
+    assert!(
+        bench.has_preview(),
+        "gardé tant que le Coup d'œil est ouvert"
+    );
+    let _ = bench.app.update(Message::Closed(look));
+    assert!(bench.browser().quicklook.is_none());
+    assert!(!bench.has_preview(), "rendu à la fermeture");
+}
+
+#[test]
+fn the_preview_stays_while_the_inspector_or_the_view_shows_it() {
+    for (inspector, mode) in [
+        (true, Mode::List),
+        (false, Mode::Gallery),
+        (false, Mode::Columns),
+    ] {
+        let mut bench = Bench::new();
+        bench.app.settings.inspector = inspector;
+        bench.click("a.txt");
+        bench.act(Action::Peek(PeekAction::QuickLook));
+        let look = bench.browser().quicklook.expect("Coup d'œil ouvert");
+        let browser = bench.app.browsers.get_mut(&bench.id).unwrap();
+        browser.tab_mut().mode = mode;
+        bench.previewed();
+        let _ = bench.app.update(Message::Closed(look));
+        assert!(bench.has_preview(), "{inspector} {mode:?}");
+    }
+}
+
+#[test]
+fn closing_the_properties_releases_the_preview() {
+    let mut bench = Bench::new();
+    bench.app.settings.inspector = false;
+    bench.click("a.txt");
+    bench.act(Action::Panel(PanelAction::Properties));
+    bench.previewed();
+    bench.act(Action::Panel(PanelAction::Dismiss));
+    assert!(bench.browser().dialog.is_none());
+    assert!(!bench.has_preview());
+}
+
+/// MLG-647 : changer de profil change la vue sous les Réglages restés
+/// ouverts, les raccourcis et la disposition ; revenir rend les retouches.
+#[test]
+fn a_behavior_profile_changes_view_shortcuts_and_layout_at_once() {
+    use crate::{behavior::Profile, keymap::Keymap};
+    let mut bench = Bench::new();
+    bench.app.settings = crate::config::Settings::default();
+    bench.act(Action::Pref(PrefAction::Keymap(Keymap::Nautilus)));
+    bench.act(Action::Tab(TabAction::Mode(Mode::Icons)));
+    bench.act(Action::Panel(PanelAction::Settings));
+
+    bench.act(Action::Pref(PrefAction::Behavior(Profile::Windows)));
+    assert!(matches!(bench.browser().dialog, Some(Dialog::Settings)));
+    assert_eq!(bench.browser().tab().mode, Mode::List);
+    assert_eq!(bench.app.settings.keymap, Keymap::Explorer);
+    assert_eq!(bench.app.settings.layout, Profile::Windows.preset().layout);
+
+    bench.act(Action::Pref(PrefAction::Behavior(Profile::Hyprdesk)));
+    assert_eq!(bench.browser().tab().mode, Mode::Icons);
+    assert_eq!(bench.app.settings.keymap, Keymap::Nautilus);
+    bench.act(Action::Pref(PrefAction::BehaviorReset));
+    assert_eq!(bench.app.settings.keymap, Keymap::Hyprfiles);
+}
+
+/// MLG-648 : « Comme le bureau » suit à chaud le profil de fenêtres publié ;
+/// une vue choisie reste, et choisir un profil arrête le suivi.
+#[test]
+fn the_window_follows_the_profile_of_the_desktop() {
+    use crate::{behavior::Profile, keymap::Keymap};
+    fn publish(bench: &mut Bench, profile: &str) {
+        let preferences = serde_json::from_value(serde_json::json!({
+            "schema": 1, "smartui": false, "icon_theme": null, "font": null,
+            "text_scale": 1.0, "language": "fr", "terminal": [],
+            "window_profile": profile,
+        }))
+        .unwrap();
+        let mut desktop = crate::desktop::Desktop::default();
+        desktop.preferences = Some(preferences);
+        let _ = bench.app.update(Message::Desktop(desktop));
+    }
+    let mut bench = Bench::new();
+    bench.app.settings = crate::config::Settings::default();
+    bench.act(Action::Tab(TabAction::Mode(Mode::Icons)));
+    bench.act(Action::Panel(PanelAction::Settings));
+    publish(&mut bench, "windows");
+    assert_eq!(bench.app.settings.behavior, Profile::Windows);
+    assert_eq!(bench.app.settings.keymap, Keymap::Explorer);
+    assert_eq!(bench.browser().tab().mode, Mode::List);
+    assert!(matches!(bench.browser().dialog, Some(Dialog::Settings)));
+
+    bench.act(Action::Tab(TabAction::Mode(Mode::Columns)));
+    publish(&mut bench, "macos");
+    assert_eq!(bench.app.settings.keymap, Keymap::Finder);
+    assert_eq!(bench.browser().tab().mode, Mode::Columns);
+
+    // Le profil déjà en vigueur, choisi : il ne bouge plus.
+    bench.act(Action::Pref(PrefAction::Behavior(Profile::Macos)));
+    publish(&mut bench, "windows");
+    assert_eq!(bench.app.settings.behavior, Profile::Macos);
+    bench.act(Action::Pref(PrefAction::BehaviorDesktop));
+    assert_eq!(bench.app.settings.behavior, Profile::Windows);
+}
+
+/// Avec le jeu du Finder, Entrée renomme ; dans un dialogue Ouvrir, elle
+/// valide quand même (MLG-647).
+#[test]
+fn enter_renames_like_the_finder_but_never_in_a_file_dialog() {
+    use crate::{behavior::Profile, chooser::Chooser};
+    let mut bench = Bench::new();
+    bench.app.settings = crate::config::Settings::default();
+    bench.act(Action::Pref(PrefAction::Behavior(Profile::Macos)));
+    bench.click("b.txt");
+    let enter = |bench: &mut Bench| {
+        let _ = bench.app.update(Message::Key {
+            window: bench.id,
+            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter),
+            modifiers: Modifiers::empty(),
+            captured: false,
+        });
     };
-    assert!(bench.app.settings.quick_look_media);
-    assert!(kind("photo.JPG"));
-    assert!(kind("film.mkv"));
-    assert!(!kind("chanson.flac"));
-    assert!(!kind("notes.txt"));
+    enter(&mut bench);
+    assert!(matches!(
+        bench.browser().dialog,
+        Some(Dialog::Text {
+            command: TextCommand::Rename,
+            ..
+        })
+    ));
+    bench.act(Action::Panel(PanelAction::Dismiss));
+
+    let chooser = Chooser::new(hyprdesk_files::chooser::Ask::default(), None);
+    let id = bench.id;
+    bench.app.browsers.get_mut(&id).unwrap().chooser = Some(Box::new(chooser));
+    enter(&mut bench);
+    assert!(
+        !bench
+            .app
+            .browsers
+            .get(&id)
+            .is_some_and(|b| matches!(b.dialog, Some(Dialog::Text { .. })))
+    );
+}
+
+// ── Zoom ─────────────────────────────────────────────────────────────────
+
+impl Bench {
+    /// Dossier de `count` fichiers dans une vue de 800 × 600, défilée.
+    fn long(mode: Mode, count: usize, offset: f32) -> Self {
+        let mut bench = Self::new();
+        for n in 0..count {
+            std::fs::write(bench.folder.join(format!("f{n:04}.txt")), "").unwrap();
+        }
+        let folder = bench.folder.clone();
+        let tab = bench.app.browsers.get_mut(&bench.id).unwrap().tab_mut();
+        tab.mode = mode;
+        fill(tab, &folder);
+        tab.slot_mut().scroll = crate::browser::Viewport {
+            offset,
+            width: 800.,
+            height: 600.,
+        };
+        bench
+    }
+
+    /// Ordonnée d'un élément à l'écran, d'après les tailles en vigueur.
+    fn top(&self, index: usize) -> f32 {
+        use crate::browser::{grid_columns, grid_pitch, list_pitch};
+        let tab = self.browser().tab();
+        let view = &tab.slot().scroll;
+        let text = self.app.design.typography.body_size;
+        let settings = &self.app.settings;
+        let (columns, pitch) = if tab.mode == Mode::Icons {
+            (
+                grid_columns(view.width, settings.icon_size),
+                grid_pitch(settings.icon_size, text),
+            )
+        } else {
+            (1, list_pitch(settings.row_size, text))
+        };
+        (index / columns) as f32 * pitch - view.offset
+    }
+}
+
+#[test]
+fn zoom_keys_resize_the_active_view_only() {
+    let mut bench = Bench::long(Mode::Icons, 40, 0.);
+    bench.key("+", Modifiers::CTRL);
+    assert_eq!(bench.app.settings.icon_size, 64.);
+    assert_eq!(bench.app.settings.row_size, 21.);
+    bench.key("-", Modifiers::CTRL);
+    bench.key("-", Modifiers::CTRL);
+    assert_eq!(bench.app.settings.icon_size, 48.);
+    bench.key("0", Modifiers::CTRL);
+    assert_eq!(bench.app.settings.icon_size, 56.);
+    bench.act(Action::Tab(TabAction::Mode(Mode::List)));
+    bench.key("=", Modifiers::CTRL);
+    assert_eq!(bench.app.settings.icon_size, 56.);
+    assert_eq!(bench.app.settings.row_size, 26.);
+}
+
+#[test]
+fn zoom_keeps_the_chosen_entry_in_place() {
+    use crate::zoom::Zoom;
+    for mode in [Mode::Icons, Mode::List] {
+        let mut bench = Bench::long(mode, 900, 4000.);
+        // Un élément à l'écran, vers le milieu.
+        let index = (0..900).find(|index| bench.top(*index) > 200.).unwrap();
+        let before = bench.top(index);
+        let tab = bench.app.browsers.get_mut(&bench.id).unwrap().tab_mut();
+        tab.slot_mut().select(index, false, false);
+        for _ in 0..4 {
+            bench.act(Action::Tab(TabAction::Zoom(None, Zoom::Step(1))));
+            assert!((bench.top(index) - before).abs() < 1., "{mode:?}");
+        }
+        bench.act(Action::Tab(TabAction::Zoom(None, Zoom::Reset)));
+        assert!((bench.top(index) - before).abs() < 1., "{mode:?}");
+    }
+}
+
+#[test]
+fn zoom_never_scrolls_past_the_content() {
+    use crate::zoom::Zoom;
+    let mut bench = Bench::long(Mode::List, 60, 1400.);
+    bench.act(Action::Tab(TabAction::Zoom(None, Zoom::Set(64.))));
+    bench.act(Action::Tab(TabAction::Zoom(None, Zoom::Set(16.))));
+    let len = bench.browser().tab().slot().entries.len();
+    let offset = bench.browser().tab().slot().scroll.offset;
+    assert!(offset >= 0. && bench.top(len) >= 590., "{offset}");
+    // Un dossier qui tient à l'écran ne défile pas.
+    let mut short = Bench::long(Mode::List, 0, 0.);
+    short.act(Action::Tab(TabAction::Zoom(None, Zoom::Step(1))));
+    assert_eq!(short.browser().tab().slot().scroll.offset, 0.);
+}
+
+#[test]
+fn zoom_of_the_gallery_needs_a_picture() {
+    let mut bench = Bench::long(Mode::Gallery, 3, 0.);
+    bench.key("+", Modifiers::CTRL);
+    assert_eq!(bench.browser().tab().magnifier.zoom, 1.);
+    let path = bench.folder.join("a.txt");
+    let tab = bench.app.browsers.get_mut(&bench.id).unwrap().tab_mut();
+    tab.preview = Some((
+        path,
+        Ok(crate::preview::Preview::Image {
+            handle: iced::widget::image::Handle::from_rgba(1, 1, vec![0; 4]),
+            dimensions: (1, 1),
+        }),
+    ));
+    bench.key("+", Modifiers::CTRL);
+    assert_eq!(bench.browser().tab().magnifier.zoom, 1.25);
+    // Ni la grille ni la liste n'ont bougé ; un autre fichier repart ajusté.
+    assert_eq!(bench.app.settings.icon_size, 56.);
+    bench.click("b.txt");
+    assert_eq!(bench.browser().tab().magnifier.zoom, 1.);
+}
+
+// MLG-732 : Informations en onglets.
+
+#[test]
+fn get_info_opens_on_general_and_shows_only_the_tabs_that_apply() {
+    use crate::{browser::InfoAction, info::Page};
+    let info = |action| Action::Panel(PanelAction::Info(action));
+    let mut bench = Bench::new();
+    bench.click("a.txt");
+    bench.act(Action::Panel(PanelAction::Properties));
+    let pages = crate::app::info_pages(bench.browser());
+    assert_eq!(
+        pages,
+        vec![
+            Page::General,
+            Page::Permissions,
+            Page::Compression,
+            Page::Backup
+        ],
+        "un fichier seul n'a pas d'onglet Contenu"
+    );
+    assert_eq!(crate::app::info_page(bench.browser()), Page::General);
+    let path = bench.folder.join("a.txt");
+    assert_eq!(bench.browser().info.paths, vec![path.clone()]);
+
+    // Droits : une case bascule un bit, Rétablir rend ceux du fichier.
+    bench.act(info(InfoAction::Page(Page::Permissions)));
+    assert_eq!(crate::app::info_page(bench.browser()), Page::Permissions);
+    let original = bench.browser().info.original;
+    bench.act(info(InfoAction::Toggle(0o002)));
+    assert_eq!(bench.browser().info.mode, original ^ 0o002);
+    assert!(bench.browser().info.changed());
+    bench.act(info(InfoAction::ResetMode));
+    assert_eq!(bench.browser().info.mode, original);
+    assert!(!bench.browser().info.changed());
+
+    // Rouvertes, les Informations repartent de Général.
+    bench.act(Action::Panel(PanelAction::Dismiss));
+    bench.click("sub");
+    bench.act(Action::Panel(PanelAction::Properties));
+    assert_eq!(crate::app::info_page(bench.browser()), Page::General);
+    assert!(crate::app::info_pages(bench.browser()).contains(&Page::Contents));
+}
+
+#[test]
+fn get_info_permissions_apply_to_the_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut bench = Bench::new();
+    bench.click("a.txt");
+    bench.act(Action::Panel(PanelAction::Properties));
+    let path = bench.folder.join("a.txt");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let done = crate::info::apply_mode(
+        std::slice::from_ref(&path),
+        0o600,
+        false,
+        &std::sync::atomic::AtomicBool::new(false),
+    );
+    assert_eq!(done.changed, 1);
+    let _ = bench.app.update(Message::InfoDone {
+        window: bench.id,
+        result: Ok("1".into()),
+    });
+    let info = &bench.browser().info;
+    assert_eq!((info.original, info.mode), (0o600, 0o600), "droits relus");
+    assert!(matches!(info.message, Some(Ok(_))));
 }

@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::Parser;
+use crate::multicell::columns_are_complete;
 
 fn screen() -> Screen {
     Screen::new(5, 5, 5)
@@ -1211,12 +1212,13 @@ fn random_resizes_keep_invariants() {
             for y in 0..s.lines() {
                 let cells = s.linebuf().line(y);
                 assert_eq!(cells.len(), s.columns());
-                let mut fixed = cells.to_vec();
-                fix_incomplete_multicell_chars(&mut fixed, false);
-                assert_eq!(
-                    fixed, cells,
-                    "seed {seed} : caractère large incomplet ligne {y}"
-                );
+                for x in 0..cells.len() {
+                    assert!(
+                        !cells[x].is_multicell()
+                            || columns_are_complete(cells, &char_columns(cells, x)),
+                        "seed {seed} : caractère large incomplet ligne {y}"
+                    );
+                }
             }
             for i in 0..s.history.count() {
                 assert!(s.history.line(i).len() <= s.columns());

@@ -52,6 +52,8 @@ pub(crate) async fn player_props(
     reply.body().deserialize()
 }
 
+/// Ce que le lecteur dit de lui ; la teinte de sa pochette, qui demande de la
+/// décoder, est laissée à [`media`], seule à s'en servir (MLG-637).
 fn media_from_props(bus: &str, props: &HashMap<String, OwnedValue>) -> MediaInfo {
     let playing = props
         .get("PlaybackStatus")
@@ -80,14 +82,13 @@ fn media_from_props(bus: &str, props: &HashMap<String, OwnedValue>) -> MediaInfo
                 .map(|p| std::path::PathBuf::from(percent_decode(p)))
         })
         .filter(|p| p.is_file());
-    let tint = art.as_deref().and_then(art_tint);
     MediaInfo {
         bus: bus.to_string(),
         title,
         artist,
         playing,
         art,
-        tint,
+        tint: None,
         album: text_of(&meta, "xesam:album"),
         position: int(props.get("Position")).map(|us| us / 1_000_000),
         length: int(meta.get("mpris:length")).map(|us| us / 1_000_000),
@@ -105,32 +106,76 @@ pub fn player_name(bus: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Teinte moyenne d'une pochette, gardée par fichier (MLG-279).
-fn art_tint(path: &std::path::Path) -> Option<crate::config::Rgba> {
-    use std::sync::Mutex;
-    static CACHE: Mutex<Option<(std::path::PathBuf, Option<crate::config::Rgba>)>> =
-        Mutex::new(None);
-    if let Ok(c) = CACHE.lock()
-        && let Some((p, t)) = c.as_ref()
-        && p == path
-    {
-        return *t;
+/// Pochettes dont la teinte est gardée : quelques lecteurs, quelques morceaux.
+const TINTS_KEEP: usize = 8;
+
+/// État d'un fichier : un lecteur peut réécrire sa pochette au même endroit.
+type Stamp = Option<(std::time::SystemTime, u64)>;
+
+/// Teintes déjà calculées, les plus récentes en dernier.
+#[derive(Default)]
+struct Tints(Vec<(std::path::PathBuf, Stamp, Option<crate::config::Rgba>)>);
+
+impl Tints {
+    /// La teinte retenue pour ce fichier dans cet état ; `Some(None)` : une
+    /// pochette illisible, à ne pas relire.
+    fn get(&mut self, path: &std::path::Path, stamp: Stamp) -> Option<Option<crate::config::Rgba>> {
+        let i = self
+            .0
+            .iter()
+            .position(|(p, s, _)| p == path && *s == stamp)?;
+        let hit = self.0.remove(i);
+        let tint = hit.2;
+        self.0.push(hit);
+        Some(tint)
     }
-    let tint = ::image::open(path).ok().map(|img| {
-        let small = img.thumbnail(8, 8).to_rgb8();
-        let n = (small.width() * small.height()).max(1) as u64;
-        let (mut r, mut g, mut b) = (0u64, 0u64, 0u64);
-        for p in small.pixels() {
-            r += u64::from(p[0]);
-            g += u64::from(p[1]);
-            b += u64::from(p[2]);
+
+    fn put(&mut self, path: std::path::PathBuf, stamp: Stamp, tint: Option<crate::config::Rgba>) {
+        self.0.retain(|(p, ..)| *p != path);
+        self.0.push((path, stamp, tint));
+        let extra = self.0.len().saturating_sub(TINTS_KEEP);
+        self.0.drain(..extra);
+    }
+}
+
+/// Teinte moyenne d'une pochette, gardée par fichier (MLG-279). Elle est
+/// décodée hors des fils de tokio, et une seule fois tant que le fichier ne
+/// change pas, même avec plusieurs lecteurs (MLG-637).
+async fn art_tint(path: std::path::PathBuf) -> Option<crate::config::Rgba> {
+    static CACHE: std::sync::Mutex<Tints> = std::sync::Mutex::new(Tints(Vec::new()));
+    tokio::task::spawn_blocking(move || {
+        let stamp = std::fs::metadata(&path)
+            .ok()
+            .and_then(|m| Some((m.modified().ok()?, m.len())));
+        let cache = || CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(tint) = cache().get(&path, stamp) {
+            return tint;
         }
-        crate::config::Rgba((r / n) as u8, (g / n) as u8, (b / n) as u8, 255)
-    });
-    if let Ok(mut c) = CACHE.lock() {
-        *c = Some((path.to_path_buf(), tint));
+        let tint = average(&path);
+        cache().put(path, stamp, tint);
+        tint
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Couleur moyenne d'une image ; rien si elle est illisible.
+fn average(path: &std::path::Path) -> Option<crate::config::Rgba> {
+    let small = ::image::open(path).ok()?.thumbnail(8, 8).to_rgb8();
+    let n = (small.width() * small.height()).max(1) as u64;
+    let (mut r, mut g, mut b) = (0u64, 0u64, 0u64);
+    for p in small.pixels() {
+        r += u64::from(p[0]);
+        g += u64::from(p[1]);
+        b += u64::from(p[2]);
     }
-    tint
+    Some(crate::config::Rgba(
+        (r / n) as u8,
+        (g / n) as u8,
+        (b / n) as u8,
+        255,
+    ))
 }
 
 /// `%20` et consorts d'une adresse `file://`.
@@ -195,7 +240,14 @@ pub async fn media(player: &str) -> Value {
         Ok(best)
     };
     match run.await {
-        Ok(m) => Value::Media(m),
+        Ok(mut m) => {
+            if let Some(info) = m.as_mut()
+                && let Some(art) = info.art.clone()
+            {
+                info.tint = art_tint(art).await;
+            }
+            Value::Media(m)
+        }
         Err(e) => Value::Error(format!("MPRIS : {e}")),
     }
 }
@@ -391,5 +443,42 @@ mod tests {
             "Firefox"
         );
         assert_eq!(player_name("org.mpris.MediaPlayer2."), "");
+    }
+
+    /// Deux lecteurs, deux pochettes : chacune garde sa teinte, une pochette
+    /// réécrite est relue, et le cache reste borné (MLG-637).
+    #[test]
+    fn teintes_gardees_par_pochette() {
+        use crate::config::Rgba;
+        let stamp = |n| Some((std::time::SystemTime::UNIX_EPOCH, n));
+        let (a, b) = (std::path::Path::new("/a"), std::path::Path::new("/b"));
+        let red = Some(Rgba(255, 0, 0, 255));
+        let mut t = Tints::default();
+        t.put(a.into(), stamp(1), red);
+        t.put(b.into(), stamp(1), None);
+        for _ in 0..3 {
+            assert_eq!(t.get(a, stamp(1)), Some(red));
+            assert_eq!(t.get(b, stamp(1)), Some(None), "illisible : retenu aussi");
+        }
+        assert_eq!(t.get(a, stamp(2)), None, "réécrite");
+        t.put(a.into(), stamp(2), red);
+        assert_eq!(t.0.len(), 2);
+        for i in 0..20 {
+            t.put(format!("/{i}").into(), stamp(1), None);
+        }
+        assert_eq!(t.0.len(), TINTS_KEEP);
+    }
+
+    #[tokio::test]
+    async fn teinte_d_une_pochette() {
+        use crate::config::Rgba;
+        let path =
+            std::env::temp_dir().join(format!("hyprdesk-pochette-{}.png", std::process::id()));
+        ::image::RgbImage::from_pixel(32, 32, ::image::Rgb([10, 20, 30]))
+            .save(&path)
+            .unwrap();
+        assert_eq!(art_tint(path.clone()).await, Some(Rgba(10, 20, 30, 255)));
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(art_tint(path).await, None, "absente");
     }
 }

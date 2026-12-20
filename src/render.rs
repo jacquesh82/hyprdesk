@@ -162,7 +162,7 @@ pub struct Started {
 static STARTED: OnceLock<Started> = OnceLock::new();
 static RUNTIME: OnceLock<tokio::runtime::Handle> = OnceLock::new();
 
-const OWN_ENV: &str = "HYPRDESK_OWN_ENV";
+pub const OWN_ENV: &str = "HYPRDESK_OWN_ENV";
 
 /// Lit les réglages et prépare le moteur, avant tout fil et toute fenêtre.
 /// `daemon` : le démon passe le moteur de rendu à iced_layershell plutôt que
@@ -309,23 +309,28 @@ pub fn restart_pending(renderer: Renderer, gpu: Gpu, workers: u16) -> bool {
     started().is_some_and(|s| s.renderer != renderer || s.gpu != gpu || s.workers != workers)
 }
 
-/// Relance le démon pour changer de moteur. Sous systemd, le service est
-/// relancé (sans attendre : la commande nous arrête) ; lancé à la main, une
-/// nouvelle instance prend la relève (`daemon --replace`).
+/// Relance le démon courant (pour changer de moteur) : la commande
+/// `hyprdesk restart`, envoyée à lui-même hors du fil de l'interface.
 pub fn restart_daemon() -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name("relance".into())
+        .spawn(|| {
+            if let Err(e) = crate::control::send(crate::control::Command::Restart) {
+                tracing::warn!("hyprdesk restart : {e}");
+            }
+        })
+        .map(|_| ())
+}
+
+/// Démon lancé à la main, que personne ne relancera : une nouvelle instance
+/// prend la relève (`daemon --replace`).
+pub fn start_replacement() -> std::io::Result<()> {
     use std::process::{Command, Stdio};
-    let mut cmd = if std::env::var_os("INVOCATION_ID").is_some() {
-        let mut c = Command::new("systemctl");
-        c.args(["--user", "--no-block", "restart", "hyprdesk.service"]);
-        c
-    } else {
-        let mut c = Command::new("setsid");
-        c.arg("-f")
-            .arg(std::env::current_exe()?)
-            .args(["daemon", "--replace"]);
-        c
-    };
-    cmd.stdin(Stdio::null())
+    Command::new("setsid")
+        .arg("-f")
+        .arg(std::env::current_exe()?)
+        .args(["daemon", "--replace"])
+        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()

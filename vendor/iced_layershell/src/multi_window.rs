@@ -413,7 +413,7 @@ where
     }
 
     fn remove_compositor(&mut self) {
-        self.compositor = None;
+        crate::watch::graphics(|| self.compositor = None);
         self.clipboard = LayerShellClipboard::unconnected();
     }
 
@@ -604,11 +604,13 @@ where
                 (physical_size, window.state.viewport().scale_factor()),
             );
 
-            compositor.configure_surface(
-                &mut window.surface,
-                physical_size.width,
-                physical_size.height,
-            );
+            crate::watch::graphics(|| {
+                compositor.configure_surface(
+                    &mut window.surface,
+                    physical_size.width,
+                    physical_size.height,
+                );
+            });
         }
 
         for (idx, event) in events.into_iter().enumerate() {
@@ -642,15 +644,18 @@ where
         window.draw_preedit();
 
         let present_span = iced_debug::present(iced_id);
-        match compositor.present(
-            &mut window.renderer,
-            &mut window.surface,
-            window.state.viewport(),
-            window.state.background_color(),
-            || {
-                ev.request_next_present(layer_shell_id);
-            },
-        ) {
+        let presented = crate::watch::graphics(|| {
+            compositor.present(
+                &mut window.renderer,
+                &mut window.surface,
+                window.state.viewport(),
+                window.state.background_color(),
+                || {
+                    ev.request_next_present(layer_shell_id);
+                },
+            )
+        });
+        match presented {
             Ok(()) => {
                 present_span.finish();
             }
@@ -663,10 +668,13 @@ where
                     // bloquée (`Timeout` à chaque dessin au réveil d'une
                     // veille, pilote NVIDIA) : la reconfigurer au prochain
                     // dessin, sinon chaque image attend une seconde pour
-                    // rien et le démon ne répond plus (MLG-588).
+                    // rien et le démon ne répond plus (MLG-588). De moins en
+                    // moins souvent si les échecs se suivent : chaque chaîne
+                    // refaite peut garder sa mémoire (MLG-630).
                     tracing::error!("Error {error:?} when presenting surface.");
-                    self.cached_layer_dimensions.remove(&iced_id);
-                    ev.request_refresh(layer_shell_id, RefreshRequest::NextFrame);
+                    if ev.present_failed(layer_shell_id) {
+                        self.cached_layer_dimensions.remove(&iced_id);
+                    }
                 }
             },
         }

@@ -3,6 +3,7 @@
 
 use crate::gpu::{Persist, Target};
 use crate::{Manager, Verb, remote};
+use hyprdesk_hote::{Commande, Hote, Service, Services};
 
 /// Une étape, dans l'ordre.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,7 +38,7 @@ pub enum Step {
         address: String,
         persist: Persist,
     },
-    /// Choix du démarrage appliqués (hyprdesk-gpu.service).
+    /// Choix du démarrage appliqués (service hyprdesk-gpu).
     GpuBoot,
     /// Écran de connexion (module [`crate::greeter`]).
     GreeterPackages,
@@ -49,6 +50,10 @@ pub enum Step {
     /// Mot de passe permanent de RustDesk, lu sur l'entrée du helper (jamais
     /// dans la ligne de commande du helper ni dans `--dry-run`).
     RemotePassword,
+    /// Le cgroup de la session donné à l'appelant (module [`crate::cgroup`]).
+    CgroupDelegate,
+    /// Ce que le système hôte ne permet pas, et pourquoi : toujours refusé.
+    Refuse(&'static str),
 }
 
 /// Fichier des langues à générer.
@@ -61,7 +66,49 @@ pub const SYSTEM_DIRS: [&str; 4] = ["/usr/bin", "/usr/sbin", "/bin", "/sbin"];
 /// PATH des outils lancés en root.
 pub const SYSTEM_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
+/// Aucun gestionnaire de services connu.
+const SANS_SERVICES: &str = "ce système ne laisse pas hyprdesk piloter ses services";
+/// Le pilote de la carte graphique au démarrage est un service que hyprdesk
+/// écrit lui-même.
+const SANS_DEMARRAGE: &str =
+    "hyprdesk ne sait poser ses services au démarrage de la machine qu'avec systemd ou OpenRC";
+const SANS_ECRAN: &str = "hyprdesk ne sait poser son écran de connexion qu'avec systemd ou OpenRC";
+
+/// Avec systemd, l'arbre des cgroups est à lui.
+const DEJA_DELEGUE: &str = "systemd tient déjà les groupes de cette session : rien à déléguer";
+
+/// Le plan de `v` sur cette machine.
 pub fn plan(v: &Verb) -> Vec<Step> {
+    plan_pour(v, hyprdesk_hote::hote_de_la_machine())
+}
+
+/// Le plan de `v` sur l'hôte donné.
+pub fn plan_pour(v: &Verb, hote: &dyn Hote) -> Vec<Step> {
+    let service =
+        |geste: fn(&dyn Services, Service) -> Vec<Commande>, s: Service| match hote.services() {
+            Some(h) => geste(h, s)
+                .into_iter()
+                .map(|c| Step::Run {
+                    program: c.programme,
+                    args: c.arguments,
+                    env: &[],
+                })
+                .collect(),
+            None => vec![Step::Refuse(SANS_SERVICES)],
+        };
+    let refus = match v {
+        Verb::GreeterInstall { .. } | Verb::GreeterEnable | Verb::GreeterRestore => {
+            (!hote.pose_l_ecran_de_connexion()).then_some(SANS_ECRAN)
+        }
+        Verb::GpuApply {
+            persist: Persist::Boot | Persist::Next,
+            ..
+        } => (!hote.garde_le_pilote()).then_some(SANS_DEMARRAGE),
+        _ => None,
+    };
+    if let Some(raison) = refus {
+        return vec![Step::Refuse(raison)];
+    }
     let run = |program: &'static str, args: &[&str]| Step::Run {
         program,
         args: args.iter().map(|s| s.to_string()).collect(),
@@ -84,7 +131,7 @@ pub fn plan(v: &Verb) -> Vec<Step> {
             if *enable { "cupsenable" } else { "cupsdisable" },
             &[queue],
         )],
-        Verb::PrinterDiscovery => vec![run("systemctl", &["enable", "--now", crate::AVAHI])],
+        Verb::PrinterDiscovery => service(|h, s| h.activer(s), Service::Avahi),
         Verb::GroupMember { login, group, add } => vec![run(
             "gpasswd",
             &[if *add { "-a" } else { "-d" }, login, group],
@@ -137,7 +184,7 @@ pub fn plan(v: &Verb) -> Vec<Step> {
                 .chain(approve.options().iter())
                 .map(|(k, x)| run(remote::PROGRAM, &["--option", k, x]))
                 .collect();
-            v.push(run("systemctl", &["enable", "--now", remote::SERVICE]));
+            v.extend(service(|h, s| h.activer(s), Service::RustDesk));
             v
         }
         Verb::RemoteApprove { approve } => approve
@@ -145,8 +192,10 @@ pub fn plan(v: &Verb) -> Vec<Step> {
             .iter()
             .map(|(k, x)| run(remote::PROGRAM, &["--option", k, x]))
             .collect(),
-        Verb::RemoteOff => vec![run("systemctl", &["disable", "--now", remote::SERVICE])],
+        Verb::RemoteOff => service(|h, s| h.couper(s), Service::RustDesk),
         Verb::RemotePassword => vec![Step::RemotePassword],
+        Verb::CgroupDelegate if hote.id() == "systemd" => vec![Step::Refuse(DEJA_DELEGUE)],
+        Verb::CgroupDelegate => vec![Step::CgroupDelegate],
         // Les commandes de hyprdesk avant le helper (MLG-31), sans question.
         Verb::UpdatesSystem { manager } => match manager {
             Manager::Pacman => vec![run("pacman", &["-Syu", "--noconfirm"])],
@@ -207,6 +256,10 @@ pub fn describe(s: &Step) -> String {
         ),
         Step::GreeterEnable => "switch to greetd at next boot".to_string(),
         Step::GreeterRestore => "switch back to the previous display manager".to_string(),
+        Step::CgroupDelegate => {
+            "give the caller the cgroup of their own elogind session".to_string()
+        }
+        Step::Refuse(_) => "refused: not possible on this system".to_string(),
         Step::RemotePassword => {
             "set the RustDesk permanent password read from standard input".to_string()
         }
@@ -261,11 +314,31 @@ mod tests {
         ));
     }
 
+    /// Avec systemd, on ne touche pas à son arbre.
+    #[test]
+    fn cgroups_de_la_session() {
+        assert_eq!(
+            plan_pour(&Verb::CgroupDelegate, hote("systemd")),
+            [Step::Refuse(DEJA_DELEGUE)]
+        );
+        for h in ["openrc", "aucun"] {
+            assert_eq!(
+                plan_pour(&Verb::CgroupDelegate, hote(h)),
+                [Step::CgroupDelegate]
+            );
+        }
+    }
+
     /// MLG-607 : options du réseau local seul et de l'accord, puis le
     /// service ; jamais le mot de passe dans le plan.
     #[test]
     fn bureau_a_distance() {
-        let d = |v: Verb| plan(&v).iter().map(describe).collect::<Vec<_>>();
+        let d = |v: Verb| {
+            plan_pour(&v, hote("systemd"))
+                .iter()
+                .map(describe)
+                .collect::<Vec<_>>()
+        };
         assert_eq!(
             d(Verb::RemoteOn {
                 approve: remote::Approve::Password
@@ -294,6 +367,66 @@ mod tests {
             ["systemctl disable --now rustdesk.service"]
         );
         assert_eq!(plan(&Verb::RemotePassword), [Step::RemotePassword]);
+    }
+
+    fn hote(id: &str) -> &'static dyn Hote {
+        hyprdesk_hote::par_id(id).unwrap()
+    }
+
+    /// MLG-628 : les services par l'hôte, et ce qu'il ne sait pas faire,
+    /// refusé.
+    #[test]
+    fn selon_l_hote() {
+        let d = |v: &Verb, h: &str| {
+            plan_pour(v, hote(h))
+                .iter()
+                .map(describe)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            d(&Verb::PrinterDiscovery, "systemd"),
+            ["systemctl enable --now avahi-daemon.service"]
+        );
+        assert_eq!(
+            d(&Verb::PrinterDiscovery, "openrc"),
+            [
+                "rc-update add avahi-daemon default",
+                "rc-service --ifstopped avahi-daemon start"
+            ]
+        );
+        assert_eq!(
+            plan_pour(&Verb::RemoteOff, hote("aucun")),
+            [Step::Refuse(SANS_SERVICES)]
+        );
+        let gpu = |persist| Verb::GpuApply {
+            target: Target::Nvidia,
+            address: "0000:01:00.0".into(),
+            persist,
+        };
+        for h in ["systemd", "openrc"] {
+            assert_eq!(
+                plan_pour(&Verb::GreeterEnable, hote(h)),
+                [Step::GreeterEnable]
+            );
+        }
+        assert_eq!(
+            plan_pour(&Verb::GreeterEnable, hote("aucun")),
+            [Step::Refuse(SANS_ECRAN)]
+        );
+        for v in [gpu(Persist::Boot), gpu(Persist::Next)] {
+            for h in ["systemd", "openrc"] {
+                assert!(matches!(
+                    plan_pour(&v, hote(h))[..],
+                    [Step::GpuApply { .. }]
+                ));
+            }
+            assert_eq!(plan_pour(&v, hote("aucun")), [Step::Refuse(SANS_DEMARRAGE)]);
+        }
+        // La bascule à chaud ne demande rien au démarrage.
+        assert!(matches!(
+            plan_pour(&gpu(Persist::Session), hote("aucun"))[..],
+            [Step::GpuApply { .. }]
+        ));
     }
 
     #[test]

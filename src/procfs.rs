@@ -50,6 +50,34 @@ pub fn uid_de_status(status: &str) -> Option<u32> {
     l.split_whitespace().nth(1)?.parse().ok()
 }
 
+/// Démarrage d'un processus, en tics depuis celui de la machine
+/// (`/proc/<pid>/stat`, champ 22). Le nom du programme, entre parenthèses,
+/// peut contenir des espaces : la lecture part de la dernière.
+pub fn tics_de_stat(stat: &str) -> Option<u64> {
+    let (_, suite) = stat.rsplit_once(')')?;
+    suite.split_whitespace().nth(19)?.parse().ok()
+}
+
+/// Démarrage d'un processus, en secondes depuis l'époque : l'heure moins
+/// son âge (`/proc/uptime`). `None` s'il ne tourne pas.
+pub fn démarré_à(pid: u32) -> Option<u64> {
+    let tics = tics_de_stat(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)?;
+    let allumée: f64 = std::fs::read_to_string("/proc/uptime")
+        .ok()?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()?;
+    let maintenant = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs_f64();
+    // SAFETY : sysconf n'a pas de précondition.
+    let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+    let âge = allumée - tics as f64 / (hz > 0).then_some(hz as f64)?;
+    Some((maintenant - âge.max(0.0)) as u64)
+}
+
 /// Uid de ce processus (effectif).
 pub fn my_uid() -> u32 {
     // SAFETY : geteuid n'échoue pas.
@@ -179,6 +207,21 @@ mod tests {
         );
         assert!(of_user_in(f.path(), 1002).is_empty());
         assert!(of_user_in(&f.path().join("absent"), 1000).is_empty());
+    }
+
+    #[test]
+    fn démarrage_d_un_processus() {
+        // Un nom de programme avec des espaces et des parenthèses.
+        let stat = "42 (a) b (c)) S 1 42 42 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 3 0 98765 1000";
+        assert_eq!(tics_de_stat(stat), Some(98765));
+        assert_eq!(tics_de_stat("42 (x) S 1"), None);
+        let maintenant = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let d = démarré_à(std::process::id()).unwrap();
+        assert!(d <= maintenant && maintenant - d < 24 * 3600, "{d}");
+        assert_eq!(démarré_à(0), None);
     }
 
     #[test]

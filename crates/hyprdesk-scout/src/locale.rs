@@ -280,8 +280,10 @@ impl Lang {
             "Search actions" => "Rechercher une action",
             "Command palette" => "Palette de commandes",
             "If a name already exists" => "Si un nom existe déjà",
-            "Zoom in" => "Agrandir",
-            "Zoom out" => "Réduire",
+            "Zoom in" => "Zoom avant",
+            "Zoom out" => "Zoom arrière",
+            "Reset zoom" => "Zoom d’origine",
+            "Zoom" => "Zoom",
             "Page" => "Page",
             "Previous page" => "Page précédente",
             "Next page" => "Page suivante",
@@ -462,9 +464,6 @@ impl Lang {
             "Give the file a name" => "Donnez un nom au fichier",
             "This name is reserved" => "Ce nom est réservé",
             "This folder does not exist" => "Ce dossier n'existe pas",
-            "Double-click an image or a video: Quick Look" => {
-                "Double clic sur une image ou une vidéo : Coup d'œil"
-            }
             "uncompressed" => "décompressés",
             "Its names are encrypted: open it to give the password." => {
                 "Ses noms sont chiffrés : l'ouvrir pour donner le mot de passe."
@@ -481,6 +480,7 @@ impl Lang {
             "Light" => "Clair",
             "Dark" => "Sombre",
             "Icon size" => "Taille des icônes",
+            "Icon size in lists" => "Taille des icônes des listes",
             "Text size" => "Taille du texte",
             "Sidebar width" => "Largeur de la barre latérale",
             "List columns" => "Colonnes de la liste",
@@ -505,6 +505,24 @@ impl Lang {
             "Sections" => "Sections",
             "hidden" => "masqué",
             "Default view" => "Vue par défaut",
+            "Behavior" => "Comportement",
+            "Restore this profile" => "Rétablir ce profil",
+            "With your changes" => "Avec vos retouches",
+            "Same as the desktop" => "Comme le bureau",
+            "Now:" => "En ce moment :",
+            "Changes with Settings → Windows → Style in hyprdesk." => {
+                "Change avec Réglages → Fenêtres → Style de hyprdesk."
+            }
+            "hyprdesk does not give its window profile: the hyprdesk profile is used." => {
+                "hyprdesk n’indique pas son profil de fenêtres : le profil hyprdesk s’applique."
+            }
+            "Keys" => "Touches",
+            "View" => "Vue",
+            "at the top" => "en haut",
+            "at the bottom" => "en bas",
+            "The view, shortcuts and layout below belong to the chosen profile; each profile keeps its own." => {
+                "La vue, les raccourcis et la disposition ci-dessous sont ceux du profil choisi ; chaque profil garde les siens."
+            }
             "Keyboard shortcuts" => "Raccourcis clavier",
             "Explorer" => "Explorateur",
             "Fit" => "Ajuster",
@@ -512,6 +530,68 @@ impl Lang {
             "Fullscreen" => "Plein écran",
             "Previous item" => "Élément précédent",
             "Next item" => "Élément suivant",
+            // Informations en onglets (MLG-732).
+            "General" => "Général",
+            "Access rights" => "Droits",
+            "Read" => "Lecture",
+            "Write" => "Écriture",
+            "Execute" => "Exécution",
+            "Group" => "Groupe",
+            "Others" => "Autres",
+            "Apply" => "Appliquer",
+            "Reset" => "Rétablir",
+            "Remove" => "Retirer",
+            "Apply to enclosed items" => "Appliquer aux éléments contenus",
+            "Folders get these rights; files get read and write, and keep their execute bit. For a folder, execute means entering it." => {
+                "Les dossiers prennent ces droits ; les fichiers en prennent la lecture et l’écriture, et gardent leur exécution. Pour un dossier, l’exécution permet d’y entrer."
+            }
+            "Applies to the selected items:" => "S’applique aux éléments sélectionnés :",
+            "The items have different rights: those of the first one are shown." => {
+                "Les éléments n’ont pas tous les mêmes droits : ceux du premier sont affichés."
+            }
+            "Only the owner can change these rights." => {
+                "Seul le propriétaire peut changer ces droits."
+            }
+            "was" => "avant",
+            "items changed" => "éléments changés",
+            "refused" => "refusés",
+            "Counting the selection…" => "Décompte de la sélection…",
+            "Largest selected items" => "Plus gros éléments sélectionnés",
+            "Selected files" => "Fichiers sélectionnés",
+            "Transparent compression" => "Compression transparente",
+            "Follows the volume" => "Suit le volume",
+            "no compression" => "sans compression",
+            "Off" => "Désactivée",
+            "Volume default" => "Celle du volume",
+            "None" => "Aucune",
+            "Applies to data written from now on; a folder passes it on to the items created inside." => {
+                "S’applique aux données écrites désormais ; un dossier la transmet aux éléments qu’on y crée."
+            }
+            "Compression set" => "Compression réglée",
+            "Recompress existing data" => "Recompresser les données existantes",
+            "Existing data recompressed." => "Données existantes recompressées.",
+            "Rewrites the data: space shared with snapshots is duplicated." => {
+                "Récrit les données : la place partagée avec les instantanés est dupliquée."
+            }
+            "Install btrfs-progs to recompress existing data." => {
+                "Installez btrfs-progs pour recompresser les données existantes."
+            }
+            "Transparent compression needs a Btrfs file system." => {
+                "La compression transparente demande un système de fichiers Btrfs."
+            }
+            "Archive" => "Archive",
+            "Turn on the Compression plugin to create archives." => {
+                "Activez le plugin Compression pour créer des archives."
+            }
+            "Turn on the Backup plugin to back up these items." => {
+                "Activez le plugin Sauvegarde pour sauvegarder ces éléments."
+            }
+            "Backup needs hyprdesk, which is not installed." => {
+                "La sauvegarde demande hyprdesk, qui n’est pas installé."
+            }
+            "Backed up" => "Sauvegardé",
+            "Backed up with" => "Sauvegardé avec",
+            "Not backed up" => "Non sauvegardé",
             _ => label,
         }
     }

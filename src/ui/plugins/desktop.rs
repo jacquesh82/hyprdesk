@@ -14,10 +14,12 @@ pub(in crate::ui) mod corners;
 mod ghost;
 pub(in crate::ui) mod layout;
 mod selection;
+mod snap_preview;
 mod surface;
 
 pub(in crate::ui) use ghost::{FILES_GHOST_TICK, FilesGhost, Ghost};
 pub(in crate::ui) use selection::DeskLasso;
+pub(in crate::ui) use snap_preview::SnapDrag;
 
 use crate::i18n::text;
 use iced::widget::{Space, button, column, container, pick_list, radio, row};
@@ -351,13 +353,14 @@ impl App {
             self.field(
                 "Barres de titre Hyprbars en plein bureau (plugin Hyprland)",
                 "hyprbars",
-                self.focusable(self.toggle(g.hyprbars).on_toggle(|v| wrap(Msg::Hyprbars(v)))),
+                self.focusable(self.toggle(crate::window_profile::prefs(&self.cfg).bars).on_toggle(|v| wrap(Msg::Hyprbars(v)))),
             ),
             // Chemin, commande, URL : à sélectionner et à copier (HIG LAY-05).
             crate::ui::selectable::selectable(match hyprbars_found {
                 None => crate::i18n::tr("Recherche du plugin…").to_string(),
+                Some(Some(p)) if g.hyprbars_path.trim().is_empty() => crate::tr!("Chargé en entrant en plein bureau, déchargé en sortant ({p}). Recompilé tout seul quand Hyprland est mis à jour.", p = p.display()),
                 Some(Some(p)) => crate::tr!("Chargé en entrant en plein bureau, déchargé en sortant ({p}).", p = p.display()),
-                Some(None) => crate::i18n::tr("Hyprbars n'est pas installé : ./scripts/install.sh l'installe (étape Hyprbars), ou à la main hyprpm update puis hyprpm add https://github.com/hyprwm/hyprland-plugins (ou réglez hyprbars_path).").to_string(),
+                Some(None) => crate::i18n::tr("Hyprbars n'est pas encore compilé : hyprdesk le fait en plein bureau, l'option active (il faut git, make, g++ et les en-têtes de Hyprland).").to_string(),
             })
             .font(self.font)
             .size(crate::ui::tokens::ts(12.0))
@@ -390,7 +393,7 @@ impl App {
     /// tant qu'un écran est en plein bureau ; les autres réglages n'ont de
     /// sens qu'hors du mode de Hyprland.
     fn focus_section(&self) -> Element<'_, UiMsg> {
-        let f = self.cfg.general.desktop_focus;
+        let f = crate::window_profile::prefs(&self.cfg).focus;
         let dim = self.ink().dim;
         let mode = |m: FocusMode| DesktopFocus { mode: m, ..f };
         let help = |s: &'static str| {
@@ -401,6 +404,14 @@ impl App {
         };
         let mut col = column![
             self.section("Focus en plein bureau"),
+            text(crate::tr!(
+                "Style en vigueur : {s} (Réglages → Fenêtres → Style). Ce que vous changez ici \
+                 vaut pour ce style.",
+                s = crate::i18n::tr(crate::window_profile::style(&self.cfg).label())
+            ))
+            .font(self.font)
+            .size(crate::ui::tokens::ts(12.0))
+            .color(dim),
             self.field(
                 "Une fenêtre prend le focus",
                 "focus.mode",
@@ -1229,7 +1240,7 @@ impl App {
                 self.apply()
             }
             Msg::Hyprbars(v) => {
-                self.settings.hyprbars = Some(v);
+                crate::window_profile::set_bars(&mut self.settings, &self.cfg, v);
                 self.commit()
             }
             Msg::HyprbarsFound(p) => {
@@ -1350,11 +1361,11 @@ impl App {
                 self.commit()
             }
             Msg::Focus(f) => {
-                self.settings.focus = Some(f);
+                crate::window_profile::edit_focus(&mut self.settings, &self.cfg, |v| *v = f);
                 self.commit()
             }
             Msg::FocusLive(f) => {
-                self.settings.focus = Some(f);
+                crate::window_profile::edit_focus(&mut self.settings, &self.cfg, |v| *v = f);
                 self.apply()
             }
             Msg::TakeOver(pid) => {

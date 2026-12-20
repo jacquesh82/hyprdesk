@@ -2,13 +2,16 @@
 //!
 //! Sur la connexion de la fenêtre (comme le presse-papiers de iced), une file
 //! d'événements à part, servie par un fil dédié, avec son propre `wl_pointer`
-//! (pour la série du dernier appui) et son `wl_data_device`. Hyprland ne sert
-//! les entrées de glisser qu'au premier périphérique du client : celui-ci ne
-//! sert qu'à lancer des glissés, ce que Hyprland accepte de n'importe lequel.
+//! (pour la série du dernier appui). Hyprland ne sert le presse-papiers et
+//! les entrées de glisser qu'au premier `wl_data_device` du client, qui doit
+//! rester celui du presse-papiers de iced : le nôtre ne sert qu'à lancer des
+//! glissés (Hyprland l'accepte de n'importe lequel) et ne vit que le temps de
+//! chacun. Gardé ouvert, il passait premier dès que iced recréait le sien, et
+//! plus rien ne se collait dans les champs de saisie (MLG-621).
 
-use crate::{Event, registry};
+use crate::offer::Files;
+use crate::{Event, pipe, registry};
 use iced::window;
-use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use wayland_client::backend::{Backend, ObjectId};
@@ -24,29 +27,29 @@ use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, event_created_child,
 };
 
-/// Types offerts (MLG-599) : la liste d'URI que lisent navigateurs et
-/// gestionnaires de fichiers, sa variante KDE, le texte (les chemins, un
-/// par ligne : éditeurs, terminaux, messageries), et le transfert du
-/// portail pour les applications Flatpak (GTK 4 et GTK 3).
-const URI_LIST: &str = "text/uri-list";
-const KDE_URI_LIST: &str = "application/x-kde4-urilist";
-const TEXT_UTF8: &str = "text/plain;charset=utf-8";
-const TEXT: &str = "text/plain";
-const PORTAL: &str = "application/vnd.portal.filetransfer";
-const PORTAL_GTK3: &str = "application/vnd.portal.files";
-const OFFERED: [&str; 6] = [URI_LIST, KDE_URI_LIST, TEXT_UTF8, TEXT, PORTAL, PORTAL_GTK3];
-
 struct Shared {
     conn: Connection,
     qh: QueueHandle<State>,
     manager: WlDataDeviceManager,
-    device: WlDataDevice,
+    seat: WlSeat,
 }
 
 /// `None` : pas de Wayland, ou un compositeur sans glisser-déposer.
 static SHARED: OnceLock<Option<Shared>> = OnceLock::new();
 /// Série du dernier appui reçu par le pointeur de HyprFiles.
 static SERIAL: Mutex<Option<u32>> = Mutex::new(None);
+/// Périphérique du glissé en cours, rendu dès qu'il finit.
+static DEVICE: Mutex<Option<WlDataDevice>> = Mutex::new(None);
+
+/// Remplace le périphérique du glissé ; l'ancien est rendu au compositeur.
+fn set_device(next: Option<WlDataDevice>) {
+    let old = std::mem::replace(&mut *DEVICE.lock().unwrap_or_else(|e| e.into_inner()), next);
+    if let Some(old) = old
+        && old.version() >= 2
+    {
+        old.release();
+    }
+}
 
 #[derive(Default)]
 struct State {
@@ -58,11 +61,10 @@ struct State {
 /// Source d'un glissé : la fenêtre d'où il part et ce qu'il porte.
 struct Source {
     window: window::Id,
-    paths: Vec<PathBuf>,
-    uris: String,
+    files: Files,
 }
 
-/// Lie le pointeur et le périphérique de données sur la connexion de la
+/// Lie le pointeur et le gestionnaire de données sur la connexion de la
 /// fenêtre ; une seule fois par processus. À appeler dès l'ouverture de la
 /// première fenêtre, pour que le pointeur ait déjà vu l'appui qui lance le
 /// glissé.
@@ -85,12 +87,11 @@ fn connect(display: usize) -> Option<Shared> {
     queue.roundtrip(&mut state).ok()?;
     let manager = state.manager.clone()?;
     let seat = state.seat.clone()?;
-    let device = manager.get_data_device(&seat, &qh, ());
     let shared = Shared {
         conn,
         qh,
         manager,
-        device,
+        seat,
     };
     std::thread::Builder::new()
         .name("hyprfiles-dnd".into())
@@ -109,10 +110,15 @@ pub fn start(window: window::Id, surface: usize, paths: &[PathBuf]) -> bool {
     let Some(serial) = *SERIAL.lock().unwrap_or_else(|e| e.into_inner()) else {
         return false;
     };
-    let uris = hyprdesk_files::uri::list(paths);
-    if uris.is_empty() {
+    if hyprdesk_files::uri::list(paths).is_empty() {
         return false;
     }
+    let files = Files {
+        paths: paths.to_vec(),
+        cut: false,
+        clipboard: false,
+    };
+    let types = files.types();
     // Sûreté : `surface` est le `wl_surface` de la fenêtre, ouverte.
     let Ok(id) = (unsafe { ObjectId::from_ptr(WlSurface::interface(), surface as *mut _) }) else {
         return false;
@@ -120,15 +126,10 @@ pub fn start(window: window::Id, surface: usize, paths: &[PathBuf]) -> bool {
     let Ok(origin) = WlSurface::from_id(&shared.conn, id) else {
         return false;
     };
-    let source = shared.manager.create_data_source(
-        &shared.qh,
-        Source {
-            window,
-            paths: paths.to_vec(),
-            uris,
-        },
-    );
-    for mime in OFFERED {
+    let source = shared
+        .manager
+        .create_data_source(&shared.qh, Source { window, files });
+    for mime in types {
         source.offer(mime.into());
     }
     // Copier, déplacer (un gestionnaire de fichiers déplace lui-même, selon
@@ -137,81 +138,10 @@ pub fn start(window: window::Id, surface: usize, paths: &[PathBuf]) -> bool {
         source.set_actions(DndAction::Copy | DndAction::Move | DndAction::Ask);
     }
     crate::trace(&format!("source : glissé de {} élément(s)", paths.len()));
-    shared
-        .device
-        .start_drag(Some(&source), &origin, None, serial);
+    let device = shared.manager.get_data_device(&shared.seat, &shared.qh, ());
+    device.start_drag(Some(&source), &origin, None, serial);
+    set_device(Some(device));
     shared.conn.flush().is_ok()
-}
-
-/// Les chemins, un par ligne : ce qu'un éditeur ou un terminal insère.
-fn text_of(paths: &[PathBuf]) -> String {
-    paths
-        .iter()
-        .map(|p| p.to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// Clé du portail de transfert de fichiers (`org.freedesktop.portal.
-/// FileTransfer`) pour `paths` : une application Flatpak la donne au
-/// portail des documents et y lit les fichiers, même hors de son bac à
-/// sable. `None` sans portail.
-fn portal_key(paths: &[PathBuf]) -> Option<String> {
-    use std::collections::HashMap;
-    use std::os::unix::fs::OpenOptionsExt;
-    use zbus::zvariant::{OwnedFd, Value};
-    let fds: Vec<OwnedFd> = paths
-        .iter()
-        .filter_map(|p| {
-            std::fs::OpenOptions::new()
-                .read(true)
-                .custom_flags(libc::O_PATH)
-                .open(p)
-                .ok()
-        })
-        .map(|f| OwnedFd::from(std::os::fd::OwnedFd::from(f)))
-        .collect();
-    if fds.is_empty() {
-        return None;
-    }
-    // Le portail oublie un transfert quand la connexion qui l'a ouvert se
-    // ferme : une connexion pour tout le processus, sur un fil à elle.
-    static BUS: OnceLock<Option<(tokio::runtime::Runtime, zbus::Connection)>> = OnceLock::new();
-    let (runtime, conn) = BUS
-        .get_or_init(|| {
-            let runtime = tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(1)
-                .thread_name("hyprdesk-dnd-bus")
-                .enable_all()
-                .build()
-                .ok()?;
-            let conn = runtime.block_on(zbus::Connection::session()).ok()?;
-            Some((runtime, conn))
-        })
-        .as_ref()?;
-    let key = runtime.block_on(async {
-        let proxy = zbus::Proxy::new(
-            conn,
-            "org.freedesktop.portal.Documents",
-            "/org/freedesktop/portal/documents",
-            "org.freedesktop.portal.FileTransfer",
-        )
-        .await
-        .ok()?;
-        let options: HashMap<&str, Value> =
-            HashMap::from([("writable", false.into()), ("autostop", true.into())]);
-        let key: String = proxy.call("StartTransfer", &(options,)).await.ok()?;
-        let none: HashMap<&str, Value> = HashMap::new();
-        proxy
-            .call::<_, _, ()>("AddFiles", &(&key, fds, none))
-            .await
-            .ok()?;
-        Some(key)
-    });
-    if key.is_none() {
-        crate::trace("source : portail de transfert indisponible");
-    }
-    key
 }
 
 impl Dispatch<WlRegistry, ()> for State {
@@ -339,25 +269,19 @@ impl Dispatch<WlDataSource, Source> for State {
     ) {
         match event {
             wl_data_source::Event::Send { mime_type, fd } => {
-                let bytes = match mime_type.as_str() {
-                    URI_LIST | KDE_URI_LIST => Some(data.uris.clone().into_bytes()),
-                    TEXT_UTF8 | TEXT => Some(text_of(&data.paths).into_bytes()),
-                    PORTAL | PORTAL_GTK3 => portal_key(&data.paths).map(|key| {
-                        let mut bytes = key.into_bytes();
-                        bytes.push(0);
+                // Dans un fil à part : le portail se fait attendre, et une
+                // cible peut ne jamais lire ce qu'elle a demandé.
+                let files = data.files.clone();
+                pipe::send(fd, move || {
+                    let bytes = files.bytes(&mime_type);
+                    crate::trace(&format!(
+                        "source : demandé {mime_type}, {}",
                         bytes
-                    }),
-                    _ => None,
-                };
-                crate::trace(&format!(
-                    "source : demandé {mime_type}, {}",
+                            .as_ref()
+                            .map_or("rien à donner".into(), |b| format!("{} octets", b.len()))
+                    ));
                     bytes
-                        .as_ref()
-                        .map_or("rien à donner".into(), |b| format!("{} octets", b.len()))
-                ));
-                if let Some(bytes) = bytes {
-                    let _ = std::fs::File::from(fd).write_all(&bytes);
-                }
+                });
             }
             wl_data_source::Event::Target { mime_type } => {
                 crate::trace(&format!("source : la cible prendrait {mime_type:?}"));
@@ -373,56 +297,16 @@ impl Dispatch<WlDataSource, Source> for State {
             wl_data_source::Event::DndFinished => {
                 crate::trace("source : dépôt fini");
                 source.destroy();
+                set_device(None);
                 registry::emit(Event::Dropped(data.window));
             }
             wl_data_source::Event::Cancelled => {
                 crate::trace("source : annulé (personne n'a pris le dépôt)");
                 source.destroy();
+                set_device(None);
                 registry::emit(Event::Refused(data.window));
             }
             _ => {}
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn texte_des_chemins() {
-        let paths = [PathBuf::from("/a b/c"), PathBuf::from("/d")];
-        assert_eq!(text_of(&paths), "/a b/c\n/d");
-    }
-
-    /// Le portail de transfert rend une clé, et la clé rend les fichiers.
-    /// Passe par la session D-Bus : `cargo test -- --ignored`.
-    #[test]
-    #[ignore]
-    fn portail_de_transfert() {
-        use std::collections::HashMap;
-        use zbus::zvariant::Value;
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("glissé.txt");
-        std::fs::write(&file, "x").unwrap();
-        let key = portal_key(std::slice::from_ref(&file)).expect("clé");
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        let files: Vec<String> = runtime.block_on(async {
-            let conn = zbus::Connection::session().await.unwrap();
-            let proxy = zbus::Proxy::new(
-                &conn,
-                "org.freedesktop.portal.Documents",
-                "/org/freedesktop/portal/documents",
-                "org.freedesktop.portal.FileTransfer",
-            )
-            .await
-            .unwrap();
-            let none: HashMap<&str, Value> = HashMap::new();
-            proxy.call("RetrieveFiles", &(&key, none)).await.unwrap()
-        });
-        assert_eq!(files, vec![file.to_string_lossy().into_owned()]);
     }
 }

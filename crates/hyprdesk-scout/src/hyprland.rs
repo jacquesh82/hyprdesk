@@ -13,8 +13,8 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// Réponse JSON de Hyprland à `j/<query>` ; `None` hors de Hyprland.
-fn query(what: &str) -> Option<Value> {
+/// Réponse de Hyprland à `command` ; `None` hors de Hyprland.
+fn request(command: &str) -> Option<Vec<u8>> {
     let runtime = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?);
     let instance = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")?;
     let socket = runtime.join("hypr").join(instance).join(".socket.sock");
@@ -22,10 +22,80 @@ fn query(what: &str) -> Option<Value> {
     let wait = Some(Duration::from_millis(300));
     stream.set_read_timeout(wait).ok()?;
     stream.set_write_timeout(wait).ok()?;
-    stream.write_all(format!("j/{what}").as_bytes()).ok()?;
+    stream.write_all(command.as_bytes()).ok()?;
     let mut raw = Vec::new();
     stream.take(8 << 20).read_to_end(&mut raw).ok()?;
-    serde_json::from_slice(&raw).ok()
+    Some(raw)
+}
+
+/// Réponse JSON de Hyprland à `j/<query>` ; `None` hors de Hyprland.
+fn query(what: &str) -> Option<Value> {
+    serde_json::from_slice(&request(&format!("j/{what}"))?).ok()
+}
+
+/// Action demandée à Hyprland : écrite pour sa configuration Lua, sinon pour
+/// l'ancienne (hyprlang), qui refuse la première.
+fn dispatch(lua: &str, legacy: &str) {
+    let accepted = |command: &str| {
+        request(&format!("/dispatch {command}")).is_some_and(|r| r.trim_ascii() == b"ok")
+    };
+    if !accepted(lua) {
+        accepted(legacy);
+    }
+}
+
+/// Adresse de la fenêtre de ce processus qui porte ce titre ; `None` hors de
+/// Hyprland.
+pub fn address_of(title: &str) -> Option<String> {
+    address_in(&query("clients")?, title, std::process::id())
+}
+
+/// Deux fenêtres du même titre : la plus récemment active.
+pub fn address_in(clients: &Value, title: &str, pid: u32) -> Option<String> {
+    clients
+        .as_array()?
+        .iter()
+        .filter(|c| c["pid"].as_u64() == Some(u64::from(pid)))
+        .filter(|c| c["title"].as_str() == Some(title))
+        .min_by_key(|c| c["focusHistoryID"].as_u64().unwrap_or(u64::MAX))
+        .and_then(|c| c["address"].as_str())
+        .map(str::to_string)
+}
+
+/// Fenêtre devant les autres, avec le clavier et la souris dessus : restée
+/// ailleurs, la souris rendrait le clavier à la fenêtre du dessous au premier
+/// mouvement. `cursor:no_warps` est respecté.
+pub fn bring_front(address: &str) {
+    dispatch(
+        &format!("hl.dsp.focus({{ window = \"address:{address}\" }})"),
+        &format!("focuswindow address:{address}"),
+    );
+    dispatch("hl.dsp.window.bring_to_top()", "bringactivetotop");
+    if query("getoption cursor:no_warps").is_some_and(|v| v["bool"] == true || v["int"] == 1) {
+        return;
+    }
+    let (Some(clients), Some(cursor)) = (query("clients"), query("cursorpos")) else {
+        return;
+    };
+    if let Some((x, y)) = warp_target(&clients, &cursor, address) {
+        dispatch(
+            &format!("hl.dsp.cursor.move({{ x = {x}, y = {y} }})"),
+            &format!("movecursor {x} {y}"),
+        );
+    }
+}
+
+/// Centre de la fenêtre, ou rien si la souris est déjà dessus.
+pub fn warp_target(clients: &Value, cursor: &Value, address: &str) -> Option<(i64, i64)> {
+    let window = clients
+        .as_array()?
+        .iter()
+        .find(|c| c["address"].as_str() == Some(address))?;
+    let pair = |v: &Value| Some((v[0].as_i64()?, v[1].as_i64()?));
+    let ((x, y), (w, h)) = (pair(&window["at"])?, pair(&window["size"])?);
+    let (cx, cy) = (cursor["x"].as_i64()?, cursor["y"].as_i64()?);
+    let over = (x..x + w).contains(&cx) && (y..y + h).contains(&cy);
+    (!over && w > 0 && h > 0).then_some((x + w / 2, y + h / 2))
 }
 
 /// Titres des fenêtres de ce processus sur l'espace affiché de l'écran actif

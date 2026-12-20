@@ -46,8 +46,10 @@ pub const PAGES: &[(&str, &str)] = &[
     ("voice", "LYRA vocale"),
     ("meteo", "Météo"),
     ("news", "Actualités"),
+    ("youtube", "YouTube"),
     ("terminal", "Terminal"),
     ("streamdeck", "StreamDeck"),
+    ("quicklook", "Coup d'œil"),
 ];
 
 /// Libellé d'une page (« Page » si elle est inconnue).

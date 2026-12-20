@@ -1,0 +1,20 @@
+# Miroir public de HyprDisk (scripts/miroir.sh) : ce qui part de hyprdesk
+# vers github.com/jacquesh82/hyprdisk, aux mêmes chemins. Clés : voir
+# hyprterm.liste. Pas d'installeur en une ligne : packaging/hyprdisk/install.sh
+# après cargo build (README du modèle).
+depot   jacquesh82/hyprdisk
+paquet  hyprdesk-disk
+membre  crates/hyprdesk-disk
+membre  crates/hyprdesk-theme-client
+membre  crates/hyprdesk-preview
+membre  crates/hyprdesk-i18n
+patch   iced_wgpu
+patch   iced_graphics
+patch   iced_tiny_skia
+patch   iced_winit
+patch   smithay-clipboard
+chemin  assets/fonts/mindlog
+chemin  locales/en.toml
+chemin  packaging/hyprdisk
+chemin  LICENSE
+modele  hyprdisk

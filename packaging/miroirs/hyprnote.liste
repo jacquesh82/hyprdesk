@@ -1,0 +1,22 @@
+# Miroir public de HyprNote (scripts/miroir.sh) : ce qui part de hyprdesk
+# vers github.com/jacquesh82/hyprnote, aux mêmes chemins. Clés : voir
+# hyprterm.liste. Pas d'installeur en une ligne : packaging/hyprnote/install.sh
+# après cargo build (README du modèle).
+depot   jacquesh82/hyprnote
+paquet  hyprdesk-note
+membre  crates/hyprdesk-note
+membre  crates/hyprdesk-theme-client
+membre  crates/hyprnote-plugin
+# Explorateur : icônes de fichiers et glisser de HyprFiles (MLG-720, MLG-722).
+membre  crates/hyprdesk-files
+membre  crates/hyprdesk-dnd
+patch   iced_wgpu
+patch   iced_graphics
+patch   iced_tiny_skia
+# Glisser-déposer Wayland : la copie complétée reçoit les dépôts (MLG-722).
+patch   smithay-clipboard
+patch   iced_winit
+chemin  assets/fonts/mindlog
+chemin  packaging/hyprnote
+chemin  LICENSE
+modele  hyprnote

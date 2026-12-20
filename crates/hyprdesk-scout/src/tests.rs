@@ -908,6 +908,7 @@ fn scout_reads_resolved_typography_and_validated_smartui_icons() {
         index_socket: None,
         icons_stamp: 0,
         smartui_pack: true,
+        window_profile: None,
     };
     fs::write(&desktop_file, serde_json::to_vec(&desktop).unwrap()).unwrap();
     fs::write(
@@ -1188,8 +1189,11 @@ fn lasso_finds_covered_items() {
     };
     assert!(lasso_hits(grid, columns, width, below).is_empty());
     // Liste : seules les lignes comptent.
-    let row = list_pitch(text);
-    let list = Layout::List { text_size: text };
+    let row = list_pitch(21., text);
+    let list = Layout::List {
+        icon_size: 21.,
+        text_size: text,
+    };
     let area = Rectangle {
         x: 300.,
         y: LIST_PADDING.1 + row * 2.2,
@@ -1256,6 +1260,29 @@ fn windows_on_the_shown_workspace() {
     );
     assert!(crate::hyprland::titles_shown(&monitors, &clients, 12).is_empty());
     assert!(crate::hyprland::titles_shown(&serde_json::json!([]), &clients, 10).is_empty());
+}
+
+/// HyprFiles déjà ouvert, demandé depuis le bureau : sa fenêtre passe devant,
+/// la souris dessus.
+#[test]
+fn window_brought_to_front() {
+    let clients = serde_json::json!([
+        { "address": "0xa", "pid": 10, "title": "Home · HyprFiles", "focusHistoryID": 5,
+          "at": [0, 0], "size": [800, 600] },
+        { "address": "0xb", "pid": 10, "title": "Home · HyprFiles", "focusHistoryID": 2,
+          "at": [1000, 100], "size": [800, 600] },
+        { "address": "0xc", "pid": 11, "title": "Home · HyprFiles", "focusHistoryID": 0,
+          "at": [0, 0], "size": [800, 600] }
+    ]);
+    let find = |title, pid| crate::hyprland::address_in(&clients, title, pid);
+    assert_eq!(find("Home · HyprFiles", 10).as_deref(), Some("0xb"));
+    assert_eq!(find("Docs · HyprFiles", 10), None);
+    let warp = |x: i32, y: i32, address| {
+        crate::hyprland::warp_target(&clients, &serde_json::json!({ "x": x, "y": y }), address)
+    };
+    assert_eq!(warp(80, 70, "0xb"), Some((1400, 400)));
+    assert_eq!(warp(1000, 100, "0xb"), None);
+    assert_eq!(warp(80, 70, "0xd"), None);
 }
 
 /// Glissé sorti de HyprFiles (MLG-561) : au-dessus d'une autre fenêtre
@@ -1801,4 +1828,155 @@ fn animated_gif_and_apng_play_their_frames() {
             Ok(preview::Preview::Animation { .. })
         ));
     }
+}
+
+/// Une vidéo montre une de ses images dans la grille, à la taille demandée ;
+/// un son, un lien et un fichier illisible gardent leur icône.
+#[test]
+fn videos_have_thumbnails() {
+    let temp = tempfile::tempdir().unwrap();
+    let entry = |name: &str| {
+        let path = temp.path().join(name);
+        if !path.exists() {
+            fs::write(&path, b"rien").unwrap();
+        }
+        scout_fs::entry(path).unwrap()
+    };
+    for name in ["a.mp4", "b.MKV", "c.webm", "d.avi", "e.m4v", "f.png"] {
+        assert!(preview::has_thumbnail(&entry(name)), "{name}");
+    }
+    for name in ["a.mp3", "b.ts", "c.pdf", "d.txt"] {
+        assert!(!preview::has_thumbnail(&entry(name)), "{name}");
+    }
+    let link = temp.path().join("lien.mp4");
+    std::os::unix::fs::symlink(temp.path().join("a.mp4"), &link).unwrap();
+    assert!(!preview::has_thumbnail(&scout_fs::entry(link).unwrap()));
+    assert!(preview::thumbnail(&entry("a.mp4"), 128, &Cancel::default()).is_none());
+    // Une vraie vidéo, si ffmpeg est là pour la faire.
+    let video = temp.path().join("vraie.mp4");
+    let made = std::process::Command::new("ffmpeg")
+        .args(["-loglevel", "error", "-f", "lavfi", "-i"])
+        .arg("testsrc=duration=1:size=640x360:rate=5")
+        .arg(&video)
+        .status()
+        .is_ok_and(|status| status.success());
+    if made {
+        match preview::thumbnail(&entry("vraie.mp4"), 128, &Cancel::default()) {
+            Some(iced::widget::image::Handle::Rgba { width, height, .. }) => {
+                assert_eq!((width, height), (128, 72));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+/// MLG-636 : une animation trop lourde est réduite, pas coupée ; toutes ses
+/// images gardent la même taille, dans le budget.
+#[test]
+fn a_heavy_animation_shrinks_instead_of_being_cut() {
+    use image::{Delay, Frame, RgbaImage};
+    let frames = || {
+        image::Frames::new(Box::new((0..20).map(|_| {
+            Ok(Frame::from_parts(
+                RgbaImage::new(960, 540),
+                0,
+                0,
+                Delay::from_numer_denom_ms(50, 1),
+            ))
+        })))
+    };
+    let sizes = |budget| {
+        preview::collect_frames(frames(), (960, 540), 1600, budget, &Cancel::default())
+            .unwrap()
+            .into_iter()
+            .map(|(handle, _)| match handle {
+                iced::widget::image::Handle::Rgba { width, height, .. } => (width, height),
+                _ => panic!("trame non décodée"),
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(sizes(usize::MAX / 8), vec![(960, 540); 20]);
+    let full = 960 * 540 * 4;
+    assert_eq!(sizes(full * 8), vec![(480, 270); 20], "réduite de moitié");
+    // Déjà petite : coupée au budget.
+    let small = sizes(full);
+    assert_eq!(small, vec![(480, 270); 4]);
+}
+
+/// Une image d'animation trop grande arriverait en retard sur le GPU :
+/// l'animation clignoterait.
+#[test]
+fn animation_frames_are_small_enough_to_be_drawn_at_once() {
+    let frames = image::Frames::new(Box::new(
+        (0..2).map(|_| Ok(image::Frame::new(image::RgbaImage::new(1920, 1080)))),
+    ));
+    let out = preview::collect_frames(
+        frames,
+        (1920, 1080),
+        1600,
+        usize::MAX / 8,
+        &Cancel::default(),
+    )
+    .unwrap();
+    assert_eq!(out.len(), 2);
+    for (handle, _) in out {
+        let iced::widget::image::Handle::Rgba { width, height, .. } = handle else {
+            panic!("trame non décodée");
+        };
+        assert!(((width * height * 4) as usize) < crate::bands::SYNC_UPLOAD);
+        assert!(width > 900, "{width} × {height}");
+    }
+}
+
+/// « Toujours utiliser » l'emporte aussi sur le fichier propre au bureau,
+/// lu avant `mimeapps.list` ; les autres types de ce fichier sont gardés.
+#[test]
+fn set_default_also_updates_the_desktop_file_that_wins() {
+    let dir = tempfile::tempdir().unwrap();
+    let own = dir.path().join("hyprdesk-mimeapps.list");
+    fs::write(
+        &own,
+        "[Default Applications]\ninode/directory=files.desktop\nvideo/mp4=old.desktop\n",
+    )
+    .unwrap();
+    let desktops = ["hyprdesk".to_owned(), "Hyprland".to_owned()];
+    crate::apps::set_default_in(
+        dir.path(),
+        &desktops,
+        &["video/mp4".into(), "image/png".into()],
+        "vlc",
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(&own).unwrap(),
+        "[Default Applications]\ninode/directory=files.desktop\nvideo/mp4=vlc.desktop;\n"
+    );
+    let common = fs::read_to_string(dir.path().join("mimeapps.list")).unwrap();
+    assert!(common.contains("video/mp4=vlc.desktop;"));
+    assert!(common.contains("image/png=vlc.desktop;"));
+    assert!(!dir.path().join("hyprland-mimeapps.list").exists());
+}
+
+/// L'application en gras du menu est celle que lance le double clic, et il
+/// n'y en a pas quand les types choisis n'ont pas la même.
+#[test]
+fn the_default_app_is_shared_by_every_selected_type() {
+    let catalog = crate::apps::Catalog::with(
+        vec![
+            desktop_app("vlc", "VLC", "vlc %U", &["video/mp4", "audio/flac"]),
+            desktop_app("mpv", "mpv", "mpv %U", &["video/mp4", "audio/flac"]),
+            desktop_app(crate::desktop::APP_ID, "HyprFiles", "f %U", &["video/mp4"]),
+        ],
+        &[
+            "[Default Applications]\nvideo/mp4=io.github.jacquesh82.HyprFiles.desktop;mpv.desktop\naudio/flac=vlc.desktop\n",
+        ],
+    );
+    let default = |mimes: &[&str]| {
+        let mimes: Vec<String> = mimes.iter().map(|m| (*m).into()).collect();
+        catalog.default_for(&mimes).map(|app| app.id.clone())
+    };
+    assert_eq!(default(&["video/mp4"]).as_deref(), Some("mpv"));
+    assert_eq!(default(&["audio/flac"]).as_deref(), Some("vlc"));
+    assert_eq!(default(&["video/mp4", "audio/flac"]), None);
+    assert_eq!(default(&[]), None);
 }

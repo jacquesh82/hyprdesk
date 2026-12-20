@@ -25,9 +25,12 @@
 #     --from-source) : le commit de la compilation (install-commit) comparé à
 #     celui que le dépôt aura après le git pull ; recompilé et réinstallé de
 #     la même façon ;
-#   - dans les deux cas, tous les binaires du dépôt (scripts/deps.sh,
-#     HYPRDESK_BINARIES : hyprdesk, ses binaires dédiés, hyprdesk-scout et le
-#     lien hyprfiles) là où l'installation les pose ; un absent est réinstallé ;
+#   - dans les deux cas, tous les binaires du bureau (scripts/deps.sh,
+#     HYPRDESK_BINARIES : hyprdesk et ses binaires dédiés) là où l'installation
+#     les pose ; un absent est réinstallé ;
+#   - les applications autonomes (packaging/applications.tsv) absentes : dites,
+#     jamais réinstallées d'elles-mêmes ; celles de l'installation suivent
+#     hyprdesk ;
 #   - les dépendances facultatives absentes (packaging/dependances.tsv) :
 #     dites, puis proposées après la mise à jour ;
 #   - Hyprbars (hyprpm) : recompilé quand la version de Hyprland change ;
@@ -42,7 +45,7 @@
 # ont changé ; copie du binaire de l'écran de connexion rafraîchie ; session
 # « hyprdesk » remise à jour ;
 # dépendances facultatives proposées ; bilan. Services : install.sh relance
-# hyprdesk.service seulement ; le démon, à son démarrage, relance le socle du
+# hyprdesk seulement ; le démon, à son démarrage, relance le socle du
 # portail remplacé, puis le frontend, sans demande en cours, et xdph sans
 # partage en cours (src/portal_relance.rs) : rien d'autre n'est relancé ici.
 # Un dépôt modifié localement n'est pas tiré (rien n'est écrasé).
@@ -172,6 +175,18 @@ else
     [[ -z "$BINS_ABSENT" ]] \
         || hd_warn "$(t "absents du paquet v$INSTALLED_V, dans /usr/bin : $BINS_ABSENT" "missing from the v$INSTALLED_V package, in /usr/bin: $BINS_ABSENT")"
 fi
+# Jusqu'à la 0.5.1, le paquet hyprdesk contenait les applications : en partant
+# de là, les options retenues décident (toutes, sauf refus), et la mise à jour
+# installe leurs paquets (MLG-700).
+APPS_SEPAREES=0
+if [[ -n "$INSTALLED_V" ]] && hyprdesk_version_ge "$INSTALLED_V" 0.5.2; then APPS_SEPAREES=1; fi
+# Applications autonomes absentes (désinstallées, ou jamais choisies).
+APPS_ABSENT=()
+while IFS= read -r a; do
+    hyprdesk_app_there "$BIN_DIR" "$a" || APPS_ABSENT+=("$a")
+done < <(hyprdesk_apps_missing /usr/bin)
+((${#APPS_ABSENT[@]} == 0)) \
+    || hd_note "$(t "applications non installées : ${APPS_ABSENT[*]}" "applications not installed: ${APPS_ABSENT[*]}") (scripts/install.sh --${APPS_ABSENT[0]})"
 # Dépendances facultatives (packaging/dependances.tsv) : dites ici, proposées
 # après la mise à jour.
 OPT_ABSENT="$(hyprdesk_optdeps_missing | cut -f1 | paste -sd, - | sed 's/,/, /g')"
@@ -253,15 +268,19 @@ elif command -v mymfa >/dev/null 2>&1; then
     hd_note "myMFA : $(t "installé hors de hyprdesk, non suivi ici" "installed outside hyprdesk, not tracked here")"
 fi
 
-# Hyprbars compilé par hyprpm : à refaire quand la version de Hyprland qui
-# tourne n'est plus celle de sa compilation (sinon Hyprland refuse le plugin).
+# Hyprbars compilé par hyprpm : à refaire quand l'ABI du Hyprland qui tourne
+# n'est plus celle de sa compilation (sinon Hyprland refuse le plugin). La
+# version ne suffit pas : un paquet recompilé garde la sienne.
 HYPRBARS_NEW=""
 if [[ -d "/var/cache/hyprpm/$USER/hyprland-plugins" ]] && command -v hyprpm >/dev/null 2>&1; then
-    HB_RUN="$(hyprdesk_hyprland_running || true)"
+    HB_RUN="$(hyprdesk_hyprland_abi || true)"
     HB_BUILT="$(cat "$STATE_DIR/hyprbars-hyprland" 2>/dev/null || true)"
-    if [[ -n "$HB_RUN" && "$HB_RUN" != "$HB_BUILT" ]]; then
+    # hyprdesk compile lui-même Hyprbars pour chaque ABI, sans root
+    # (src/hyprbars_build.rs) : hyprpm n'est utile que s'il n'a pas pu.
+    if [[ -n "$HB_RUN" && "$HB_RUN" != "$HB_BUILT" \
+        && ! -f "${XDG_DATA_HOME:-$HOME/.local/share}/hyprdesk/hyprbars/$HB_RUN/hyprbars.so" ]]; then
         HYPRBARS_NEW="$HB_RUN"
-        hd_info "Hyprbars : $(t "à recompiler pour Hyprland" "to rebuild for Hyprland") $HB_RUN${HB_BUILT:+ ($(t "compilé pour" "built for") $HB_BUILT)}"
+        hd_info "Hyprbars : $(t "à recompiler pour Hyprland" "to rebuild for Hyprland") $(hyprdesk_hyprland_running || true)"
         PENDING+=("Hyprbars")
     else
         hd_ok "Hyprbars $(t "à jour" "up to date")"
@@ -349,9 +368,20 @@ if [[ " ${PENDING[*]} " == *" hyprdesk "* ]]; then
     OPTS=()
     if [[ -f "$STATE_DIR/install-options" ]]; then
         while IFS= read -r o; do
-            [[ -z "$o" || "$o" == --greeter ]] && continue
+            # --widget-deps : fait à l'installation, rien à réinstaller.
+            [[ -z "$o" || "$o" == --greeter || "$o" == --widget-deps ]] && continue
+            # Applications : d'après ce qui est installé (plus bas).
+            if ((APPS_SEPAREES)); then
+                app="${o#--}"; app="${app#no-}"
+                case "$app" in apps|note-calc) continue ;; esac
+                [[ " ${HYPRDESK_APPS[*]} " == *" $app "* ]] && continue
+            fi
             OPTS+=("$o")
         done < "$STATE_DIR/install-options"
+    fi
+    # Une application retirée depuis ne revient pas, une ajoutée suit.
+    if ((APPS_SEPAREES)); then
+        for a in "${APPS_ABSENT[@]}"; do OPTS+=("--no-$a"); done
     fi
     [[ " ${OPTS[*]:-} " == *" --no-greeter "* ]] || OPTS+=(--no-greeter)
     [[ " ${OPTS[*]:-} " == *" --optional-deps "* ]] || OPTS+=(--optional-deps none)
@@ -375,7 +405,9 @@ if [[ -n "$LYRA_NEW" ]]; then
         && hd_run "$(t "compilation de LYRA" "building LYRA")" \
             cargo build --release --locked --manifest-path "$LYRA_SRC/Cargo.toml" -p hyprpanel-chat -p hyprpanel-server \
         && install -m755 "$LYRA_SRC/target/release/hyprpanel-chat" "$LYRA_SRC/target/release/hyprpanel" "$BIN_DIR/"; then
+        # hyprdesk relance son serveur d'outils ; s'il est encore tenu par systemd, lui.
         systemctl --user try-restart hyprpanel.service 2>/dev/null || true
+        pkill -u "$(id -u)" -f '/hyprpanel serve$' 2>/dev/null || true
         hd_ok "LYRA : $LYRA_NEW"
         DONE+=("LYRA")
     else
@@ -422,7 +454,7 @@ if [[ -n "$HYPRBARS_NEW" ]]; then
     elif hd_sudo_ready "$(t "recompiler les plugins de Hyprland (hyprpm)" "rebuild the Hyprland plugins (hyprpm)")" \
         && hb_update; then
         printf '%s\n' "$HYPRBARS_NEW" > "$STATE_DIR/hyprbars-hyprland"
-        hd_ok "Hyprbars : Hyprland $HYPRBARS_NEW"
+        hd_ok "Hyprbars : Hyprland $(hyprdesk_hyprland_running || true)"
         DONE+=("Hyprbars")
     else
         hd_warn "$(t "Hyprbars non recompilé (voir le journal) : hyprpm update" "Hyprbars not rebuilt (see the log): hyprpm update")"

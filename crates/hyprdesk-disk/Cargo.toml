@@ -1,0 +1,53 @@
+[package]
+name = "hyprdesk-disk"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "GPL-3.0-or-later"
+description = "HyprDisk, the disk usage analyzer of hyprdesk: rings, map, file types and largest files, for Linux"
+publish = false
+
+# Crate autonome : ni hyprdesk, ni Lua. La bibliothèque (parcours, lieux)
+# marche sans iced ; hyprdesk en prend le graphique (fonction « graphe ») pour
+# Réglages → Stockage → Occupation. Le binaire demande « ui ».
+[lib]
+name = "hyprdesk_disk"
+path = "src/lib.rs"
+doctest = false
+
+[[bin]]
+name = "hyprdesk-disk"
+path = "src/main.rs"
+required-features = ["ui"]
+
+[features]
+default = ["ui"]
+graphe = ["dep:iced"]
+ui = [
+    "graphe",
+    "dep:tokio",
+    "dep:trash",
+    "dep:zbus",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:hyprdesk-theme-client",
+]
+
+[dependencies]
+# Types de fichiers, tailles et textes : les mêmes que le Coup d'œil, les
+# Réglages et HyprFiles.
+hyprdesk-preview = { path = "../hyprdesk-preview" }
+hyprdesk-i18n = { path = "../hyprdesk-i18n" }
+hyprdesk-theme-client = { path = "../hyprdesk-theme-client", optional = true }
+libc = "0.2"
+iced = { version = "0.14", features = ["canvas", "tokio"], optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"], optional = true }
+trash = { version = "5.4", optional = true }
+zbus = { version = "5", default-features = false, features = ["tokio"], optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+# Tests : langue source figée (ils lisent des textes français).
+hyprdesk-i18n = { path = "../hyprdesk-i18n", features = ["fixed-lang"] }

@@ -61,6 +61,7 @@ const SOURCES: &[(&str, &str)] = &[
     ("remote", include_str!("plugins/remote.rs")),
     ("sound", include_str!("plugins/sound.rs")),
     ("storage", include_str!("plugins/storage.rs")),
+    ("terminal", include_str!("plugins/terminal.rs")),
     ("theme", include_str!("plugins/theme.rs")),
     ("users", include_str!("plugins/users.rs")),
     ("wallpaper", include_str!("plugins/wallpaper.rs")),

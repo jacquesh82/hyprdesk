@@ -51,9 +51,10 @@ pub fn theme_of(p: &Profile) -> crate::config::Theme {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Status {
-    /// Unité derrière display-manager.service (« gdm.service »), s'il y en a.
+    /// Gestionnaire de connexion qui part au démarrage, au nom que l'hôte lui
+    /// donne (« gdm.service », « gdm »), s'il y en a.
     pub dm: Option<String>,
-    /// Cette unité tourne en ce moment (sinon : au prochain démarrage).
+    /// Il tourne en ce moment (sinon : au prochain démarrage).
     pub dm_active: bool,
     pub greetd: bool,
     pub cage: bool,
@@ -105,28 +106,30 @@ impl Status {
 
     /// greetd tient (ou tiendra) l'écran de connexion.
     pub fn on_greetd(&self) -> bool {
-        self.dm.as_deref() == Some("greetd.service")
+        self.dm
+            .as_deref()
+            .is_some_and(|d| hyprdesk_hote::nom_court(d) == hyprdesk_hote::GREETD)
     }
 }
 
-/// Nom lisible d'une unité de gestionnaire de connexion.
+/// Nom lisible d'un gestionnaire de connexion.
 pub fn dm_label(unit: &str) -> String {
-    match unit.trim_end_matches(".service") {
+    match hyprdesk_hote::nom_court(unit) {
         "gdm" | "gdm3" => "GDM".into(),
         "sddm" => "SDDM".into(),
         "lightdm" => "LightDM".into(),
         "lxdm" => "LXDM".into(),
         "ly" => "Ly".into(),
         "greetd" => "greetd".into(),
+        CONSOLE => crate::i18n::tr("la connexion en console").into(),
         other => other.to_string(),
     }
 }
 
-fn is_active(unit: &str) -> bool {
-    Command::new("systemctl")
-        .args(["is-active", "--quiet", unit])
-        .status()
-        .is_ok_and(|s| s.success())
+fn is_active(dm: &str) -> bool {
+    hyprdesk_hote::hote()
+        .connexion()
+        .is_some_and(|c| c.actif(dm).réussit())
 }
 
 /// hyprdesk lancé, en suivant les liens.
@@ -165,7 +168,7 @@ pub fn status() -> Status {
         dm,
         greetd: crate::doctor::has("greetd"),
         cage: crate::doctor::has("cage"),
-        greeter_user: user_ids("greeter").is_some(),
+        greeter_user: greeter_account().is_some(),
         binary,
         binary_stale,
         ours: command.as_deref().is_some_and(is_ours),
@@ -403,7 +406,7 @@ pub fn cli(action: Option<&str>, arg: Option<&str>) -> Result<(), String> {
     }
     if !hyprdesk_helper::is_root() {
         return Err(crate::i18n::tr(
-            "à lancer en root (pkexec ou sudo) : l'action touche /etc et systemd.",
+            "à lancer en root (pkexec ou sudo) : l'action touche /etc et les services de la machine.",
         )
         .to_string());
     }

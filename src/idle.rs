@@ -175,7 +175,13 @@ pub fn conf(
         None,
     );
     rule(None, true, c.dpms, "true".into(), Some(dpms("enable")));
-    rule(video, false, c.suspend, "systemctl suspend".into(), None);
+    rule(
+        video,
+        false,
+        c.suspend,
+        crate::logind::commande(crate::logind::Énergie::Veille),
+        None,
+    );
     out
 }
 
@@ -466,7 +472,7 @@ mod tests {
              on-resume = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\n"
         ));
         assert_eq!(s.matches("on-resume = hyprctl").count(), 1, "{s}");
-        assert!(!s.contains("systemctl suspend"));
+        assert!(!s.contains(" power suspend"));
         let all = conf(
             &IdleCfg {
                 suspend: 1800,
@@ -479,7 +485,8 @@ mod tests {
         );
         assert!(all.contains(&format!(
             "timeout = 1800\n    condition_cmd = {video}\n    condition_retry = 5\n    \
-             on-timeout = systemctl suspend"
+             on-timeout = {}",
+            crate::logind::commande(crate::logind::Énergie::Veille)
         )));
         assert_eq!(all.matches("condition_cmd = ").count(), 4);
     }

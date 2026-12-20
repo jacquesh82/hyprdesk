@@ -8,6 +8,23 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **Panorama: Quick Look module** — previews every file selected in HyprFiles
+  or on the desktop, in the free zone of the side-by-side view, in the modules
+  band or as a widget of a layout. A single file is shown large, several as a
+  grid; tap a thumbnail to enlarge it (MLG-735).
+- **HyprDisk** — a disk usage analyzer, as an application of its own (command
+  `hyprdisk`, package `hyprdisk`, checked by default in the installer). Pick
+  your home folder, the system or a mounted volume, and see what takes up
+  space: as rings or as a map, by file type, by folder, and as a list of the
+  largest files, filtered by type with a click on the legend. The whole tree
+  is read once, by several threads and without a time limit, then kept in
+  memory: entering a folder or going back up no longer reads the disk again.
+  Sizes are the space taken on the disk, or the length of the files.
+  Folders and files go to the trash in two clicks, and the figures follow.
+  In the terminal, `hyprdisk --print` and `--json`.
+
 ### Changed
 
 - **Settings: everyday settings first** — in every pane, what is measured in
@@ -21,6 +38,546 @@ and this project adheres to
   with the flask. Search finds every setting, says which ones are advanced, and
   opens them without turning the advanced configuration on; Hyprland's own
   options are now searchable too (MLG-620).
+
+### Removed
+
+- **Panorama: layout picker** — swiping up from the bottom edge no longer
+  covers the screen with the layout tiles. The layout is set in Settings →
+  Panorama (MLG-736).
+
+### Fixed
+
+- **Panorama: System module scrolls smoothly** — in the side-by-side zone and
+  in the modules band, the curves of the System module now scroll
+  continuously, as on a System page, instead of jumping once per second. Its
+  readings are also taken when no page shows System.
+- **HyprTerm: Ctrl + click on a path works inside programs that take the
+  mouse** — in Claude Code's full-screen view, vim or htop, the click went to
+  the program and nothing opened. A path that exists, or a `file://` link, now
+  shows in HyprFiles there too; anything else still goes to the program.
+  `file://` links show in HyprFiles instead of opening the file (MLG-738).
+
+## [0.5.2] - 2026-12-18
+
+Every application now has a package of its own: the `hyprdesk` package holds
+the desktop alone, and HyprFiles, HyprTerm, HyprPerf, HyprStore, HyprNote and
+HyprCalc install with it or without it. HyprNote grows from a notepad into a
+text editor: tabs and windows, a file explorer and search, syntax colors,
+files of any size, column selection, LYRA and Lua plugins. HyprFiles gets a
+Get Info window in tabs and zoom; HyprTerm passes the keyboard to the pane
+under the mouse. Gentoo and NixOS get recipes, and the packages install on
+Debian 13, Ubuntu 24.04 and Fedora 43 again.
+
+### Added
+
+- **Gentoo and NixOS** — hyprdesk now has a recipe for each, which installs the
+  programs of the release. On Gentoo, with OpenRC or systemd,
+  `gui-apps/hyprdesk-bin` from `packaging/gentoo`, with Hyprland from
+  hyproverlay (MLG-696). On NixOS unstable, a flake in `packaging/nix` with
+  `programs.hyprdesk.enable` (MLG-697).
+- **HyprFiles: Get Info in tabs** — the Get Info window no longer repeats
+  the right-click actions; it is split into tabs. *General* gives a
+  folder's full size and file count, and the total of a multiple
+  selection. *Contents* shows size and number of items per type (images,
+  videos, sounds, documents, code, archives, other) for a folder or a
+  whole selection. *Access rights* shows owner and group by name, with
+  read/write/execute boxes for owner, group and others, applied on demand,
+  optionally to everything inside a folder (files keep their execute bit).
+  *Compression* sets Btrfs transparent compression per item (volume
+  default, zstd, lzo, zlib or none), can recompress existing data with
+  btrfs-progs, and creates an archive. *Backup* tells whether each item is
+  in the Hyprdesk backup, and through which folder, to add or remove it or
+  browse its versions. The window keeps its height from tab to tab; the
+  side inspector keeps its actions (MLG-732).
+- **HyprTerm: the keyboard follows the mouse between panes** — in a tab
+  split into panes, the pane the pointer enters takes the keyboard (accent
+  border) without a click, like kitty's `focus_follows_mouse`. Nothing moves
+  while a button is held (selection, divider, dragged pane or tab), nor
+  with a menu, a confirmation, the picker or the find bar being typed in.
+  On by default; Preferences → Behaviour, or
+  `hyprterm config set focus_follows_mouse false` (MLG-727).
+- **HyprNote editor context menu** — right-click in the editor for Undo,
+  Redo, Cut, Copy, Paste and Select all, with their shortcuts; entries
+  that can do nothing are greyed out. A right-click outside the selection
+  first moves the cursor there. Copy, cut and paste now go through the
+  application, so the keyboard and the menu do the same (MLG-728).
+- **Copy the path under the cursor in HyprNote** — “Copy JSON path” in JSON
+  and YAML documents (`$.store.book[1].title`, odd keys as `$['a b']`) and
+  “Copy XPath” in XML (`/catalog/book[2]/title`, `/@id` on an attribute),
+  also while the document is still being written (MLG-729).
+- **Auto format in HyprNote** — the context menu or `Ctrl + Shift + I`
+  re-indents a JSON or XML document, or the selection: key order, numbers,
+  strings, attributes and comments are kept as written, text-only XML
+  elements stay on one line and `xml:space="preserve"` is left alone. An
+  invalid document is not touched; the status bar says on which line it
+  breaks. One undo step (MLG-730).
+- **Column selection in HyprNote** — `Alt + drag`, or `Alt + Shift` and the
+  arrow keys, selects a rectangle across lines. Typing and pasting write on
+  every line (a multi-line clipboard is spread one line per line), Backspace
+  and Delete work on every line, copy and cut take the rectangle; writing
+  past the end of a short line pads it with spaces. Escape, a plain click
+  or an arrow key go back to the normal selection. The context menu shows
+  the gesture (MLG-731).
+- **HyprNote opens files of any size** — a file over 4 MiB, even larger
+  than memory, opens read-only instead of being refused. Only the lines on
+  screen are read, and an index is built in the background. Search runs over
+  the whole file, you can go to a line, and lines can be selected and copied
+  (up to 64 MiB). A single minified JSON line of gigabytes is shown in
+  colored pieces. The reader tells you when the file changes on disk and
+  reloads it where you were (MLG-711).
+- **HyprNote edits files of any size** — in a file over 4 MiB, Edit puts the
+  selected lines (or the lines on screen) into the editor; Done (Esc) gives
+  them back to the file, marked by an accent bar until saved. Changes stay in
+  memory over the file on disk, with Undo and Redo (Ctrl+Z, Ctrl+Shift+Z).
+  Ctrl+S writes a new copy next to the file, showing its progress, after
+  checking there is room for it, then swaps it in: a 2.5 GB log saves in
+  seconds. Leaving with changes still asks first (MLG-712).
+- **The Panorama's Notes tile opens HyprNote** — with no command set, the
+  tile starts a new note in HyprNote (a tab if HyprNote is already on that
+  workspace), with HyprNote's icon. A command you set still wins; clear it
+  to go back to HyprNote (MLG-726).
+- **HyprNote file explorer** — a built-in plugin, written with HyprFiles'
+  components: the notes pane gains a “Files” tab (`Ctrl + Shift + E`) with
+  a folder tree, the same file icons as HyprFiles and the desktop, and the
+  current file shown. Its root follows the current file, or stays where you
+  put it (↑, “Use as root”). A click opens a file in a tab; right-click to
+  create, rename (open tabs follow), move to the trash, copy the path or
+  show it in HyprFiles. Drag a file from the tree to another application,
+  and drop files on HyprNote to open them — dropping from HyprFiles did
+  nothing before. It can be turned off in the Plugins tab (MLG-720 to 722).
+  HyprFiles' icon lookup (design, then icon theme) now lives in
+  `hyprdesk-files`, shared by both (MLG-719).
+- **Explorer navigation in HyprNote** — back, forward, parent folder, home
+  folder and reload buttons head the Files tab, with tooltips, and greyed
+  out when they would do nothing; `Alt + ←/→/↑`, `Alt + Home` and `F5` do
+  the same when the pane has the focus (MLG-723).
+- **HyprFiles' search in HyprNote** — a third “Search” tab
+  (`Ctrl + Shift + H`) searches under the explorer's root with the same
+  query language as HyprFiles: words in names, `ext:`, `type:`, `path:`,
+  `content:`, `size:`, `modified:`, `OR`, `NOT`, quotes, secrets and
+  caches never searched. Results come as they are found; `content:` lists
+  the matching lines, and a click opens the file in a tab at that line, the
+  word selected. A folder found becomes the explorer's root. The query
+  language moved from HyprFiles to `hyprdesk-files`, shared by both
+  (MLG-724).
+
+- **Syntax colors in HyprNote** — JSON, YAML, XML, INI and TOML files (and
+  systemd units, `.desktop` files, `Cargo.lock`…) are colored as you type:
+  keys, strings, numbers, booleans, comments, tags and attributes, sections.
+  They open in a monospace font, and the `.md` / `.txt` button gives way to the
+  name of the format: a `config.yml` is never renamed `config.md` (MLG-707).
+- **Line numbers in HyprNote** — the “Line numbers” button shows them in a
+  margin, facing the first row of each line when it wraps; the cursor's line
+  stands out. The choice is kept (MLG-708, MLG-709).
+- **Wrap or not in HyprNote** — the “Wrap lines” button: off, long lines
+  scroll sideways (touchpad, Shift + wheel) and the view follows the cursor
+  (MLG-710).
+- **Ask LYRA in HyprNote** — the “LYRA” button opens a panel to talk with LYRA
+  about the open document, or its selection: summarize, explain, proofread,
+  translate, continue, or any question. A change LYRA makes comes back as a
+  suggestion, shown line by line, that you apply (one `Ctrl + Z` undoes it) or
+  discard; nothing is written behind your back. The question goes to the AI
+  service chosen for “HyprNote” in Settings → AI → Other AI services (LYRA by
+  default), or straight to LYRA without hyprdesk (MLG-715, MLG-716).
+- **Lua plugins in HyprNote** — like HyprTerm's: files in
+  `~/.config/hyprnote/plugins` on the `hn.*` API (read the document, describe a
+  panel, suggest changes, ask the AI), each with the permissions it shows; a
+  user plugin waits until it is turned on in the “Plugins” tab. “Ask LYRA” is
+  itself a plugin, written on that API (MLG-713, MLG-714).
+- **Zoom in HyprFiles** — `Ctrl` + wheel, `Ctrl` + `+` / `-` / `0`, or the
+  slider at the end of the status bar change the size of the icons in the grid
+  (32 to 192 px), and of the rows in the list and the columns; the selected
+  item stays in place, and a large enough list shows thumbnails. In the gallery
+  and Quick Look, the picture itself grows, up to 8 times, around the middle of
+  the view (MLG-699).
+- **Every application in the installer** — HyprFiles, HyprTerm, HyprPerf,
+  HyprStore, HyprNote and HyprCalc each have their own checkbox in the setup
+  assistant (a new “Applications” page) and their own option
+  (`--hyprterm` / `--no-hyprterm`…); `--no-apps` installs the desktop alone
+  (MLG-700).
+- **Resizable columns in HyprPerf** — in the Processes tab, drag the line
+  before a column to change its width (the name takes what is left);
+  double-click it to restore the default. The widths are kept in
+  `~/.config/hyprperf/colonnes.json`. A long name is now cut at the edge of its
+  column instead of running over the next ones (MLG-705).
+
+### Changed
+
+- **HyprNote tabs and windows** — a file opened while a HyprNote window is
+  on the current workspace becomes a tab in that window; on another
+  workspace it opens a new window. A file already open brings its window and
+  tab forward instead of opening twice. Tabs: `Ctrl + T`, `Ctrl + W`,
+  `Ctrl + Tab` / `Ctrl + Shift + Tab` (or `Ctrl + Page Down / Up`), the
+  “Tab” button of the notes list; each tab keeps its text, undo history and
+  search, and quitting asks about every tab with unsaved text (MLG-718). One
+  more window: `Ctrl + Shift + N`, the “Window” button, the launcher's
+  “New Window” action or `hyprnote --new-window` (MLG-717).
+- **HyprNote opens text files by default** — text (`.txt`, `.ini`), Markdown,
+  YAML, JSON, XML, TOML, CSV, TSV and log files open in HyprNote, which now
+  declares them all. The installer makes it their default editor only where
+  none was chosen: an editor set in a `mimeapps.list` (yours or the
+  administrator's) stays, and is named in the summary. Before, the
+  application that opened text and Markdown files stayed in every case.
+  Uninstalling hyprdesk removes these defaults (MLG-706).
+- **One package per application** — the `hyprdesk` package (deb, rpm, Arch) now
+  holds the desktop alone. The applications come as `hyprfiles`, `hyprterm`,
+  `hyprperf`, `hyprstore`, `hyprnote` and `hyprcalc`, which also install without
+  the desktop; `hyprdesk-apps` is gone, replaced by the last two. **When
+  updating by hand, install the packages of the applications you use along with
+  `hyprdesk`**: updating `hyprdesk` alone removes HyprFiles, HyprTerm, HyprPerf
+  and HyprStore (MLG-700).
+- **Packages tested one by one before a release** — on Debian, Ubuntu, Fedora,
+  Arch and openSUSE, each package is installed alone on a bare system, checked
+  and removed, then all of them together; a failure stops the release
+  (MLG-700).
+- **Applications on openSUSE** — their rpm packages ask for libraries rather
+  than Fedora package names, and install there too (MLG-700).
+
+### Fixed
+
+- **Packages refused on Fedora 43, Debian 13 and Ubuntu 24.04** — the release
+  packages asked for glibc 2.43; they are now built on Debian 13 and ask for
+  2.39. Hyprland 0.57 is still needed (MLG-691).
+
+- **Copy and drag between any applications** — files copied in HyprFiles (or
+  with “Copy file” on the desktop) now paste into Flatpak applications, which
+  get access to them through the document portal, and Nautilus and Dolphin
+  know whether they were cut or copied. Cut files from Dolphin move instead of
+  being copied, and files dropped or pasted from a sandbox arrive with a path
+  that opens. Files copied in a Qt application paste as paths in HyprTerm and
+  in text fields, text dragged from any application onto HyprTerm is typed
+  at the prompt, and old X11 applications find a text type they know. An
+  application that stops answering no longer freezes the window you paste
+  into (MLG-643).
+- **Lock screen frozen after suspend** — when the NVIDIA driver lost work on
+  waking, the lock screen could freeze and leave no way back into the session.
+  It is now replaced within about ten seconds by one drawn without the graphics
+  card; the session stays locked throughout (MLG-698).
+
+- **JSON in HyprNote shown without colors** — three causes. A backup copy
+  such as `credentials.json.avant-cle` opened as plain text: an unknown
+  suffix now lets the extension before it speak (`.bak`, `~`, `.j2`…). Keys
+  took the theme's accent, which a warm theme makes almost the color of the
+  text: syntax colors now come from the theme's terminal colors, as in
+  HyprTerm (blue keys, green strings, magenta numbers). And a theme change
+  left the open note in the old colors (MLG-725).
+
+- **Panorama pages without overlapping panes** — a page saved with one pane on
+  top of another (the clock over a full-screen weather pane) is separated when
+  read: the larger pane shrinks to the biggest part the other leaves free (the
+  weather keeps the right of the screen). In Settings → Panorama → Pages, the
+  position and size sliders stop at the edge of the neighbouring panes, so a
+  pane can no longer be pushed over another (MLG-615).
+- **Packages installed from an up-to-date list** — the setup installed
+  packages from the list of the last update: weeks old, it named versions the
+  mirrors no longer had, and every optional dependency failed (“failed
+  retrieving file”). The list is now refreshed once, before the first package
+  installed; on Arch, which does not support partial upgrades, that means a
+  full `pacman -Syu`, as the assistant says (MLG-704).
+- **The setup hands the polkit agent to hyprdesk** — polkit accepts one agent
+  per session, and another one (polkit-kde, hyprpolkitagent…) left the hyprdesk
+  one waiting: the report only said “held by”. A new “Polkit agent” step finds
+  what starts the other agent — a line of `hyprland.lua` or of a file it loads
+  (such as `ui/startup.lua`), an enabled `--user` service — turns it off, stops
+  the running one and checks that the hyprdesk agent took over; uninstalling
+  puts it all back. `--keep-polkit-agent` keeps the other agent, and
+  `hyprdesk polkit-take --dry-run` tells what would change (MLG-703).
+- **`Ctrl` + digits in HyprFiles on a French keyboard** — `Ctrl` + `1` to `5`
+  did nothing unless Shift was held; the digit row and the numeric keypad now
+  work (MLG-699).
+- **File names in the HyprFiles grid** — long names were cut at both ends; they
+  are now shortened to the width of their cell and keep their ending (MLG-699).
+- **Login screen on small screens** — from 640×480 up, the name, the password
+  and the messages are always visible, whatever the place of the form and the
+  text size. The clock shrinks, then gives way, along with the logo; the power
+  buttons move under the form instead of sliding beneath it. At 640×480 the
+  password field used to fall outside the form (MLG-702).
+
+## [0.5.1] - 2026-12-17
+
+A maintenance release. The 0.5.0 packages did not start on Arch and Fedora
+unless an old library was there; these do. Full desktop mode now installs on
+OpenRC, the login screen also works where greetd uses another account than
+Arch does, and the desktop recovers by itself when the NVIDIA driver does not
+come back from suspend.
+
+### Added
+
+- **Full desktop mode on OpenRC** — `install.sh`, `uninstall.sh` (with
+  `--restore`) and `packaging/greeter` set up the hyprdesk login screen and
+  give the previous login manager back there too. A greetd that runs another
+  greeter is no longer mistaken for the hyprdesk screen, and cage is no longer
+  required next to Hyprland (MLG-656).
+- **File index capped without systemd** — with elogind, the index daemon now
+  enters a group of its own in the session and gets the same processor and
+  memory caps as under systemd, as soon as HyprPerf groups are active (MLG-688).
+- **Warning about consoles that log in by themselves** — when a console opens a
+  session and starts Hyprland on its own, the installer says so and names the
+  file to change: it would start alongside the hyprdesk login screen (MLG-689).
+
+### Changed
+
+- **Login screen: refusals in plain words** — “Password rejected, try again.”
+  instead of `pam_authenticate: AUTH_ERR`; an expired password or a closed
+  account is told too (MLG-689).
+
+### Fixed
+
+- **Package that did not start on Arch and Fedora** — the published packages
+  asked for `libcrypt.so.1`, which these distributions no longer ship by
+  default: hyprdesk stopped with “cannot open shared object file”. The library
+  is now looked up when a password is changed, whatever its version (MLG-690).
+- **Login screen refused on Debian and Gentoo** — hyprdesk only knew the
+  `greeter` account of Arch, and said a piece was missing. It now uses the one
+  the greetd package created, `greetd` or `_greetd` included (MLG-689).
+- **Desktop frozen after suspend** — when the NVIDIA driver lost work on
+  waking, the daemon waited for it forever: the bar, the dock and the Panorama
+  stayed frozen, and `hyprdesk restart` did nothing. hyprdesk now notices
+  within about ten seconds and restarts by itself, and a requested stop or
+  restart always completes (MLG-687).
+
+## [0.5.0] - 2026-12-16
+
+hyprdesk 0.5 runs without systemd: one startup line, `hyprdesk start`, serves
+every init system, and the whole desktop, login screen and resource groups
+included, has been tried on OpenRC (Artix). Two applications join it:
+HyprNote, a notepad for plain text and Markdown, and HyprCalc, a scientific
+calculator with graphs. In full desktop, windows can behave the Windows 11 or
+the macOS way, with matching title bars and snapping by keyboard or mouse.
+HyprTerm gains profiles, preferences, plugins and images, HyprFiles behavior
+profiles and video thumbnails, the Panorama a YouTube module, and LYRA can
+drive the whole desktop.
+
+### Added
+
+- **HyprNote and HyprCalc** — two new applications, each with its own
+  repository. [HyprNote](https://github.com/jacquesh82/hyprnote) is a notepad
+  for plain text and Markdown, whose notes are ordinary files.
+  [HyprCalc](https://github.com/jacquesh82/hyprcalc) is a standard, scientific
+  and graphing calculator, also usable from the terminal. The
+  installer offers both, checked by default (`--no-note-calc` leaves them
+  out); releases ship them as a separate `hyprdesk-apps` package. Your default
+  application for text and Markdown files is kept (MLG-677, MLG-678, MLG-679,
+  MLG-681, MLG-682, MLG-683).
+- **HyprFiles behavior profiles** — Settings → Behavior sets HyprFiles up the
+  hyprdesk, macOS or Windows 11 way in one click: shortcuts, default view and
+  place of the path bar. Your own changes are kept for each profile, and
+  “Restore this profile” brings its presets back. Existing settings stay as
+  they are. In Open and Save dialogs, Enter now always confirms, even with
+  the Finder shortcuts (MLG-647).
+- **HyprFiles follows the desktop** — the “Same as the desktop” behavior takes
+  the window profile chosen in hyprdesk (Settings → Windows → Style) and
+  changes with it, in windows already open. New installs start with it;
+  existing ones keep their profile until you choose it (MLG-648).
+- **HyprTerm: profiles, preferences and a command palette** — `Ctrl + ,`
+  opens a Preferences window for behavior, profiles (font, colors, cursor,
+  program, starting folder), shortcuts, plugins and passwords; changes apply
+  at once to open windows. `Ctrl + Shift + P` searches every command,
+  `Ctrl + Shift + O` opens a tab or a pane with a profile. hyprdesk gets a
+  Settings → Terminal page with the essentials, and `hyprterm config` does it
+  all from a script (MLG-453, MLG-454).
+- **HyprTerm plugins** — search in the history (`Ctrl + Shift + F`), an alert
+  when a long command ends in a terminal you are not looking at, SSH hosts,
+  containers, and copying commit ids, IP addresses or colors with a click.
+  Write your own in Lua, sandboxed, with permissions you grant one by one
+  (MLG-453).
+- **GNU Screen sessions in HyprTerm** — `Ctrl + Shift + G` lists them: Enter
+  resumes one in a tab, Shift + Enter in a pane, or start a new one (MLG-642).
+- **Passwords in HyprTerm** — when `sudo` or `ssh` asks for one,
+  `Ctrl + Shift + K` fills it in from the session keyring. HyprTerm refuses
+  when nothing is asking, so it is never shown on screen (MLG-447).
+- **Images and larger text in HyprTerm** — the kitty graphics protocol, with
+  animations (`kitten icat`, `yazi`, `timg`), and text sizing (OSC 66)
+  (MLG-455).
+- **Drive HyprTerm from a script** — `hyprterm @` lists, opens, reads and
+  types in terminals. It is off until you allow it in Preferences → Behavior,
+  with a password if you want one (MLG-455).
+- **LYRA knows the whole desktop** — it can now arrange windows, take
+  screenshots, manage notifications, themes, backups and the Panorama, go
+  back in the configuration history, find files, and set up HyprTerm. Reading
+  or typing in a terminal and anything that replaces settings always asks you
+  first. Needs the matching version of mindlog.hyprland_tools (MLG-644).
+- **Window styles: Hyprland, Windows 11 or macOS** — Settings → Windows →
+  Style picks how windows behave, with presets for what brings a window to
+  the front, what the first click does, title bars, edges and snapping. The
+  Windows 11 and macOS profiles open every workspace in full desktop; with
+  the Hyprland profile, a workspace in full desktop now behaves the
+  Windows 11 way by default (macOS and your previous settings, “My
+  settings”, are one click away). Tiled workspaces are never touched, nor are
+  the bar, dock, theme and wallpaper. Each style keeps your changes, and
+  Restore gives its presets back (MLG-631).
+- **Title bars that match the window style** — in full desktop, Windows 11
+  puts the title on the left and minimize, maximize, close on the right;
+  macOS puts red, yellow and green dots on the left, with a centered title.
+  A double click on the title bar maximizes. A list in Settings → Windows →
+  Style turns the bar off for applications that draw their own. New windows
+  leave room for their title bar (MLG-632).
+- **Snap windows with the keyboard** — in full desktop, the arrow keys send
+  a window to a half, a quarter, maximized, and back to its previous size:
+  Super + arrows with the Windows 11 style, Ctrl + Super + arrows with macOS.
+  On a tiled workspace the same keys move to the next window, or swap with
+  it. Each style also brings its own keys (Alt + Tab, Alt + F4; or Super + W,
+  Super + H), only where your Hyprland configuration has nothing: the others
+  are listed in the Style tab with a Take button. With Windows 11, the window
+  switcher also shows minimized windows. New commands: `hyprdesk window snap
+  <left|right|up|down|restore>` and `hyprdesk window hide` (MLG-633).
+- **Snap windows with the mouse** — in full desktop, drag a window by its
+  title bar to the left or right edge for a half, to a corner for a quarter,
+  to the top to maximize it: the area lights up before you let go. Drag it
+  away and it takes its previous size back, title bar under the pointer. It
+  needs the Hyprbars built by hyprdesk, which rebuilds it once by itself;
+  the window edges option in the Style tab turns it off (MLG-634).
+- **YouTube module in the Panorama** — follows one channel: views gained,
+  pace of each video, engagement, publishing rhythm, and every video
+  compared with the median of its format (videos and Shorts apart), with a
+  list sorted by date, views, pace or engagement. It works without an
+  account, from the channel's public feed (15 latest videos); an optional
+  YouTube Data v3 key, entered in Settings → Plugins → Modules → YouTube,
+  adds subscribers, channel views, comments, the 50 latest videos and the
+  next milestone. Gains are computed from readings kept on the computer
+  (MLG-619).
+- **The installer offers the programs of the Network, Bluetooth and power
+  widgets** — one question, checked by default, in both setup assistants
+  (`--widget-deps`, `--no-widget-deps`). It installs NetworkManager, BlueZ,
+  power-profiles-daemon and brightnessctl, then starts their services, with
+  systemd or OpenRC. NetworkManager is left out when another program already
+  runs the network. The deb and rpm packages now recommend these programs
+  instead of suggesting them; on Arch, where `bluez` was missing from the
+  optional dependencies, the package prints the command (MLG-645).
+- **`hyprdesk power <suspend|hibernate|reboot|poweroff>`** — asks logind, or
+  elogind, over D-Bus. The Panorama shortcuts, the Stream Deck keys, the
+  Session widget and the idle settings now use it; commands already saved as
+  `systemctl suspend` keep working (MLG-625).
+- **`hyprdesk start`: hyprdesk supervises itself** — one startup line for
+  every init system. It restarts the daemon after a crash and runs wayvnc, so
+  restarting the daemon no longer cuts a VNC connection. `hyprdesk restart`
+  restarts the daemon, `hyprdesk logs [-f]` shows its log (MLG-626).
+
+### Changed
+
+- **HyprFiles: double-clicking an image or a video opens its default
+  application again** — Quick Look took its place (MLG-595), so *Always use
+  for this file type* seemed to do nothing. The setting is gone; Space still
+  opens Quick Look (MLG-641).
+- HyprFiles: the menu of a file lists its default application first, in bold,
+  as does *Open with…* (MLG-641).
+- **hyprdesk starts without systemd** — the installer writes one line,
+  `hl.exec_cmd("<path>/hyprdesk start")`, and replaces the one of earlier
+  versions. The user services of hyprdesk, its portal and LYRA's tool server
+  are no longer needed: D-Bus starts the portal, hyprdesk runs the tool server.
+  A startup line you wrote yourself keeps working: `hyprdesk.service` stays for
+  one version and runs `hyprdesk start`. The log is now `hyprdesk logs`
+  (MLG-627).
+- **hyprdesk runs on OpenRC** (tried on Artix, with elogind) — printer
+  discovery, remote control and the firewall state use `rc-service` and
+  `rc-update` there, the date page reads the time zone itself, and `hyprdesk
+  doctor` gains a “Host system” section (MLG-628).
+- **hyprdesk login screen on OpenRC** (tried on Artix) — Settings → Login
+  screen installs it, switches to it and goes back, to the previous login
+  manager or to the console login. The session opens with a D-Bus session bus
+  even where the system starts none. cage is only installed when Hyprland is
+  missing, and Hyprland's news window no longer opens on the login screen
+  (MLG-655).
+- **GPU driver kept for boot on OpenRC** — the `gpu` widget can keep its choice
+  for the next boots there too: hyprdesk installs `/etc/init.d/hyprdesk-gpu`,
+  which runs before the login screen (MLG-654).
+- **HyprPerf: groups and rules without systemd** — where systemd does not run,
+  HyprPerf manages cgroups v2 itself: one group per application, caps, freeze,
+  stop, presets, rules, foreground boost and memory guard. `hyprdesk-helper
+  cgroup delegate` hands the user the cgroup of their own elogind session;
+  polkit allows it without a password for the active session, so accounts
+  without administrator rights have groups too. Groups are kept in
+  `~/.config/hyprperf/groupes`. With systemd, its user manager still does the
+  work, since it owns that tree.
+- **Automatic backups are launched by hyprdesk**, not by a systemd timer: a
+  missed one is caught up when the session opens. The timer and the wayvnc
+  unit of earlier versions are taken over, then removed (MLG-626).
+- **No more `busctl`, `systemd-inhibit` or `systemctl suspend`** — hyprdesk
+  talks to D-Bus and logind itself, a first step towards running without
+  systemd. The lid and video inhibitors are taken again when logind restarts
+  (MLG-624, MLG-625).
+- **Settings: everyday settings first in Bar, Launcher, Theme and Backup** —
+  fine-tuning (bar shape, margins, layer and colours, launcher dimensions,
+  per-surface material and opacity, backup exclusions and retention) now
+  belongs to the advanced settings, folded at the bottom of each page. In the
+  basic configuration, the foot of a pane names what it hides and shows it in
+  one click (MLG-620).
+- **HyprFiles talks to the keyring directly** — passwords of remembered network
+  connections no longer go through `secret-tool` (package `libsecret`):
+  HyprFiles speaks to the Secret Service itself, over an encrypted session.
+  Passwords already saved are found as before, and a locked keyring now leaves
+  two minutes to answer its prompt (MLG-447).
+
+### Fixed
+
+- **HyprFiles shows a picture from each video instead of a generic icon** — in
+  the Icons and Gallery views, as it already did for images. Needs
+  `ffmpegthumbnailer` or `ffmpeg` (MLG-686).
+- **HyprFiles: videos and large animated images no longer flicker in Quick
+  Look** — each image reached the graphics card one or two frames late and
+  left a blank in the meantime (MLG-640).
+- HyprFiles: *Always use for this file type* also applies when hyprdesk had
+  already set another application for that type (MLG-641).
+- **HyprFiles gives back the memory of a preview you closed** — closing Quick
+  Look or Get Info kept the preview loaded, up to 384 MiB for an animated
+  image, and kept redrawing the window at the pace of the animation. A long
+  animation is now also kept within 192 MiB by showing it smaller, instead
+  of being cut short (MLG-636).
+- The colour of the media widget no longer decodes every cover again at each
+  reading when two players are open (MLG-637).
+- A wallpaper that cannot be read is tried, and reported, once until the file
+  changes, instead of again at each workspace change (MLG-638).
+- Switching windows could leave the keyboard with the previous window: the
+  switcher now waits until its card has closed (MLG-633).
+- The first window opened on an empty full desktop, for instance a terminal
+  from a Hyprland shortcut, now gets the keyboard (MLG-633).
+- `hyprdesk quit` in full desktop gives back Hyprland's focus options and
+  unloads the title bars; toggling full desktop quickly, or restarting after
+  a crash, no longer leaves windows without their title bar (MLG-632).
+- A maximized window is no longer remembered as a place you chose (MLG-633).
+- `hyprdesk preview` no longer loads the title bars into the running Hyprland
+  session, where they stayed on every window (MLG-685).
+- **The password window takes the keyboard as soon as it opens** — its field
+  was focused before it existed, so a click was needed first (MLG-628).
+- **HyprPerf no longer offers to end a group that holds the session** — “End
+  the application” on the background group of Hyprland would have closed
+  everything (MLG-628).
+- **No more warnings in the bar on a first start** — the Network, Bluetooth
+  and Battery widgets hide when NetworkManager, bluetoothctl or
+  power-profiles-daemon is absent, instead of reporting an error; on Debian
+  and Ubuntu, Night light, Capture and On-screen keyboard did it too. Plugins
+  get `hd.has("program")`. The starting desktop now offers HyprTerm and
+  HyprPerf, which come with hyprdesk, instead of kitty and htop. bsdtar, 7z,
+  lspci, openssl and pactl join the optional dependencies (MLG-635).
+- **HyprFiles, HyprTerm: pasting works again after a window is closed** —
+  once the first window of the application was closed, nothing could be
+  pasted into the search field, the address bar or any other field until it
+  was restarted: Hyprland sent the clipboard to the drag-and-drop connection
+  instead. In HyprFiles, Ctrl+L or Ctrl+F followed by Ctrl+V without
+  releasing Ctrl now pastes into the field, not into the folder (MLG-621).
+- **Hyprbars comes back on its own after a Hyprland update** — a Hyprland
+  package rebuilt under the same version number (0.57.2-2 → 0.57.2-3)
+  refused the title bars plugin (“Version mismatch”), while `update.sh`
+  reported it up to date. hyprdesk now builds the plugin itself, without root
+  or `hyprpm`, as soon as Hyprland's headers change, and keeps one copy per
+  Hyprland ABI; `update.sh` compares the ABI too (MLG-622).
+- **Full desktop: a launched program comes to the front** — its window takes
+  the focus and the pointer moves onto it, instead of staying on the icon and
+  giving the keyboard back to the window below. An application that was
+  already open brings its window back the same way. `cursor:no_warps` is
+  respected (MLG-623).
+- **HyprFiles comes to the front when asked for again** — opening a folder
+  from the desktop, the dock or another application while HyprFiles was
+  already open added a tab to a window left behind the others, without the
+  keyboard. Its window now comes to the front with the focus and the pointer
+  on it (`cursor:no_warps` is respected) (MLG-623).
+- **Bar: the urgent-window diamond shows up** — Hyprland announces an urgent
+  window without the `0x` of its address, which never matched a known window
+  (MLG-623).
+- **Memory no longer fills up while the screens are off** — hyprdesk kept
+  drawing on screens turned off and rebuilt its image buffers about once a
+  second, until the system killed it. Nothing is drawn on a screen that is
+  off; everything is redrawn when it comes back (MLG-630).
 
 ## [0.4.0] - 2026-12-15
 

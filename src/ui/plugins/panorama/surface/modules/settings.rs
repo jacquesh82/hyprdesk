@@ -248,6 +248,7 @@ impl App {
             "meteo" => self.panorama_meteo_refresh(),
             // Flux changés : `panorama_news_tick` voit la différence.
             "news" => self.panorama_news_tick(),
+            "youtube" => self.panorama_youtube_tick(),
             _ => Task::none(),
         }
     }
@@ -275,11 +276,9 @@ impl App {
         slot: Option<usize>,
     ) -> Task<Msg> {
         self.panorama.last_press = Some(Instant::now());
-        // Une chose à la fois sur l'écran : le volet des notifications et le
-        // choix de la disposition se referment, la zone d'accueil quitte son
-        // édition.
+        // Une chose à la fois sur l'écran : le volet des notifications se referme,
+        // la zone d'accueil quitte son édition.
         self.panorama.notifs = None;
-        self.panorama.picker = None;
         if let Some(sp) = self.panorama.split.as_mut() {
             sp.editing = None;
         }
@@ -776,8 +775,7 @@ mod tests {
             "au repos, le Panorama n'écoute pas"
         );
         let _ = app.panorama_update(PMsg::Notifs(Some(screen.clone())));
-        let _ = app.panorama_update(PMsg::Cross(screen.clone(), 1));
-        assert!(app.panorama.picker.is_some());
+        assert!(app.panorama.notifs.is_some());
         open(&mut app, &screen, "meteo");
         let sheet = app
             .panorama
@@ -786,7 +784,7 @@ mod tests {
             .map(|(s, m)| (s.as_str(), m.as_str()));
         assert_eq!(sheet, Some((PREVIEW, "meteo")));
         assert!(
-            app.panorama.picker.is_none() && app.panorama.notifs.is_none(),
+            app.panorama.notifs.is_none(),
             "une chose à la fois à l'écran"
         );
         assert_eq!(app.panorama.module_sheet_keyboard, Some(win));
@@ -794,7 +792,7 @@ mod tests {
         // Depuis une heure : la veille attendrait, sans le panneau.
         app.panorama.last_press = Some(Instant::now() - Duration::from_secs(3600));
         assert!(!app.panorama_asleep());
-        let _ = app.panorama_update(PMsg::Cross(screen.clone(), -1));
+        let _ = app.panorama_update(PMsg::Dismiss(screen.clone()));
         assert!(app.panorama.module_sheet.is_none(), "le bord haut referme");
         assert_eq!(
             app.panorama.module_sheet_keyboard, None,

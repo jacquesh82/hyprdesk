@@ -1429,11 +1429,15 @@ fn run_action<'a, P, C>(
 
                 if let Some(window) = window_manager.remove(id) {
                     if clipboard.window_id() == Some(window.raw.id()) {
-                        *clipboard = window_manager
+                        // hyprdesk (MLG-621) : la connexion passe à une
+                        // autre fenêtre au lieu d'être refaite.
+                        match window_manager
                             .first()
                             .map(|window| window.raw.clone())
-                            .map(Clipboard::connect)
-                            .unwrap_or_else(Clipboard::unconnected);
+                        {
+                            Some(next) => clipboard.reattach(next),
+                            None => *clipboard = Clipboard::unconnected(),
+                        }
                     }
 
                     events.push((

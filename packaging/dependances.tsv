@@ -9,6 +9,11 @@
 # .SRCINFO (depends, optdepends), packaging/nfpm.yaml.in (deb, rpm et
 # archlinux : depends, recommends, suggests).
 #
+# Une fonction qui commence par « HyprFiles : » ou « HyprTerm : » n'appartient
+# qu'à cette application : son paquet la suggère, pas celui de hyprdesk
+# (MLG-700). scripts/package.sh suggère aussi à hyprfiles les lignes « Coup
+# d'œil : », qu'il partage avec le bureau.
+#
 # Une ligne par dépendance, neuf colonnes séparées par une tabulation :
 #   nom       le nom que montre doctor (sans sonde : celui du paquet)
 #   rôle      requis : sans elle hyprdesk ne marche pas (contrôles préalables) ;
@@ -32,6 +37,7 @@ hyprctl	requis	prog:hyprctl	hyprland	hyprland	hyprland	hyprland	Hyprland : fenê
 wpctl	facultatif	prog:wpctl	wireplumber	wireplumber	wireplumber	wireplumber	Son : volume, sorties et entrées	Sound: volume, outputs and inputs
 nmcli	facultatif	prog:nmcli	networkmanager	network-manager	NetworkManager	NetworkManager	Réseau : Wi-Fi, Ethernet, VPN	Network: Wi-Fi, Ethernet, VPN
 bluetoothctl	facultatif	prog:bluetoothctl	bluez-utils	bluez	bluez	bluez	Bluetooth	Bluetooth
+bluetoothd	facultatif	fichier:/usr/lib/bluetooth/bluetoothd,/usr/libexec/bluetooth/bluetoothd	bluez	bluez	bluez	bluez	Bluetooth : service des appareils (BlueZ)	Bluetooth: device service (BlueZ)
 powerprofilesctl	facultatif	prog:powerprofilesctl	power-profiles-daemon	power-profiles-daemon	power-profiles-daemon	power-profiles-daemon	Profils d'énergie	Power profiles
 hypridle	facultatif	prog:hypridle	hypridle	hypridle	hypridle	hypridle	Veille et verrouillage automatique	Idle and automatic locking
 checkupdates	facultatif	prog:checkupdates	pacman-contrib	-	-	-	Mises à jour en attente (Arch)	Pending updates (Arch)
@@ -40,7 +46,7 @@ brightnessctl	facultatif	prog:brightnessctl	brightnessctl	brightnessctl	brightne
 wayvnc	facultatif	prog:wayvnc	wayvnc	wayvnc	wayvnc	wayvnc	Bureau à distance par VNC (Réglages → Bureau à distance)	Remote desktop by VNC (Settings → Remote desktop)
 rustdesk	facultatif	prog:rustdesk	rustdesk	-	-	-	Bureau à distance par RustDesk (Réglages → Bureau à distance)	Remote desktop by RustDesk (Settings → Remote desktop)
 polkit-agent-helper-1	facultatif	fichier:/usr/lib/polkit-1/polkit-agent-helper-1,/usr/libexec/polkit-agent-helper-1,/usr/lib/polkit-agent-helper-1	polkit	polkitd	polkit	polkit	Authentification administrateur (agent polkit)	Administrator authentication (polkit agent)
-pkexec	facultatif	prog:pkexec	polkit	pkexec	polkit	polkit	Mises à jour et assistant d'installation : autorisation administrateur (pkexec)	Updates and install assistant: administrator authorization (pkexec)
+pkexec	facultatif	prog:pkexec	polkit	pkexec	polkit	polkit	Mises à jour, assistant d'installation, groupes de HyprPerf sans systemd : autorisation (pkexec)	Updates, install assistant, HyprPerf groups without systemd: authorization (pkexec)
 xdg-mime	facultatif	prog:xdg-mime	xdg-utils	xdg-utils	xdg-utils	xdg-utils	Ouverture des fichiers hors de hyprdesk (xdg-open)	Opening files outside hyprdesk (xdg-open)
 xdg-desktop-portal-hyprland	facultatif	fichier:/usr/share/xdg-desktop-portal/portals/hyprland.portal	xdg-desktop-portal-hyprland	xdg-desktop-portal-hyprland	xdg-desktop-portal-hyprland	xdg-desktop-portal-hyprland	Partage d'écran par les applications	Screen sharing by applications
 xdg-desktop-portal	facultatif	fichier:/usr/lib/xdg-desktop-portal,/usr/libexec/xdg-desktop-portal	xdg-desktop-portal	xdg-desktop-portal	xdg-desktop-portal	xdg-desktop-portal	Dialogue de fichiers unique pour toutes les applications (portail)	Single file dialog for all applications (portal)
@@ -89,7 +95,13 @@ scanimage	facultatif	prog:scanimage	sane	sane-utils	sane-backends	sane-backends	
 sane-airscan	suggéré	-	sane-airscan	sane-airscan	sane-airscan	sane-airscan	Scanners réseau sans pilote (eSCL, WSD)	Driverless network scanners (eSCL, WSD)
 pacman	facultatif	prog:pacman	pacman	-	-	-	Menu de l'application : version et paquet de l'application active	Application menu: version and package of the active application
 rfkill	facultatif	prog:rfkill	util-linux	rfkill	util-linux	util-linux	Mode avion	Airplane mode
+bsdtar	facultatif	prog:bsdtar	libarchive	libarchive-tools	bsdtar	bsdtar	Import de packs d'icônes ; HyprFiles : ouvrir et créer des archives	Icon pack import; HyprFiles: open and create archives
+7z	facultatif	prog:7z,7za,7zz	7zip	7zip	7zip	7zip	HyprFiles : archives 7z et RAR	HyprFiles: 7z and RAR archives
+lspci	facultatif	prog:lspci	pciutils	pciutils	pciutils	pciutils	Cartes graphiques : nom du modèle	Graphics cards: model name
+openssl	facultatif	prog:openssl	openssl	openssl	openssl	openssl	Bureau à distance par VNC : connexion chiffrée	Remote desktop over VNC: encrypted connection
+pactl	facultatif	prog:pactl	libpulse	pulseaudio-utils	pulseaudio-utils	pulseaudio-utils	Son : volume suivi en direct (sinon relu toutes les 2 s)	Sound: volume followed live (otherwise read every 2 s)
 wayle	facultatif	prog:wayle	wayle	-	-	-	Notifications par wayle (sans lui, hyprdesk les affiche)	Notifications by wayle (without it, hyprdesk shows them)
+python-gobject	suggéré	-	python-gobject	-	-	-	Profils d'énergie : powerprofilesctl (Arch ; ailleurs, son paquet l'entraîne)	Power profiles: powerprofilesctl (Arch; elsewhere its package pulls it in)
 nm-connection-editor	suggéré	-	nm-connection-editor	network-manager-gnome	nm-connection-editor	NetworkManager-connection-editor	Réglages réseau avancés	Advanced network settings
 blueman	suggéré	-	blueman	blueman	blueman	blueman	Réglages Bluetooth avancés	Advanced Bluetooth settings
 pavucontrol	suggéré	-	pavucontrol	pavucontrol	pavucontrol	pavucontrol	Réglages du son avancés	Advanced sound settings
@@ -103,3 +115,4 @@ gvfs-nfs	suggéré	-	gvfs-nfs	gvfs-backends	gvfs-nfs	gvfs-backends	HyprFiles : g
 gvfs-dnssd	suggéré	-	gvfs-dnssd	gvfs-backends	gvfs	gvfs-backends	HyprFiles : greffon WebDAV (découverte DNS-SD)	HyprFiles WebDAV plugin (DNS-SD discovery)
 sshfs	suggéré	-	sshfs	sshfs	fuse-sshfs	sshfs	HyprFiles : greffon SSHFS	HyprFiles SSHFS plugin
 mesa-vulkan-drivers	suggéré	-	-	mesa-vulkan-drivers	mesa-vulkan-drivers	-	Pilote Vulkan de Mesa (rendu de l'interface)	Mesa Vulkan driver (interface rendering)
+elogind	suggéré	-	elogind	default-logind|logind	-	-	Session, veille et groupes de HyprPerf sans systemd (elogind)	Session, power and HyprPerf groups without systemd (elogind)

@@ -1951,9 +1951,19 @@ pub struct General {
     /// Fenêtres ouvertes depuis le bureau resté affiché : flottantes et centrées,
     /// le bureau autour d'elles.
     pub float_launched: bool,
-    /// Focus en plein bureau : au clic ou en suivant la souris.
+    /// Profil de fenêtres : mosaïque, ou plein bureau d'office (MLG-631).
+    pub window_profile: crate::window_profile::Profile,
+    /// Style du plein bureau sous le profil Hyprland.
+    pub full_desktop_style: crate::window_profile::Style,
+    /// Réglages de chaque style, retouches comprises.
+    pub desktop_styles: crate::window_profile::Styles,
+    /// Focus en plein bureau, style « Mes réglages » ; en vigueur :
+    /// `window_profile::prefs`.
     pub desktop_focus: DesktopFocus,
-    /// Barres de titre Hyprbars (plugin de Hyprland) en plein bureau seulement.
+    /// Classes d'applications sans barre de titre (elles dessinent la leur).
+    pub hyprbars_exclude: Vec<String>,
+    /// Barres de titre Hyprbars (plugin de Hyprland) en plein bureau seulement,
+    /// style « Mes réglages » ; en vigueur : `window_profile::prefs`.
     pub hyprbars: bool,
     /// Chemin de `hyprbars.so` ; vide : cherché aux emplacements connus.
     pub hyprbars_path: String,
@@ -2140,6 +2150,7 @@ impl Default for General {
             index_exclude: Vec::new(),
             index_exclude_regex: Vec::new(),
             index_exclude_ext: Vec::new(),
+            hyprbars_exclude: Vec::new(),
             index_exclude_cat: Vec::new(),
             index_max_size: 0,
             index_interval: crate::fileindex::DEFAULT_INTERVAL_SECS,
@@ -2152,6 +2163,9 @@ impl Default for General {
             autostart: true,
             desktop_files: false,
             float_launched: true,
+            window_profile: Default::default(),
+            full_desktop_style: Default::default(),
+            desktop_styles: Default::default(),
             desktop_focus: DesktopFocus::default(),
             hyprbars: false,
             hyprbars_path: String::new(),

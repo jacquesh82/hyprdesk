@@ -16,6 +16,8 @@ homepage: https://github.com/jacquesh82/hyprdesk
 # GPL-3.0-or-later pour le code, OFL-1.1 pour la police Mindlog embarquée (SPDX).
 license: GPL-3.0-or-later AND OFL-1.1
 
+# Le bureau seul. HyprFiles, HyprTerm, HyprPerf, HyprStore, HyprNote, HyprCalc et HyprDisk
+# ont chacun leur paquet (packaging/applications.tsv, MLG-700).
 contents:
   - src: "@STAGE@/usr/bin/hyprdesk"
     dst: /usr/bin/hyprdesk
@@ -60,73 +62,13 @@ contents:
     dst: /usr/share/polkit-1/actions/io.github.jacquesh82.hyprdesk.helper.policy
     file_info:
       mode: 0644
-  - src: "@STAGE@/usr/bin/hyprdesk-scout"
-    dst: /usr/bin/hyprdesk-scout
-    file_info:
-      mode: 0755
-  - src: hyprdesk-scout
-    dst: /usr/bin/hyprfiles
-    type: symlink
-  - src: "@STAGE@/usr/share/applications/io.github.jacquesh82.HyprFiles.desktop"
-    dst: /usr/share/applications/io.github.jacquesh82.HyprFiles.desktop
-  - src: "@STAGE@/usr/share/icons/hicolor/scalable/apps/io.github.jacquesh82.HyprFiles.svg"
-    dst: /usr/share/icons/hicolor/scalable/apps/io.github.jacquesh82.HyprFiles.svg
-  - src: "@STAGE@/usr/share/metainfo/io.github.jacquesh82.HyprFiles.metainfo.xml"
-    dst: /usr/share/metainfo/io.github.jacquesh82.HyprFiles.metainfo.xml
-  # HyprTerm (MLG-454) : binaire, lien hyprterm, entrée .desktop, icône.
-  - src: "@STAGE@/usr/bin/hyprdesk-term"
-    dst: /usr/bin/hyprdesk-term
-    file_info:
-      mode: 0755
-  - src: hyprdesk-term
-    dst: /usr/bin/hyprterm
-    type: symlink
-  - src: "@STAGE@/usr/share/applications/io.github.jacquesh82.HyprTerm.desktop"
-    dst: /usr/share/applications/io.github.jacquesh82.HyprTerm.desktop
-  - src: "@STAGE@/usr/share/icons/hicolor/scalable/apps/io.github.jacquesh82.HyprTerm.svg"
-    dst: /usr/share/icons/hicolor/scalable/apps/io.github.jacquesh82.HyprTerm.svg
-  - src: "@STAGE@/usr/share/metainfo/io.github.jacquesh82.HyprTerm.metainfo.xml"
-    dst: /usr/share/metainfo/io.github.jacquesh82.HyprTerm.metainfo.xml
-  - src: "@STAGE@/usr/share/licenses/hyprdesk-term/OFL-Mindlog-Terminal.txt"
-    dst: /usr/share/licenses/hyprdesk-term/OFL-Mindlog-Terminal.txt
-  - src: "@STAGE@/usr/share/licenses/hyprdesk-term/OFL-Mindlog.txt"
-    dst: /usr/share/licenses/hyprdesk-term/OFL-Mindlog.txt
-  # HyprPerf (MLG-524) : binaire, lien hyprperf, entrée .desktop, icône.
-  - src: "@STAGE@/usr/bin/hyprdesk-perfmon"
-    dst: /usr/bin/hyprdesk-perfmon
-    file_info:
-      mode: 0755
-  - src: hyprdesk-perfmon
-    dst: /usr/bin/hyprperf
-    type: symlink
-  - src: "@STAGE@/usr/share/applications/io.github.jacquesh82.HyprPerf.desktop"
-    dst: /usr/share/applications/io.github.jacquesh82.HyprPerf.desktop
-  - src: "@STAGE@/usr/share/icons/hicolor/scalable/apps/io.github.jacquesh82.HyprPerf.svg"
-    dst: /usr/share/icons/hicolor/scalable/apps/io.github.jacquesh82.HyprPerf.svg
-  - src: "@STAGE@/usr/share/licenses/hyprdesk-perfmon/OFL-Mindlog.txt"
-    dst: /usr/share/licenses/hyprdesk-perfmon/OFL-Mindlog.txt
-  # HyprStore (MLG-532) : binaire, lien hyprstore, entrée .desktop, icône.
-  - src: "@STAGE@/usr/bin/hyprdesk-store"
-    dst: /usr/bin/hyprdesk-store
-    file_info:
-      mode: 0755
-  - src: hyprdesk-store
-    dst: /usr/bin/hyprstore
-    type: symlink
-  - src: "@STAGE@/usr/share/applications/io.github.jacquesh82.HyprStore.desktop"
-    dst: /usr/share/applications/io.github.jacquesh82.HyprStore.desktop
-  - src: "@STAGE@/usr/share/icons/hicolor/scalable/apps/io.github.jacquesh82.HyprStore.svg"
-    dst: /usr/share/icons/hicolor/scalable/apps/io.github.jacquesh82.HyprStore.svg
-  - src: "@STAGE@/usr/share/licenses/hyprdesk-store/OFL-Mindlog.txt"
-    dst: /usr/share/licenses/hyprdesk-store/OFL-Mindlog.txt
   # Backend de portail (MLG-384) : le socle tient le nom du backend sur le
-  # bus de session, activé par D-Bus ou supervisé par systemd.
+  # bus de session, activé par D-Bus.
   - src: "@STAGE@/usr/bin/hyprdesk-portal"
     dst: /usr/bin/hyprdesk-portal
     file_info:
       mode: 0755
-  # Déclaration du backend auprès du portail, son activation D-Bus et son
-  # unité systemd utilisateur.
+  # Déclaration du backend auprès du portail et son activation D-Bus.
   - src: "@STAGE@/usr/share/xdg-desktop-portal/portals/hyprdesk.portal"
     dst: /usr/share/xdg-desktop-portal/portals/hyprdesk.portal
     file_info:
@@ -135,11 +77,7 @@ contents:
     dst: /usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.hyprdesk.service
     file_info:
       mode: 0644
-  - src: "@STAGE@/usr/lib/systemd/user/hyprdesk-portal.service"
-    dst: /usr/lib/systemd/user/hyprdesk-portal.service
-    file_info:
-      mode: 0644
-  # Unit systemd utilisateur : ExecStart sur /usr/bin (la version de
+  # Unit systemd utilisateur, transition vers `hyprdesk start` : ExecStart sur /usr/bin (la version de
   # scripts/install.sh vise ~/.local/bin).
   - src: "@STAGE@/usr/lib/systemd/user/hyprdesk.service"
     dst: /usr/lib/systemd/user/hyprdesk.service
@@ -247,8 +185,7 @@ archlinux:
 # - chargées à l'exécution : Wayland, xkbcommon, Vulkan, et EGL + wayland-egl
 #   (rendu de secours sans pilote Vulkan) ; X11 seulement hors Wayland, non requis ;
 # - programmes : xdg-mime / xdg-open (applications par défaut, ouverture des
-#   fichiers), tar (partage, thèmes), systemctl / loginctl / timedatectl
-#   (session, veille, date), fc-list (polices) ; wl-copy / wl-paste
+#   fichiers), tar (partage, thèmes), loginctl (verrouillage), fc-list (polices) ; wl-copy / wl-paste
 #   (copier-coller) ; notify-send (notifications des captures, de la batterie,
 #   de LYRA) ; xdg-user-dir (dossiers Images et Vidéos des captures) ;
 #   greetd et cage (écran de connexion, Réglages → Écran de connexion) :
@@ -258,6 +195,10 @@ archlinux:
 #   Dépendances) et les renvois des menus : gio (corbeille), rfkill (mode
 #   avion), pkexec (mises à jour, assistant d'installation), checkupdates / flatpak (mises à jour).
 # Le binaire ne lie que glibc, libgcc et PAM (objdump -p : NEEDED).
+# Pas de systemd dans depends (MLG-627) : le même paquet sert avec un autre
+# système d'init (Artix, Devuan…), où elogind rend les services de logind.
+# deb : « default-logind | logind », que libpam-systemd et libpam-elogind
+# fournissent tous deux ; nommer elogind chasserait systemd d'un poste qui l'a.
 # recommends et suggests (deb, rpm), depends et suggests (archlinux) suivent
 # packaging/dependances.tsv, la source unique (MLG-442 ; tests de
 # src/doctor.rs) : une dépendance s'y ajoute d'abord.
@@ -273,7 +214,6 @@ overrides:
       - libvulkan1
       - libegl1
       - xdg-utils
-      - systemd
       - fontconfig
     recommends:
       - hyprland
@@ -283,16 +223,26 @@ overrides:
       - libnotify-bin
       - xdg-user-dirs
       - mesa-vulkan-drivers
+      # Widgets Réseau, Bluetooth et énergie de la barre (MLG-645).
+      - network-manager
+      - bluez
+      - power-profiles-daemon
+      - brightnessctl
+      - "default-logind | logind"
     suggests:
+      # Applications autonomes (packaging/applications.tsv).
+      - hyprfiles
+      - hyprterm
+      - hyprperf
+      - hyprstore
+      - hyprnote
+      - hyprcalc
+      - hyprdisk
       - greetd
       - cage
       - ffmpeg
-      - network-manager
       - network-manager-gnome
-      - bluez
       - blueman
-      - brightnessctl
-      - power-profiles-daemon
       - polkitd
       - pkexec
       - libglib2.0-bin
@@ -336,14 +286,15 @@ overrides:
       - wvkbd
       - fprintd
       - pavucontrol
+      - libarchive-tools
+      - pciutils
+      - openssl
+      - pulseaudio-utils
       - unzip
       - git
       - curl
       - libsecret-tools
       - kitty
-      - kitty-terminfo
-      - gvfs-backends
-      - sshfs
   rpm:
     depends:
       - "glibc >= @GLIBC@"
@@ -356,7 +307,6 @@ overrides:
       - libglvnd-egl
       - xdg-utils
       - tar
-      - systemd
       - fontconfig
     recommends:
       - hyprland
@@ -366,16 +316,25 @@ overrides:
       - libnotify
       - xdg-user-dirs
       - mesa-vulkan-drivers
+      # Widgets Réseau, Bluetooth et énergie de la barre (MLG-645).
+      - NetworkManager
+      - bluez
+      - power-profiles-daemon
+      - brightnessctl
     suggests:
+      # Applications autonomes (packaging/applications.tsv).
+      - hyprfiles
+      - hyprterm
+      - hyprperf
+      - hyprstore
+      - hyprnote
+      - hyprcalc
+      - hyprdisk
       - greetd
       - cage
       - ffmpeg
-      - NetworkManager
       - nm-connection-editor
-      - bluez
       - blueman
-      - brightnessctl
-      - power-profiles-daemon
       - polkit
       - glib2
       - gsettings-desktop-schemas
@@ -418,16 +377,15 @@ overrides:
       - wvkbd
       - fprintd
       - pavucontrol
+      - bsdtar
+      - pciutils
+      - openssl
+      - pulseaudio-utils
       - unzip
       - git
       - curl
       - libsecret
       - kitty
-      - kitty-terminfo
-      - gvfs-smb
-      - gvfs-nfs
-      - gvfs
-      - fuse-sshfs
   archlinux:
     # Sous Arch, fc-cache est lancé par le hook de fontconfig : pas de
     # postinstall qui le refasse (Arch package guidelines).
@@ -445,11 +403,17 @@ overrides:
       - libglvnd
       - xdg-utils
       - tar
-      - systemd
       - fontconfig
       - hyprland
     # optdepends : « paquet: raison ».
     suggests:
+      - "hyprfiles: le gestionnaire de fichiers"
+      - "hyprterm: le terminal"
+      - "hyprperf: le moniteur système"
+      - "hyprstore: le centre logiciel"
+      - "hyprnote: le bloc-notes"
+      - "hyprcalc: la calculatrice"
+      - "hyprdisk: l'analyseur d'occupation des disques"
       - "greetd: mode bureau complet, écran de connexion de hyprdesk (hyprdesk greeter setup)"
       - "cage: mode bureau complet, compositeur de l'écran de connexion"
       - "ffmpeg: fonds d'écran vidéo (dont celui de l'écran de connexion) ; Coup d'œil, durée et pochette (ffprobe)"
@@ -462,11 +426,14 @@ overrides:
       - "nm-connection-editor: réglages réseau avancés"
       - "curl: services IA, SmartUI design, Météo du Panorama (appels aux API : wttr.in, Open-Meteo)"
       - "libsecret: services IA, clés API dans le trousseau (secret-tool)"
+      - "bluez: Bluetooth, service des appareils (bluetoothd)"
       - "bluez-utils: Bluetooth (bluetoothctl)"
       - "blueman: réglages Bluetooth avancés"
       - "brightnessctl: assombrir l'écran à l'inactivité"
       - "power-profiles-daemon: profils d'énergie"
-      - "polkit: authentification administrateur, mises à jour, assistant d'installation (pkexec)"
+      - "python-gobject: profils d'énergie (powerprofilesctl)"
+      - "polkit: authentification administrateur, mises à jour, assistant d'installation, groupes de HyprPerf sans systemd (pkexec, pkcheck)"
+      - "elogind: session, veille et groupes de HyprPerf sans systemd (Artix)"
       - "glib2: corbeille du bureau (gio) ; accessibilité, confidentialité et temps d'écran passés aux applications (gsettings)"
       - "gsettings-desktop-schemas: schémas des réglages du bureau (contraste, mouvement, taille du texte, verrous caméra et micro, fichiers récents)"
       - "orca: lecteur d'écran (Réglages → Accessibilité)"
@@ -507,13 +474,12 @@ overrides:
       - "wvkbd: clavier virtuel"
       - "fprintd: empreinte digitale au verrouillage"
       - "pavucontrol: réglages du son avancés"
+      - "libarchive: import de packs d'icônes"
+      - "pciutils: cartes graphiques : nom du modèle"
+      - "openssl: bureau à distance par VNC : connexion chiffrée"
+      - "libpulse: son : volume suivi en direct (sinon relu toutes les 2 s)"
       - "unzip: thèmes au format .zip"
       - "git: plugins depuis un dépôt git"
       - "curl: widget météo d'exemple (hyprdesk.lua)"
       - "kitty: thème des applications (terminal)"
-      - "kitty-terminfo: protocoles de kitty pour HyprTerm (TERM=xterm-kitty)"
-      - "gvfs-smb: greffon SMB de HyprFiles"
-      - "gvfs-nfs: greffon NFS de HyprFiles"
-      - "gvfs-dnssd: greffon WebDAV de HyprFiles"
-      - "sshfs: greffon SSHFS de HyprFiles"
       - "wayle: notifications par wayle (sans lui, hyprdesk les affiche)"

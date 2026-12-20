@@ -1,8 +1,8 @@
 //! Paquet intégré « Sauvegarde » (MLG-374) : la page du service de
 //! sauvegarde du cœur (`crate::backup`). Destination (disque externe monté,
 //! dossier ou SFTP), création du dépôt et mot de passe au trousseau, état de
-//! la dernière copie, « Sauvegarder maintenant », fréquence (minuteur
-//! systemd refait à chaque changement), dossiers, exclusions et rétention.
+//! la dernière copie, « Sauvegarder maintenant », fréquence (copies
+//! automatiques lancées par le démon), dossiers, exclusions et rétention.
 //!
 //! La page ne fait que lire l'état partagé et commander le service : une
 //! copie tourne dans son propre processus (`hyprdesk backup run`), page
@@ -49,7 +49,6 @@ pub struct Probe {
     pub password: bool,
     /// Disponibilité de la destination réglée (`None` : aucune).
     pub availability: Option<Availability>,
-    pub timer: bool,
     /// Disques amovibles montés.
     pub disks: Vec<PathBuf>,
     /// Dépôts trouvés à proximité de la destination active.
@@ -62,7 +61,7 @@ pub struct Probe {
     /// Réponse du trousseau pour le dépôt réglé, et qui le tient.
     pub keyring: live::Keyring,
     pub keyring_owner: Option<String>,
-    /// Prochaine copie prévue par le minuteur.
+    /// Prochaine copie automatique.
     pub next: Option<i64>,
     /// Dossiers effectivement sauvegardés (réglage et HyprFiles).
     pub sources: Vec<live::Source>,
@@ -77,7 +76,6 @@ impl Default for Probe {
             secret_tool: false,
             password: false,
             availability: None,
-            timer: false,
             disks: Vec::new(),
             repositories: Vec::new(),
             state: backup::State::default(),
@@ -135,7 +133,7 @@ pub struct State {
     pub password_draft: String,
     /// Champs de `Field`, dans l'ordre de `Field::ALL`.
     pub drafts: [String; 5],
-    /// Création du dépôt ou pose du minuteur en cours.
+    /// création du dépôt en cours.
     pub busy: bool,
     /// Mot de passe tiré au hasard, montré une fois.
     pub new_password: Option<String>,
@@ -286,7 +284,6 @@ pub fn read(o: &backup::Options) -> Probe {
         .as_ref()
         .map_or(live::Keyring::Missing, |d| live::keyring(&d.repository()));
     let (sources, sources_error) = live::sources(o);
-    let timer = backup::timer_active();
     let availability = dest.as_ref().map(|d| d.availability(&mounts));
     let repositories = match &dest {
         Some(Destination::Disk(path)) if availability == Some(Availability::Ready) => {
@@ -311,11 +308,10 @@ pub fn read(o: &backup::Options) -> Probe {
             .then(live::keyring_owner)
             .flatten(),
         keyring,
-        next: timer.then(live::next_run).flatten(),
+        next: backup::echeance::prochaine(o),
         sources,
         sources_error,
         availability,
-        timer,
         disks: backup::removable_mounts(&mounts),
         repositories,
         state: backup::load_state(o),
@@ -358,8 +354,8 @@ pub(in crate::ui) fn init_fields(app: &mut App) {
     s.outcome = None;
 }
 
-/// Pose ou retire le minuteur selon ces réglages (jamais pendant les tests :
-/// ils ne touchent pas aux unités systemd de l'utilisateur).
+/// Dit ce que ces réglages donnent comme copies automatiques (pas pendant les
+/// tests : le trousseau de l'utilisateur serait lu).
 fn reschedule(o: backup::Options) -> Task<UiMsg> {
     if cfg!(test) {
         return Task::none();
@@ -477,7 +473,7 @@ impl App {
         )
     }
 
-    /// Pose une option `backup.*`, enregistre, et refait le minuteur si la
+    /// Pose une option `backup.*`, enregistre, et dit ce que deviennent les copies si la
     /// destination ou la fréquence ont changé.
     fn backup_set(&mut self, key: &str, value: &str) -> Result<Task<UiMsg>, String> {
         let before = backup::options(&self.cfg.general);
@@ -990,23 +986,23 @@ impl App {
         if dest.is_some() {
             col = col.push(small(
                 if o.schedule == backup::Schedule::Off {
-                    crate::i18n::tr("Copies à la demande : pas de minuteur.").to_string()
-                } else if pr.timer {
-                    crate::i18n::tr("Minuteur actif (hyprdesk-backup.timer).").to_string()
+                    crate::i18n::tr("Copies à la demande seulement.").to_string()
+                } else if pr.next.is_some() {
+                    crate::i18n::tr("Copies automatiques en marche.").to_string()
                 } else {
                     crate::i18n::tr(
-                        "Minuteur arrêté : choisissez de nouveau la fréquence pour le poser.",
+                        "Copies automatiques en attente : le dépôt est à créer ou à relier.",
                     )
                     .to_string()
                 },
-                if o.schedule != backup::Schedule::Off && !pr.timer {
+                if o.schedule != backup::Schedule::Off && pr.next.is_none() {
                     warn
                 } else {
                     dim
                 },
             ));
         }
-        if let Some(n) = pr.next.filter(|_| pr.timer && dest.is_some()) {
+        if let Some(n) = pr.next.filter(|_| dest.is_some()) {
             col = col.push(small(live::next_text(n, now), dim));
         }
         let running = matches!(pr.summary, Summary::Running { .. });
@@ -1312,7 +1308,7 @@ impl App {
                 if running {
                     tick()
                 } else {
-                    // Fin de la copie : tout est relu (historique, minuteur).
+                    // Fin de la copie : tout est relu (historique, échéance).
                     load(self)
                 }
             }
@@ -1500,7 +1496,7 @@ impl App {
                     Ok(pw) => {
                         p.backup.new_password = pw;
                         p.backup.outcome = Some((true, crate::i18n::tr("Dépôt prêt.").to_string()));
-                        // Le minuteur attendait un dépôt : posé maintenant.
+                        // Les copies automatiques attendaient un dépôt.
                         Task::batch([reschedule(o), load(self)])
                     }
                     Err(e) => {
@@ -1823,7 +1819,7 @@ mod tests {
         );
         // Un autre dépôt : le parcours de l'ancien est oublié.
         assert!(st(&a).snapshots.is_none());
-        assert!(st(&a).busy, "minuteur à refaire");
+        assert!(st(&a).busy, "réglage en cours");
         let _ = a.backup_update(Msg::Rescheduled(Ok("ok".into())));
         assert!(!st(&a).busy);
         // Chemin relatif refusé, rien de changé.

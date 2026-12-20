@@ -4,10 +4,12 @@
 
 use crate::app::{App, BAR_HEIGHT, Chrome, Closing, Menu, Message, PANE_SPACING, Popup, Tab, Win};
 use crate::complete::Kind;
+use crate::config::CursorShape;
 use crate::dock::{self, Drop};
-use crate::shortcuts::{self, Action};
+use crate::shortcuts::{Action, Bound};
 use hyprdesk_i18n::tr;
 use hyprterm_view::TerminalView;
+use hyprterm_vt::screen::CursorShape as Shape;
 use iced::widget::pane_grid::{self, Axis, PaneGrid};
 use iced::widget::text::Wrapping;
 use iced::widget::{
@@ -18,7 +20,7 @@ use iced::{
 };
 
 /// Largeur d'un menu.
-pub const MENU_WIDTH: f32 = 270.0;
+pub const MENU_WIDTH: f32 = 300.0;
 
 /// Largeur d'un bouton de la barre (+, menu, fermer).
 const BUTTON: f32 = 36.0;
@@ -77,6 +79,17 @@ pub fn window(app: &App, id: window::Id) -> Element<'_, Message> {
         );
         layers.push(menu(app, id, win, m));
     }
+    if let Some(f) = &win.find
+        && win.tab().and_then(Tab::focused_term) == Some(f.term)
+    {
+        layers.push(crate::finder::view(c, id, f));
+    }
+    if let Some((text, _)) = &win.notice {
+        layers.push(notice(c, text));
+    }
+    if let Some(p) = &win.picker {
+        layers.push(crate::picker::view(c, id, p, win.body().height));
+    }
     if let Some(conf) = &win.confirm {
         layers.push(confirm(c, id, conf));
     }
@@ -85,11 +98,79 @@ pub fn window(app: &App, id: window::Id) -> Element<'_, Message> {
         .width(Length::Fill)
         .height(Length::Fill)
         .style(move |_| container::Style {
-            background: Some(c.bar.into()),
             text_color: Some(c.fg),
             ..Default::default()
         })
         .into()
+}
+
+/// Message passager, en bas de la fenêtre.
+fn notice<'a>(c: Chrome, s: &'a str) -> Element<'a, Message> {
+    container(
+        container(text(s).size(13))
+            .padding(Padding::from([8, 14]))
+            .style(move |_| card(c)),
+    )
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .align_x(Alignment::Center)
+    .align_y(Alignment::End)
+    .padding(16)
+    .into()
+}
+
+/// Carte posée sur le terminal (recherche, sélecteur, message).
+pub fn card(c: Chrome) -> container::Style {
+    container::Style {
+        background: Some(c.menu.into()),
+        text_color: Some(c.fg),
+        border: Border {
+            color: c.border,
+            width: 1.0,
+            radius: 8.0.into(),
+        },
+        shadow: Shadow {
+            color: Color::from_rgba(0.0, 0.0, 0.0, 0.35),
+            offset: Vector::new(0.0, 4.0),
+            blur_radius: 16.0,
+        },
+        ..Default::default()
+    }
+}
+
+/// Champ de texte.
+pub fn input(c: Chrome) -> iced::widget::text_input::Style {
+    iced::widget::text_input::Style {
+        background: c.tab_active.into(),
+        border: Border {
+            color: c.border,
+            width: 1.0,
+            radius: 6.0.into(),
+        },
+        icon: c.muted,
+        placeholder: c.muted,
+        value: c.fg,
+        selection: Color { a: 0.4, ..c.accent },
+    }
+}
+
+/// Ce que les plugins montrent du terminal qui a la main.
+fn status<'a>(app: &'a App, win: &'a Win) -> Element<'a, Message> {
+    let c = app.chrome;
+    let mut r = row![].spacing(10).align_y(Alignment::Center);
+    let shown = win
+        .tab()
+        .and_then(Tab::focused_term)
+        .and_then(|t| app.plugins.status.get(&t));
+    for s in shown.into_iter().flat_map(|m| m.values()).take(3) {
+        let color = match s.state.as_str() {
+            "active" => c.accent,
+            "warning" | "error" => c.danger,
+            _ => c.muted,
+        };
+        r = r.push(text(shorten(&s.text)).size(12).color(color));
+    }
+    r.into()
 }
 
 fn tab_bar<'a>(app: &'a App, id: window::Id, win: &'a Win) -> Element<'a, Message> {
@@ -231,12 +312,18 @@ fn tab_bar<'a>(app: &'a App, id: window::Id, win: &'a Win) -> Element<'a, Messag
                 .on_double_click(Message::ToggleMaximize(id))
                 .into()
         })
+        .push(status(app, win))
         .push(icon("≡", Message::AppMenu(id)));
     if cfg!(unix) {
         bar = bar.push(icon("×", Message::CloseRequested(id)));
     }
     bar = bar.push(Space::new().width(4));
-    mouse_area(bar).on_exit(Message::BarExit(id)).into()
+    mouse_area(container(bar).style(move |_| container::Style {
+        background: Some(c.bar.into()),
+        ..Default::default()
+    }))
+    .on_exit(Message::BarExit(id))
+    .into()
 }
 
 fn panes<'a>(
@@ -246,7 +333,13 @@ fn panes<'a>(
     tab: &'a crate::app::Tab,
 ) -> Element<'a, Message> {
     let c = app.chrome;
-    let overlay = win.menu.is_some() || win.confirm.is_some();
+    let overlay = win.menu.is_some() || win.confirm.is_some() || win.picker.is_some();
+    // Un panneau translucide laisse voir le bureau, pas le fond des panneaux.
+    let clear = tab
+        .panes
+        .iter()
+        .filter_map(|(_, id)| app.terms.get(id))
+        .any(|t| app.profile_of(t).opacity < 1.0);
     let several = tab.panes.len() > 1 && tab.panes.maximized().is_none();
     let grid = PaneGrid::new(&tab.panes, move |pane, tid, _| {
         let tid = *tid;
@@ -254,20 +347,41 @@ fn panes<'a>(
             return pane_grid::Content::new(Space::new());
         };
         let active = pane == tab.focus;
+        let profile = app.profile_of(t);
+        let found = win.find.as_ref().filter(|f| f.term == tid);
         let view = TerminalView::new(&t.screen)
             .id(tid)
-            .appearance(app.appearance)
+            .appearance(app.appearance(profile))
+            .cursor_shape(match profile.cursor {
+                CursorShape::Block => Shape::Block,
+                CursorShape::Beam => Shape::Beam,
+                CursorShape::Underline => Shape::Underline,
+            })
+            .matches(
+                found.map_or(&[], |f| &f.matches),
+                found.and_then(|f| f.current),
+                c.accent,
+            )
+            .on_select(move |s| Message::Selected(tid, s))
+            .on_animate(move || Message::Animate(tid))
+            .on_hint(move |at| {
+                app.plugins
+                    .hint_at(&t.screen, at)
+                    .map(|(n, s)| Message::Hint(tid, n, s))
+            })
             .focused(win.focused)
-            .active(active && !overlay)
+            .active(active && !overlay && !found.is_some_and(|f| f.typing))
             .on_input(move |b| Message::Input(tid, b))
             .on_resize(move |g| Message::Resize(tid, g))
             .on_scroll(move |n| Message::Scroll(tid, n))
             .on_open(Message::OpenUrl)
-            .on_path(move |paths| Message::OpenPath(tid, paths))
+            .on_path(move |paths| {
+                crate::app::resolve_path(&paths, t.prompt_cwd().as_deref()).map(Message::ShowPath)
+            })
             // La liste de complétion passe avant les raccourcis.
             .on_key(move |k, p, m| {
                 app.complete_key(tid, k, m)
-                    .or_else(|| shortcuts::action(k, p, m).map(|a| Message::Do(id, a)))
+                    .or_else(|| app.shortcut(id, k, p, m))
             })
             .on_context(move |ctx| Message::Context(id, tid, ctx));
         let view = view.ghost(
@@ -295,11 +409,20 @@ fn panes<'a>(
             },
             ..Default::default()
         });
-        if several && !overlay && cfg!(unix) {
-            pane_grid::Content::new(stack![framed, grip(c, id, tid, active)])
+        let body: Element<'_, Message> = if several && !overlay && cfg!(unix) {
+            stack![framed, grip(c, id, tid, active)].into()
         } else {
-            pane_grid::Content::new(framed)
-        }
+            framed.into()
+        };
+        // Le clavier suit la souris (MLG-727) : un message à l'entrée du
+        // pointeur seulement, pas à chaque mouvement.
+        let area = mouse_area(body);
+        let area = if several && app.config.focus_follows_mouse {
+            area.on_enter(Message::PaneHovered(id, pane))
+        } else {
+            area
+        };
+        pane_grid::Content::new(area)
     })
     .spacing(PANE_SPACING)
     .on_click(move |p| Message::PaneClicked(id, p))
@@ -325,7 +448,7 @@ fn panes<'a>(
         .width(Length::Fill)
         .height(Length::Fill)
         .style(move |_| container::Style {
-            background: Some(c.border.into()),
+            background: (!clear).then(|| c.border.into()),
             ..Default::default()
         })
         .into()
@@ -427,7 +550,7 @@ fn completion<'a>(
     let s = &t.screen;
     let (cw, ch) = (s.cell_width.max(1) as f32, s.cell_height.max(1) as f32);
     // Le terminal est dans un cadre d'un pixel, puis sa marge.
-    let pad = 1.0 + app.appearance.padding;
+    let pad = 1.0 + app.profile_of(t).padding;
     let start = s.cursor.x.saturating_sub(p.prefix.chars().count());
     let top = region.y + pad + s.cursor.y as f32 * ch;
 
@@ -543,6 +666,10 @@ fn completion<'a>(
 
 enum Item {
     Entry(&'static str, Option<&'static str>, Option<Message>),
+    /// Action, avec son raccourci du moment.
+    Act(&'static str, Option<String>, Message),
+    /// Action d'un plugin, libellé déjà traduit.
+    Plugin(String, Option<String>, Message),
     /// Texte libre (nom d'une autre fenêtre).
     Owned(String, Option<Message>),
     Sep,
@@ -576,13 +703,11 @@ fn shorten(title: &str) -> String {
     s
 }
 
-fn entry(label: &'static str, a: Action, id: window::Id) -> Item {
-    Item::Entry(label, shortcuts::label(a), Some(Message::Do(id, a)))
-}
-
 fn menu<'a>(app: &'a App, id: window::Id, win: &'a Win, m: &Menu) -> Element<'a, Message> {
     use Action::*;
     let c = app.chrome;
+    let key = |a: Action| app.keymap.label(&Bound::Action(a));
+    let entry = |label: &'static str, a: Action, id| Item::Act(label, key(a), Message::Do(id, a));
     let focused = win.tab().and_then(|t| t.focused_term());
     let several = win.tab().is_some_and(|t| t.panes.len() > 1);
     let zoomed = win.tab().is_some_and(|t| t.panes.maximized().is_some());
@@ -592,6 +717,9 @@ fn menu<'a>(app: &'a App, id: window::Id, win: &'a Win, m: &Menu) -> Element<'a,
             link,
             path,
             selection,
+            term,
+            hint,
+            plugins,
         } => {
             let mut v = Vec::new();
             v.push(Item::Entry(
@@ -629,6 +757,25 @@ fn menu<'a>(app: &'a App, id: window::Id, win: &'a Win, m: &Menu) -> Element<'a,
                     None,
                     Some(Message::Copy(url.clone())),
                 ));
+            }
+            if let Some((n, text)) = hint
+                && let Some(h) = app.plugins.hints.get(*n)
+            {
+                v.push(Item::Sep);
+                v.push(Item::Plugin(
+                    h.label.clone(),
+                    Some(tr("Ctrl+clic").to_owned()),
+                    Message::Hint(*term, *n, text.clone()),
+                ));
+            }
+            if !plugins.is_empty() {
+                v.push(Item::Sep);
+                for (p, n, label) in plugins {
+                    v.push(Item::Owned(
+                        label.clone(),
+                        Some(Message::PluginMenu(*term, p.clone(), *n)),
+                    ));
+                }
             }
             v.push(Item::Sep);
             v.push(entry("Partager à droite", Split(Axis::Vertical), id));
@@ -686,10 +833,10 @@ fn menu<'a>(app: &'a App, id: window::Id, win: &'a Win, m: &Menu) -> Element<'a,
                 v.push(Item::Owned(title, Some(Message::MoveTabTo(id, i, *other))));
             }
             v.push(Item::Sep);
-            v.push(Item::Entry(
+            v.push(Item::Act(
                 "Fermer l'onglet",
-                shortcuts::label(CloseTab),
-                Some(Message::CloseTabAt(id, i)),
+                key(CloseTab),
+                Message::CloseTabAt(id, i),
             ));
             (*at, v)
         }
@@ -697,6 +844,7 @@ fn menu<'a>(app: &'a App, id: window::Id, win: &'a Win, m: &Menu) -> Element<'a,
             let mut v = vec![
                 entry("Nouvel onglet", NewTab, id),
                 entry("Nouvelle fenêtre", NewWindow, id),
+                entry("Nouvel onglet avec un profil…", ChooseProfile, id),
                 Item::Sep,
                 entry("Partager à droite", Split(Axis::Vertical), id),
                 entry("Partager en bas", Split(Axis::Horizontal), id),
@@ -704,25 +852,6 @@ fn menu<'a>(app: &'a App, id: window::Id, win: &'a Win, m: &Menu) -> Element<'a,
                 entry("Agrandir le texte", FontBigger, id),
                 entry("Réduire le texte", FontSmaller, id),
                 entry("Taille normale", FontReset, id),
-                Item::Sep,
-                Item::Entry(
-                    "Complétion à la saisie",
-                    Some(if app.options.completion {
-                        "Activée"
-                    } else {
-                        "Désactivée"
-                    }),
-                    Some(Message::ToggleCompletion),
-                ),
-                Item::Entry(
-                    "Suggestion de l'historique",
-                    Some(if app.options.ghost {
-                        "Activée"
-                    } else {
-                        "Désactivée"
-                    }),
-                    Some(Message::ToggleGhost),
-                ),
                 Item::Sep,
                 entry(
                     if win.fullscreen {
@@ -734,26 +863,24 @@ fn menu<'a>(app: &'a App, id: window::Id, win: &'a Win, m: &Menu) -> Element<'a,
                     id,
                 ),
                 Item::Sep,
+                entry("Palette de commandes…", Palette, id),
+                entry("Préférences…", Preferences, id),
+                Item::Sep,
                 Item::Entry("Fermer la fenêtre", None, Some(Message::CloseRequested(id))),
             ];
-            // L'intégration ne se charge que dans un shell Unix.
-            if cfg!(unix) {
-                let after = v
-                    .iter()
-                    .position(|i| matches!(i, Item::Entry("Complétion à la saisie", ..)))
-                    .map_or(v.len(), |i| i + 1);
-                v.insert(
-                    after,
-                    Item::Entry(
-                        "Intégration au shell",
-                        Some(if app.options.shell_integration {
-                            "Activée"
-                        } else {
-                            "Désactivée"
-                        }),
-                        Some(Message::ToggleIntegration),
-                    ),
-                );
+            // Ce que les plugins proposent (recherche, sessions, trousseau).
+            let mut actions: Vec<Item> = app
+                .plugins
+                .actions()
+                .into_iter()
+                .map(|(p, a, label, _)| {
+                    let key = app.keymap.label(&Bound::Plugin(p.clone(), a.clone()));
+                    Item::Plugin(label, key, Message::PluginAction(id, p, a))
+                })
+                .collect();
+            if !actions.is_empty() {
+                actions.push(Item::Sep);
+                v.splice(4..4, actions);
             }
             (*at, v)
         }
@@ -777,10 +904,24 @@ fn menu<'a>(app: &'a App, id: window::Id, win: &'a Win, m: &Menu) -> Element<'a,
             ))
             .padding(Padding::from([4, 6]))
             .into(),
-            Item::Entry(label, short, msg) => item(c, id, tr(label).to_owned(), short.map(tr), msg),
+            Item::Entry(label, short, msg) => {
+                let short = short.map(|s| tr(s).to_owned());
+                item(c, id, tr(label).to_owned(), short, msg)
+            }
+            Item::Act(label, short, msg) => item(c, id, tr(label).to_owned(), short, Some(msg)),
+            Item::Plugin(label, short, msg) => item(c, id, label, short, Some(msg)),
             Item::Owned(label, msg) => item(c, id, label, None, msg),
         });
     }
+    let body_h = win.body().height;
+    // Plus long que la fenêtre : il défile.
+    let col: Element<'a, Message> = if height + 4.0 > body_h {
+        iced::widget::scrollable(col)
+            .height((body_h - 14.0).max(ITEM_HEIGHT))
+            .into()
+    } else {
+        col.into()
+    };
     let card = container(col)
         .width(MENU_WIDTH)
         .padding(5)
@@ -800,7 +941,6 @@ fn menu<'a>(app: &'a App, id: window::Id, win: &'a Win, m: &Menu) -> Element<'a,
             ..Default::default()
         });
     // Position dans la zone des panneaux, gardée dans la fenêtre.
-    let body_h = win.size.height - BAR_HEIGHT;
     let x =
         at.x.clamp(0.0, (win.size.width - MENU_WIDTH - 4.0).max(0.0));
     let y = (at.y - BAR_HEIGHT).clamp(0.0, (body_h - height - 4.0).max(0.0));
@@ -811,7 +951,7 @@ fn item<'a>(
     c: Chrome,
     id: window::Id,
     label: String,
-    short: Option<&'static str>,
+    short: Option<String>,
     msg: Option<Message>,
 ) -> Element<'a, Message> {
     let enabled = msg.is_some();
@@ -825,7 +965,7 @@ fn item<'a>(
             } else {
                 Color { a: 0.4, ..c.fg }
             }),
-        text(short.unwrap_or("")).size(12).color(c.muted),
+        text(short.unwrap_or_default()).size(12).color(c.muted),
     ]
     .align_y(Alignment::Center);
     button(content)

@@ -4,7 +4,8 @@ Ajout : glisser-déposer de fichiers vers les surfaces (`src/dnd.rs`).
 
 - `wl_data_device_manager` lié après le siège (facultatif) ;
 - `DispatchMessage::{DndEnter, DndMotion, DndLeave, DndDrop}` (`src/events.rs`) ;
-- dès l'entrée, la liste `text/uri-list` est lue auprès de la source dans un fil à part (3 s au plus par lecture), pour ne pas figer la boucle : attendue 30 ms à l'entrée et portée par `DndEnter { paths }`, sinon redite par un second `DndEnter` au premier mouvement qui la trouve lue ; resservie au dépôt, attendue alors 3 s au plus. Wayland crée une offre par surface survolée : une lecture par surface.
+- dès l'entrée, la liste `text/uri-list` est lue auprès de la source dans un fil à part (3 s au plus par lecture), pour ne pas figer la boucle : attendue 30 ms à l'entrée et portée par `DndEnter { paths }`, sinon redite par un second `DndEnter` au premier mouvement qui la trouve lue ; resservie au dépôt. Wayland crée une offre par surface survolée : une lecture par surface.
+- liste KDE (`application/x-kde4-urilist`) et déplacement acceptés, lecture bornée en taille et en durée, attente du dépôt ramenée à 1 s ; `set_dnd_portal` pose un crochet qui échange la clé du portail d'une application Flatpak contre de vrais chemins, quand ceux de la liste ne s'ouvrent pas ici (MLG-643) ;
 - `leave` reçu après `drop` (wlroots l'envoie) n'émet pas de `DndLeave` : la surface est déjà servie.
 
 À reporter lors d'une mise à jour (ou à proposer en amont : waycrate/exwlshelleventloop).
@@ -32,6 +33,16 @@ verrouillée, et la surface restait alors figée pour de bon (barre arrêtée su
 l'heure du déverrouillage, Panorama qui ne montre plus rien de ce qu'on touche).
 Un rappel sans réponse depuis une seconde est tenu pour perdu : la surface
 redessine, et en redemande un.
+
+Ajout : écran éteint et échecs répétés (`src/power.rs`, MLG-630). Écran éteint
+(DPMS), Hyprland ne rend plus les tampons : `FRAME_STALL` faisait dessiner quand
+même, la présentation échouait, la chaîne d'échange était refaite (MLG-588) et
+l'ancienne gardait sa mémoire, environ 5 Mo/s jusqu'à l'arrêt du démon.
+`wlr-output-power-management` (facultatif) dit quels écrans sont éteints : leurs
+surfaces attendent, puis sont redessinées dès le rallumage. Pour toute autre
+panne, `WindowState::present_failed` espace les essais (0, 2, 4… 30 s) et ne fait
+refaire la chaîne d'échange qu'aux échecs 1, 2, 4, 8… depuis le dernier rappel
+de trame.
 
 ## Origine
 

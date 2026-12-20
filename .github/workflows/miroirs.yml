@@ -1,14 +1,15 @@
 # Miroirs publics des applications autonomes (scripts/miroir.sh) : HyprTerm
 # vers jacquesh82/hyprterm, HyprFiles vers jacquesh82/hyprfiles, HyprIndex
 # vers jacquesh82/hyprindex (MLG-466), HyprPerf vers jacquesh82/hyprperf
-# (MLG-529). Chaque push
+# (MLG-529), HyprNote vers jacquesh82/hyprnote (MLG-678), HyprCalc vers
+# jacquesh82/hyprcalc (MLG-682), HyprDisk vers jacquesh82/hyprdisk (MLG-737). Chaque push
 # sur main qui touche leurs fichiers les synchronise : un commit dans le
 # miroir, qui cite le commit de hyprdesk. hyprdesk fait foi ; les miroirs ne
 # reçoivent rien d'autre.
 #
 # Authentification : une clé de déploiement en écriture par miroir, sa partie
-# privée dans le secret MIROIR_HYPRTERM_KEY, MIROIR_HYPRFILES_KEY,
-# MIROIR_HYPRINDEX_KEY ou MIROIR_HYPRPERF_KEY de hyprdesk. Rien d'autre n'est accessible avec.
+# privée dans le secret MIROIR_<NOM>_KEY de hyprdesk (MIROIR_HYPRTERM_KEY…).
+# Rien d'autre n'est accessible avec.
 name: Miroirs
 on:
   push:
@@ -19,6 +20,9 @@ on:
       - 'crates/hyprdesk-scout/**'
       - 'crates/hyprdesk-index/**'
       - 'crates/hyprdesk-perfmon/**'
+      - 'crates/hyprdesk-note/**'
+      - 'crates/hyprdesk-calc/**'
+      - 'crates/hyprdesk-disk/**'
       - 'crates/hyprdesk-preview/**'
       - 'crates/hyprdesk-theme-client/**'
       - 'crates/hyprdesk-i18n/**'
@@ -28,6 +32,9 @@ on:
       - 'packaging/hyprterm/**'
       - 'packaging/hyprfiles/**'
       - 'packaging/hyprperf/**'
+      - 'packaging/hyprnote/**'
+      - 'packaging/hyprcalc/**'
+      - 'packaging/hyprdisk/**'
       - 'packaging/miroirs/**'
       - 'docs/hyprterm/**'
       - 'docs/hyprfiles/**'
@@ -65,6 +72,12 @@ jobs:
             secret: MIROIR_HYPRINDEX_KEY
           - nom: hyprperf
             secret: MIROIR_HYPRPERF_KEY
+          - nom: hyprnote
+            secret: MIROIR_HYPRNOTE_KEY
+          - nom: hyprcalc
+            secret: MIROIR_HYPRCALC_KEY
+          - nom: hyprdisk
+            secret: MIROIR_HYPRDISK_KEY
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

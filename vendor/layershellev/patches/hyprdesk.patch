@@ -1,19 +1,25 @@
 --- a/src/dnd.rs
 +++ b/src/dnd.rs
-@@ -0,0 +1,313 @@
+@@ -0,0 +1,415 @@
 +//! Glisser-déposer de fichiers vers les surfaces (ajout de hyprdesk) :
 +//! `wl_data_device`, offres en `text/uri-list`. Entrée, mouvement, sortie et
 +//! dépôt deviennent des `DispatchMessage::Dnd*` ; dès l'entrée, la liste des
 +//! fichiers est lue auprès de l'application source, dans un fil à part (délai
 +//! borné), pour que la surface sache ce qu'elle survole sans figer le glisser,
-+//! puis resservie au dépôt.
++//! puis resservie au dépôt. Les chemins d'une application Flatpak ne s'ouvrent
++//! pas ici : l'application peut poser un crochet ([`set_dnd_portal`]) qui
++//! échange sa clé du portail contre de vrais chemins.
 +
 +use std::collections::HashMap;
++use std::ffi::OsString;
 +use std::io::Read;
 +use std::os::fd::AsFd;
++use std::os::unix::ffi::OsStringExt;
++use std::os::unix::net::UnixStream;
 +use std::path::PathBuf;
++use std::sync::OnceLock;
 +use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-+use std::time::Duration;
++use std::time::{Duration, Instant};
 +
 +use wayland_client::backend::ObjectId;
 +use wayland_client::protocol::wl_data_device::{self, WlDataDevice};
@@ -25,14 +31,56 @@
 +use crate::events::DispatchMessageInner;
 +use crate::id;
 +
-+const URI_LIST: &str = "text/uri-list";
++/// Listes de fichiers lues, de la préférée à la moins bonne : freedesktop, KDE.
++const LISTS: [&str; 2] = ["text/uri-list", "application/x-kde4-urilist"];
++
++/// Clé du portail de transfert (GTK 4, puis GTK 3).
++const PORTAL: [&str; 2] = [
++    "application/vnd.portal.filetransfer",
++    "application/vnd.portal.files",
++];
++
++/// Lecture d'un type : durée et taille au plus. La source n'est pas sûre.
++const READ_WAIT: Duration = Duration::from_secs(3);
++const MAX_LIST: usize = 16 << 20;
++
++type Portal = Box<dyn Fn(&[u8]) -> Option<Vec<PathBuf>> + Send + Sync>;
++
++static PORTAL_HOOK: OnceLock<Portal> = OnceLock::new();
++
++/// Pose le crochet qui échange une clé du portail de transfert contre des
++/// chemins ; appelé hors de la boucle Wayland, il peut attendre D-Bus. Un seul
++/// par processus (`false` s'il l'était déjà).
++pub fn set_dnd_portal(
++    hook: impl Fn(&[u8]) -> Option<Vec<PathBuf>> + Send + Sync + 'static,
++) -> bool {
++    PORTAL_HOOK.set(Box::new(hook)).is_ok()
++}
++
++/// Premier type de `wanted` que l'offre propose.
++fn pick(offered: &[String], wanted: &[&'static str]) -> Option<&'static str> {
++    wanted
++        .iter()
++        .find(|t| offered.iter().any(|o| o == *t))
++        .copied()
++}
++
++/// Type à accepter : une liste, ou la clé du portail si elle sert.
++fn accepted(offered: &[String]) -> Option<&'static str> {
++    pick(offered, &LISTS).or_else(|| {
++        PORTAL_HOOK.get()?;
++        pick(offered, &PORTAL)
++    })
++}
 +
 +/// Attente de la liste des fichiers à l'entrée : une source prompte allume le
 +/// survol aussitôt ; une source lente le fait au mouvement suivant.
 +const ENTER_WAIT: Duration = Duration::from_millis(30);
 +
-+/// Attente de la liste au dépôt, la lecture n'étant pas encore finie.
-+const DROP_WAIT: Duration = Duration::from_secs(3);
++/// Attente de la liste au dépôt, la lecture (commencée à l'entrée) n'étant pas
++/// encore finie. La boucle attend : court, pour qu'une source muette ne fige
++/// pas les surfaces.
++const DROP_WAIT: Duration = Duration::from_secs(1);
 +
 +/// État du glisser-déposer en cours.
 +#[derive(Default, Debug)]
@@ -114,17 +162,20 @@
 +                state.dnd.forget();
 +                let mut paths = Vec::new();
 +                if let Some(offer) = &id {
-+                    let files = state
++                    let offered = state
 +                        .dnd
 +                        .offers
 +                        .get(&offer.id())
-+                        .is_some_and(|m| m.iter().any(|t| t == URI_LIST));
-+                    if files {
++                        .cloned()
++                        .unwrap_or_default();
++                    if let Some(mime) = accepted(&offered) {
++                        // Déplacement permis : une source qui ne propose que
++                        // lui serait refusée. La copie reste préférée.
 +                        if offer.version() >= 3 {
-+                            offer.set_actions(DndAction::Copy, DndAction::Copy);
++                            offer.set_actions(DndAction::Copy | DndAction::Move, DndAction::Copy);
 +                        }
-+                        offer.accept(serial, Some(URI_LIST.into()));
-+                        state.dnd.reading = Some((offer.id(), receive(offer, conn)));
++                        offer.accept(serial, Some(mime.into()));
++                        state.dnd.reading = Some((offer.id(), receive(offer, conn, offered)));
 +                        paths = state.dnd.take_read(ENTER_WAIT).unwrap_or_default();
 +                    } else {
 +                        offer.accept(serial, None);
@@ -172,7 +223,7 @@
 +                    .dnd
 +                    .offers
 +                    .remove(&offer.id())
-+                    .is_some_and(|m| m.iter().any(|t| t == URI_LIST));
++                    .is_some_and(|m| accepted(&m).is_some());
 +                // La lecture lancée à l'entrée, attendue si elle n'est pas finie.
 +                let _ = state.dnd.take_read(DROP_WAIT);
 +                let paths = match state.dnd.paths.take() {
@@ -206,65 +257,104 @@
 +}
 +
 +/// Demande la liste des fichiers à l'application source et la lit dans un
-+/// fil à part (3 s au plus par lecture) : la boucle Wayland ne s'y bloque pas.
-+fn receive(offer: &WlDataOffer, conn: &Connection) -> Receiver<Vec<PathBuf>> {
++/// fil à part ([`READ_WAIT`] au plus par type) : la boucle Wayland ne s'y
++/// bloque pas.
++fn receive(offer: &WlDataOffer, conn: &Connection, offered: Vec<String>) -> Receiver<Vec<PathBuf>> {
 +    let (tx, rx) = mpsc::channel();
-+    let Ok((mut read, write)) = std::os::unix::net::UnixStream::pair() else {
-+        return rx;
-+    };
-+    offer.receive(URI_LIST.into(), write.as_fd());
-+    let _ = conn.flush();
-+    drop(write);
++    let list = pick(&offered, &LISTS).and_then(|mime| request(offer, conn, mime));
++    let (offer, conn) = (offer.clone(), conn.clone());
 +    // Sans fil, l'émetteur tombe avec la fermeture : lecture vide.
 +    let _ = std::thread::Builder::new()
 +        .name("dnd-uri-list".into())
 +        .spawn(move || {
-+            let _ = read.set_read_timeout(Some(Duration::from_secs(3)));
-+            let mut buf = Vec::new();
-+            let _ = read.read_to_end(&mut buf);
-+            let _ = tx.send(parse_uri_list(&String::from_utf8_lossy(&buf)));
++            let mut paths = list
++                .and_then(read_all)
++                .map(|data| parse_uri_list(&data))
++                .unwrap_or_default();
++            // Liste vide, ou chemins d'un bac à sable : la clé du portail.
++            let portal = (paths.is_empty() || paths.iter().any(|p| !reachable(p)))
++                .then(|| PORTAL_HOOK.get().zip(pick(&offered, &PORTAL)))
++                .flatten();
++            if let Some((hook, mime)) = portal
++                && let Some(files) = request(&offer, &conn, mime)
++                    .and_then(read_all)
++                    .and_then(|key| hook(&key))
++                && !files.is_empty()
++            {
++                paths = files;
++            }
++            let _ = tx.send(paths);
 +        });
 +    rx
 +}
 +
-+/// `text/uri-list` → chemins locaux (`file://`, encodage `%XX` décodé).
-+pub fn parse_uri_list(s: &str) -> Vec<PathBuf> {
-+    s.lines()
-+        .map(str::trim)
-+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-+        .filter_map(|l| l.strip_prefix("file://"))
-+        .map(|rest| {
++/// Le chemin s'ouvre ici, sans passer par le portail des documents.
++fn reachable(path: &std::path::Path) -> bool {
++    let documents = std::env::var_os("XDG_RUNTIME_DIR").map(|d| PathBuf::from(d).join("doc"));
++    !documents.is_some_and(|d| path.starts_with(d)) && path.symlink_metadata().is_ok()
++}
++
++fn request(offer: &WlDataOffer, conn: &Connection, mime: &str) -> Option<UnixStream> {
++    let (read, write) = UnixStream::pair().ok()?;
++    offer.receive(mime.into(), write.as_fd());
++    let _ = conn.flush();
++    Some(read)
++}
++
++/// Tout ce que la source écrit, dans les bornes ; `None` au-delà : une liste
++/// coupée en route ne vaut rien.
++fn read_all(mut read: UnixStream) -> Option<Vec<u8>> {
++    let deadline = Instant::now() + READ_WAIT;
++    let mut data = Vec::new();
++    let mut buffer = [0; 16 << 10];
++    loop {
++        let left = deadline.checked_duration_since(Instant::now())?;
++        read.set_read_timeout(Some(left.max(Duration::from_millis(1))))
++            .ok()?;
++        match read.read(&mut buffer) {
++            Ok(0) => return Some(data),
++            Ok(n) if data.len() + n > MAX_LIST => return None,
++            Ok(n) => data.extend_from_slice(&buffer[..n]),
++            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
++            Err(_) => return None,
++        }
++    }
++}
++
++/// `text/uri-list` → chemins locaux (`file://`, encodage `%XX` décodé, octet
++/// par octet : un nom de fichier n'est pas forcément de l'UTF-8).
++pub fn parse_uri_list(list: &[u8]) -> Vec<PathBuf> {
++    list.split(|b| *b == b'\n')
++        .map(<[u8]>::trim_ascii)
++        .filter(|l| !l.starts_with(b"#"))
++        .filter_map(|l| l.strip_prefix(b"file://"))
++        .filter_map(|rest| {
 +            // `file://hote/chemin` : on garde le chemin.
-+            let path = if rest.starts_with('/') {
-+                rest
-+            } else {
-+                rest.find('/').map_or(rest, |i| &rest[i..])
-+            };
-+            PathBuf::from(percent_decode(path))
++            let start = rest.iter().position(|b| *b == b'/')?;
++            let path = percent_decode(&rest[start..]);
++            // Aucun nom de fichier ne porte d'octet nul.
++            (!path.contains(&0)).then(|| PathBuf::from(OsString::from_vec(path)))
 +        })
 +        .collect()
 +}
 +
-+fn percent_decode(s: &str) -> String {
-+    let bytes = s.as_bytes();
++fn percent_decode(bytes: &[u8]) -> Vec<u8> {
 +    let mut out = Vec::with_capacity(bytes.len());
 +    let mut i = 0;
 +    while i < bytes.len() {
 +        let hex = |c: u8| (c as char).to_digit(16);
-+        if bytes[i] == b'%' && i + 2 < bytes.len() {
-+            if let (Some(h), Some(l)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
-+                out.push((h * 16 + l) as u8);
-+                i += 3;
-+                continue;
-+            }
-+            out.push(bytes[i]);
-+            i += 1;
++        if bytes[i] == b'%'
++            && i + 2 < bytes.len()
++            && let (Some(h), Some(l)) = (hex(bytes[i + 1]), hex(bytes[i + 2]))
++        {
++            out.push((h * 16 + l) as u8);
++            i += 3;
 +        } else {
 +            out.push(bytes[i]);
 +            i += 1;
 +        }
 +    }
-+    String::from_utf8_lossy(&out).into_owned()
++    out
 +}
 +
 +#[cfg(test)]
@@ -274,7 +364,7 @@
 +    #[test]
 +    fn liste_d_uri() {
 +        let l = parse_uri_list(
-+            "# commentaire\r\nfile:///home/moi/Mes%20Images/a.png\r\nfile://hote/tmp/b\nhttps://x\n",
++            b"# commentaire\r\nfile:///home/moi/Mes%20Images/a.png\r\nfile://hote/tmp/b\nhttps://x\nfile:///a%00b\n",
 +        );
 +        assert_eq!(
 +            l,
@@ -283,14 +373,26 @@
 +                PathBuf::from("/tmp/b")
 +            ]
 +        );
-+        assert_eq!(percent_decode("%C3%A9t%C3%A9"), "été");
-+        assert_eq!(percent_decode("100%é"), "100%é");
-+        assert_eq!(percent_decode("fin%"), "fin%");
++        assert_eq!(percent_decode(b"%C3%A9t%C3%A9"), "été".as_bytes());
++        assert_eq!(percent_decode("100%é".as_bytes()), "100%é".as_bytes());
++        assert_eq!(percent_decode(b"fin%"), b"fin%");
++        assert_eq!(percent_decode(b"%E9"), [0xe9]);
++    }
++
++    #[test]
++    fn type_accepte() {
++        let offered = |types: &[&str]| types.iter().map(|t| t.to_string()).collect::<Vec<_>>();
++        assert_eq!(
++            accepted(&offered(&["text/plain", LISTS[1], LISTS[0]])),
++            Some(LISTS[0])
++        );
++        assert_eq!(accepted(&offered(&[LISTS[1]])), Some(LISTS[1]));
++        assert_eq!(accepted(&offered(&["text/plain"])), None);
 +    }
 +
 +    #[test]
 +    fn lecture_servie_une_fois_puis_gardee_pour_le_depot() {
-+        let id = wayland_client::backend::Backend::null_id();
++        let id = wayland_client::backend::ObjectId::null();
 +        let mut dnd = DndState::default();
 +        let (tx, rx) = mpsc::channel();
 +        dnd.reading = Some((id.clone(), rx));
@@ -393,15 +495,18 @@
                  serial,
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -116,6 +116,7 @@
+@@ -116,7 +116,10 @@
  pub use waycrate_xkbkeycode::xkb_keyboard;
  
  pub mod dpi;
 +mod dnd;
++pub use dnd::set_dnd_portal;
  mod events;
++mod power;
  mod seat;
  mod strtoshape;
-@@ -212,6 +213,14 @@
+ use events::DispatchMessageInner;
+@@ -212,6 +215,14 @@
      zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
      zxdg_toplevel_decoration_v1::{self, ZxdgToplevelDecorationV1},
  };
@@ -416,7 +521,7 @@
  
  pub use calloop;
  use calloop::{
-@@ -331,6 +340,25 @@
+@@ -331,6 +342,25 @@
  /// This is the unit, binding to per screen.
  /// Because layer_shell is so unique, on surface bind to only one
  /// wl_output, only one buffer, only one output, so it will store
@@ -442,7 +547,7 @@
  /// includes the information of ZxdgOutput, size, and layer_shell
  ///
  /// and it can set a binding, you to store the related data. like
-@@ -340,7 +368,14 @@
+@@ -340,7 +370,14 @@
  enum Shell {
      LayerShell(ZwlrLayerSurfaceV1),
      PopUp((XdgPopup, XdgSurface)),
@@ -458,7 +563,7 @@
      InputPanel(#[allow(unused)] ZwpInputPanelSurfaceV1),
  }
  
-@@ -365,7 +400,7 @@
+@@ -365,7 +402,7 @@
  impl PartialEq<XdgSurface> for Shell {
      fn eq(&self, other: &XdgSurface) -> bool {
          match self {
@@ -467,7 +572,7 @@
              _ => false,
          }
      }
-@@ -373,7 +408,7 @@
+@@ -373,7 +410,7 @@
  impl PartialEq<XdgToplevel> for Shell {
      fn eq(&self, other: &XdgToplevel) -> bool {
          match self {
@@ -476,7 +581,7 @@
              _ => false,
          }
      }
-@@ -385,7 +420,8 @@
+@@ -385,7 +422,8 @@
                  popup.destroy();
                  xdg_surface.destroy();
              }
@@ -486,7 +591,7 @@
                  if let Some(decoration) = decoration {
                      decoration.destroy();
                  }
-@@ -399,12 +435,18 @@
+@@ -399,12 +437,18 @@
  
      fn top_level(&self) -> Option<XdgToplevel> {
          match self {
@@ -506,70 +611,88 @@
  /// The state of if we can call a `present` for the window.
  #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
  enum PresentAvailableState {
-@@ -452,6 +494,7 @@
+@@ -452,6 +496,9 @@
                  scale: 120,
                  request_flag: Default::default(),
                  present_available_state: Default::default(),
 +                present_requested_at: None,
++                output_off: false,
++                present_failures: Default::default(),
              },
          }
      }
-@@ -544,6 +587,8 @@
+@@ -544,6 +591,11 @@
      scale: u32,
      request_flag: WindowStateUnitRequestFlag,
      present_available_state: PresentAvailableState,
 +    /// When the pending `wl_surface.frame` request was sent (hyprdesk: see `FRAME_STALL`).
 +    present_requested_at: Option<Instant>,
++    /// hyprdesk: the output showing this surface is turned off.
++    output_off: bool,
++    present_failures: power::PresentFailures,
  }
  
  impl<T> WindowStateUnit<T> {
-@@ -787,18 +832,16 @@
+@@ -786,19 +838,11 @@
+         }
  
          match self.request_flag.refresh {
-             RefreshRequest::NextFrame => {
+-            RefreshRequest::NextFrame => {
 -                if self.present_available_state == PresentAvailableState::Available {
-+                if self.present_available() {
-                     Some(Duration::ZERO)
-                 } else {
+-                    Some(Duration::ZERO)
+-                } else {
 -                    None
-+                    self.stall_timeout()
-                 }
-             }
+-                }
+-            }
++            RefreshRequest::NextFrame => self.present_wait(),
              RefreshRequest::At(instant) => {
                  let timeout = instant.saturating_duration_since(Instant::now());
 -                if timeout.is_zero()
 -                    && self.present_available_state != PresentAvailableState::Available
 -                {
 -                    None
-+                if timeout.is_zero() && !self.present_available() {
-+                    self.stall_timeout()
++                if timeout.is_zero() {
++                    self.present_wait()
                  } else {
                      Some(timeout)
                  }
-@@ -807,11 +850,33 @@
+@@ -807,11 +851,46 @@
          }
      }
  
-+    /// hyprdesk: the present slot is free, or its frame callback is overdue
-+    /// (see `FRAME_STALL`).
 +    fn present_available(&self) -> bool {
-+        match self.present_available_state {
-+            PresentAvailableState::Available => true,
-+            PresentAvailableState::Requested => self
-+                .present_requested_at
-+                .is_some_and(|t| t.elapsed() >= FRAME_STALL),
-+            PresentAvailableState::Taken => false,
-+        }
++        self.present_wait() == Some(Duration::ZERO)
 +    }
 +
-+    /// hyprdesk: time left before a pending frame callback counts as lost.
-+    fn stall_timeout(&self) -> Option<Duration> {
-+        match self.present_available_state {
-+            PresentAvailableState::Requested => self
-+                .present_requested_at
-+                .map(|t| FRAME_STALL.saturating_sub(t.elapsed())),
-+            _ => None,
++    /// hyprdesk: time left before the present slot is free: at once, when a
++    /// late frame callback counts as lost (see `FRAME_STALL`), or after the
++    /// delay left by failed presentations. `None`: only an event frees it.
++    fn present_wait(&self) -> Option<Duration> {
++        if self.output_off {
++            return None;
 +        }
++        let slot = match self.present_available_state {
++            PresentAvailableState::Available => Duration::ZERO,
++            PresentAvailableState::Requested => {
++                FRAME_STALL.saturating_sub(self.present_requested_at?.elapsed())
++            }
++            PresentAvailableState::Taken => return None,
++        };
++        Some(slot.max(self.present_failures.wait(Instant::now())))
++    }
++
++    /// hyprdesk: follow the power state of the output (see `power`). Back on,
++    /// the surface is redrawn without waiting for a callback asked for while
++    /// the output was off: it may never come.
++    fn set_output_off(&mut self, off: bool) {
++        if self.output_off && !off {
++            if self.present_available_state == PresentAvailableState::Requested {
++                self.present_available_state = PresentAvailableState::Available;
++            }
++            self.present_failures.clear();
++            self.request_refresh(RefreshRequest::NextFrame);
++        }
++        self.output_off = off;
 +    }
 +
      pub fn take_present_slot(&mut self) -> bool {
@@ -581,7 +704,7 @@
              return false;
          }
          self.request_flag.refresh = RefreshRequest::Wait;
-@@ -834,6 +899,7 @@
+@@ -834,6 +913,7 @@
          match self.present_available_state {
              PresentAvailableState::Taken => {
                  self.present_available_state = PresentAvailableState::Requested;
@@ -589,7 +712,7 @@
                  self.wl_surface
                      .frame(&self.qh, (self.id, PresentAvailableState::Available));
              }
-@@ -938,6 +1004,8 @@
+@@ -938,6 +1018,8 @@
      seat_state: Option<SeatState>,
      seats: HashMap<ObjectId, SeatStorage>,
      seat_back: Option<WlSeat>,
@@ -598,7 +721,16 @@
  
      virtual_keyboard: Option<ZwpVirtualKeyboardV1>,
  
-@@ -976,6 +1044,8 @@
+@@ -967,6 +1049,8 @@
+     button_serial: Option<u32>,
+ 
+     xdg_info_cache: Vec<(wl_output::WlOutput, ZxdgOutputInfo)>,
++    /// hyprdesk: outputs turned off.
++    output_powers: power::OutputPowers,
+ 
+     start_mode: StartMode,
+     init_finished: bool,
+@@ -976,6 +1060,8 @@
      text_inputs: Vec<ZwpTextInputV3>,
  
      xdg_decoration_manager: Option<ZxdgDecorationManagerV1>,
@@ -607,7 +739,15 @@
  
      ime_purpose: ImePurpose,
      ime_allowed: bool,
-@@ -1487,6 +1557,7 @@
+@@ -1477,6 +1563,7 @@
+             cursor_manager: None,
+             viewporter: None,
+             xdg_output_manager: None,
++            output_powers: Default::default(),
+             globals: None,
+             fractional_scale_manager: None,
+             virtual_keyboard: None,
+@@ -1487,6 +1574,7 @@
              seat_state: None,
              seats: HashMap::new(),
              seat_back: None,
@@ -615,7 +755,7 @@
  
              namespace: "".to_owned(),
              keyboard_interactivity: zwlr_layer_surface_v1::KeyboardInteractivity::OnDemand,
-@@ -1523,6 +1594,8 @@
+@@ -1523,6 +1611,8 @@
              ime_allowed: false,
  
              xdg_decoration_manager: None,
@@ -624,7 +764,60 @@
          }
      }
  }
-@@ -2140,6 +2213,12 @@
+@@ -1621,6 +1711,24 @@
+         }
+     }
+ 
++    /// hyprdesk: the surface could not be presented. It will be drawn again,
++    /// later and later if it keeps failing; returns whether its swapchain
++    /// should be rebuilt first (see `power`).
++    pub fn present_failed(&mut self, id: id::Id) -> bool {
++        let Some(unit) = self.get_mut_unit_with_id(id) else {
++            return false;
++        };
++        unit.request_refresh(RefreshRequest::NextFrame);
++        unit.present_failures.note(Instant::now())
++    }
++
++    fn sync_output_power(&mut self) {
++        for unit in &mut self.units {
++            let off = self.output_powers.is_off(unit.wl_output.as_ref());
++            unit.set_output_off(off);
++        }
++    }
++
+     pub fn request_close(&mut self, id: id::Id) {
+         self.get_mut_unit_with_id(id)
+             .map(WindowStateUnit::request_close);
+@@ -1646,9 +1754,10 @@
+     fn new_output(
+         &mut self,
+         _conn: &Connection,
+-        _qh: &QueueHandle<Self>,
++        qh: &QueueHandle<Self>,
+         output: wl_output::WlOutput,
+     ) {
++        self.output_powers.watch(&output, qh);
+         self.outputs.push(output.clone());
+         self.message
+             .push((None, DispatchMessageInner::NewDisplay(output)));
+@@ -1675,6 +1784,7 @@
+         }
+         let outputs_removed = self.outputs.extract_if(.., |o| o == &output);
+         for output_removed in outputs_removed {
++            self.output_powers.forget(&output_removed);
+             self.xdg_info_cache
+                 .retain(|info| info.0.id() != output_removed.id());
+         }
+@@ -2087,6 +2197,7 @@
+             && let Some(unit) = state.get_mut_unit_with_id(data.0)
+         {
+             unit.present_available_state = data.1;
++            unit.present_failures.clear();
+         }
+     }
+ }
+@@ -2140,6 +2251,12 @@
  
  delegate_noop!(@<T> WindowState<T>: ignore ZxdgDecorationManagerV1);
  delegate_noop!(@<T> WindowState<T>: ignore ZxdgToplevelDecorationV1);
@@ -637,7 +830,7 @@
  
  impl<T: 'static> WindowState<T> {
      /// build a new WindowState
-@@ -2167,6 +2246,17 @@
+@@ -2167,6 +2284,17 @@
          let shm = globals.bind::<WlShm, _, _>(&qh, 1..=1, ())?;
          self.shm = Some(shm);
          self.seat_back = Some(globals.bind::<WlSeat, _, _>(&qh, 1..=1, ())?);
@@ -655,7 +848,7 @@
  
          let wmbase = globals.bind::<XdgWmBase, _, _>(&qh, 2..=6, ())?;
          self.wmbase = Some(wmbase);
-@@ -2186,6 +2276,10 @@
+@@ -2186,6 +2314,10 @@
              .ok();
  
          self.xdg_decoration_manager = decoration_manager;
@@ -666,7 +859,18 @@
  
          let fractional_scale_manager = globals
              .bind::<WpFractionalScaleManagerV1, _, _>(&qh, 1..=1, ())
-@@ -2434,6 +2528,8 @@
+@@ -2195,6 +2327,10 @@
+             .ok();
+ 
+         self.text_input_manager = text_input_manager;
++        self.output_powers.bind(&globals, &qh);
++        for output in &self.outputs {
++            self.output_powers.watch(output, &qh);
++        }
+         event_queue.blocking_dispatch(&mut self)?; // then make a dispatch
+ 
+         // do the step before, you get empty list
+@@ -2434,6 +2570,8 @@
          let wmbase = self.wmbase.take().unwrap();
          let viewporter = self.viewporter.take();
          let zxdg_decoration_manager = self.xdg_decoration_manager.take();
@@ -675,7 +879,7 @@
  
          let cursor_update_context = CursorUpdateContext {
              cursor_manager,
-@@ -2808,8 +2904,11 @@
+@@ -2808,8 +2946,11 @@
                          ReturnData::NewXdgBase((
                              NewXdgWindowSettings {
                                  title,
@@ -687,7 +891,7 @@
                              },
                              id,
                              info,
-@@ -2819,6 +2918,9 @@
+@@ -2819,6 +2960,9 @@
                              let toplevel = wl_xdg_surface.get_toplevel(&qh, ());
  
                              toplevel.set_title(title.unwrap_or("".to_owned()));
@@ -697,7 +901,7 @@
  
                              let decoration = if let Some(decoration_manager) =
                                  &zxdg_decoration_manager
-@@ -2835,6 +2937,25 @@
+@@ -2835,6 +2979,25 @@
                              } else {
                                  None
                              };
@@ -723,7 +927,7 @@
                              let mut fractional_scale = None;
                              if let Some(ref fractional_scale_manager) = fractional_scale_manager {
                                  fractional_scale =
-@@ -2855,7 +2976,12 @@
+@@ -2855,7 +3018,12 @@
                                      qh.clone(),
                                      connection.display(),
                                      wl_surface,
@@ -737,3 +941,195 @@
                                  )
                                  .size(size.unwrap_or((300, 300)))
                                  .viewport(viewport)
+@@ -3038,6 +3206,7 @@
+         // normal timeout to preserve standard lifecycle.
+         let mut force_first_tick = state.raw.units.is_empty();
+         loop {
++            state.raw.sync_output_power();
+             let timeout = if force_first_tick {
+                 Some(Duration::ZERO)
+             } else {
+@@ -3064,6 +3233,7 @@
+             // flush() sends any outgoing requests queued by event handlers:
+             // https://docs.rs/wayland-client/latest/wayland_client/struct.EventQueue.html#method.flush
+             event_queue_origin.dispatch_pending(window_state)?;
++            window_state.sync_output_power();
+             let event_handler = &mut r_window_state.fun;
+             if process_window_state(window_state, event_handler) {
+                 break;
+--- a/src/power.rs
++++ b/src/power.rs
+@@ -0,0 +1,173 @@
++//! hyprdesk (MLG-630): when a surface may be drawn.
++//!
++//! An output turned off (DPMS) releases no buffer: drawing there blocks on
++//! the swapchain, and every rebuilt swapchain stays allocated until the
++//! output is back. `wlr-output-power-management` says which outputs are off;
++//! their surfaces wait, then are redrawn as soon as the output is on.
++
++use std::time::{Duration, Instant};
++
++use wayland_client::{
++    Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop, globals::GlobalList,
++    protocol::wl_output::WlOutput,
++};
++use wayland_protocols_wlr::output_power_management::v1::client::{
++    zwlr_output_power_manager_v1::ZwlrOutputPowerManagerV1,
++    zwlr_output_power_v1::{self, ZwlrOutputPowerV1},
++};
++
++use crate::WindowState;
++
++/// Longest wait between two attempts on a surface that keeps failing.
++const MAX_RETRY_DELAY: Duration = Duration::from_secs(30);
++
++/// Power state of the outputs, when the compositor tells it.
++#[derive(Debug, Default)]
++pub(crate) struct OutputPowers {
++    manager: Option<ZwlrOutputPowerManagerV1>,
++    outputs: Vec<(WlOutput, ZwlrOutputPowerV1, bool)>,
++}
++
++impl OutputPowers {
++    pub(crate) fn bind<T: 'static>(
++        &mut self,
++        globals: &GlobalList,
++        qh: &QueueHandle<WindowState<T>>,
++    ) {
++        self.manager = globals
++            .bind::<ZwlrOutputPowerManagerV1, _, _>(qh, 1..=1, ())
++            .ok();
++    }
++
++    pub(crate) fn watch<T: 'static>(
++        &mut self,
++        output: &WlOutput,
++        qh: &QueueHandle<WindowState<T>>,
++    ) {
++        if let Some(manager) = &self.manager
++            && !self.outputs.iter().any(|(o, ..)| o == output)
++        {
++            let power = manager.get_output_power(output, qh, output.clone());
++            self.outputs.push((output.clone(), power, false));
++        }
++    }
++
++    pub(crate) fn forget(&mut self, output: &WlOutput) {
++        for (_, power, _) in self.outputs.extract_if(.., |(o, ..)| o == output) {
++            power.destroy();
++        }
++    }
++
++    fn set_off(&mut self, output: &WlOutput, off: bool) {
++        for entry in self.outputs.iter_mut().filter(|(o, ..)| o == output) {
++            entry.2 = off;
++        }
++    }
++
++    /// Is the output of a surface off? A surface that is on no known output
++    /// waits only when all of them are off.
++    pub(crate) fn is_off(&self, output: Option<&WlOutput>) -> bool {
++        match output {
++            Some(output) => self.outputs.iter().any(|(o, _, off)| o == output && *off),
++            None => !self.outputs.is_empty() && self.outputs.iter().all(|(.., off)| *off),
++        }
++    }
++}
++
++impl<T: 'static> Dispatch<ZwlrOutputPowerV1, WlOutput> for WindowState<T> {
++    fn event(
++        state: &mut Self,
++        _proxy: &ZwlrOutputPowerV1,
++        event: <ZwlrOutputPowerV1 as Proxy>::Event,
++        output: &WlOutput,
++        _conn: &Connection,
++        _qh: &QueueHandle<Self>,
++    ) {
++        match event {
++            zwlr_output_power_v1::Event::Mode { mode } => {
++                let off = mode == WEnum::Value(zwlr_output_power_v1::Mode::Off);
++                log::debug!(
++                    "output {:?}: {}",
++                    output.id(),
++                    if off { "off" } else { "on" }
++                );
++                state.output_powers.set_off(output, off);
++            }
++            // No longer told: drawn as before.
++            zwlr_output_power_v1::Event::Failed => state.output_powers.forget(output),
++            _ => {}
++        }
++    }
++}
++
++delegate_noop!(@<T> WindowState<T>: ignore ZwlrOutputPowerManagerV1);
++
++/// Failed presentations of a surface since the compositor last showed it.
++#[derive(Debug, Default)]
++pub(crate) struct PresentFailures {
++    count: u32,
++    retry_at: Option<Instant>,
++}
++
++impl PresentFailures {
++    /// Notes a failure; returns whether the swapchain should be rebuilt. The
++    /// first failure is retried at once on a new swapchain (MLG-588), the
++    /// next ones less and less often: each rebuild may hold memory until the
++    /// output shows the surface again.
++    pub(crate) fn note(&mut self, now: Instant) -> bool {
++        self.count = self.count.saturating_add(1);
++        self.retry_at = Some(now + retry_delay(self.count));
++        self.count.is_power_of_two()
++    }
++
++    pub(crate) fn clear(&mut self) {
++        *self = Self::default();
++    }
++
++    /// Time left before the next attempt.
++    pub(crate) fn wait(&self, now: Instant) -> Duration {
++        self.retry_at
++            .map_or(Duration::ZERO, |at| at.saturating_duration_since(now))
++    }
++}
++
++/// 0 s, then 2, 4, 8, 16, 30, 30… s.
++fn retry_delay(count: u32) -> Duration {
++    match count {
++        0 | 1 => Duration::ZERO,
++        n => Duration::from_secs(1 << (n - 1).min(5)).min(MAX_RETRY_DELAY),
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn first_failure_is_repaired_at_once() {
++        let now = Instant::now();
++        let mut f = PresentFailures::default();
++        assert_eq!(f.wait(now), Duration::ZERO);
++        assert!(f.note(now));
++        assert_eq!(f.wait(now), Duration::ZERO);
++    }
++
++    #[test]
++    fn repeated_failures_rebuild_rarely() {
++        let mut now = Instant::now();
++        let start = now;
++        let mut f = PresentFailures::default();
++        let mut rebuilt = 0;
++        // A whole night with the output off, on a compositor that does not
++        // tell it.
++        while now - start < Duration::from_secs(8 * 3600) {
++            rebuilt += u32::from(f.note(now));
++            now += f.wait(now).max(Duration::from_secs(1));
++        }
++        assert!(rebuilt <= 11, "{rebuilt}");
++        assert_eq!(f.wait(now - MAX_RETRY_DELAY), MAX_RETRY_DELAY);
++        f.clear();
++        assert!(f.note(now));
++        assert_eq!(f.wait(now), Duration::ZERO);
++    }
++}

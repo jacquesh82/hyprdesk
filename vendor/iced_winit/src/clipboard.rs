@@ -50,6 +50,19 @@ impl Clipboard {
         }
     }
 
+    /// Keeps the connection of the [`Clipboard`], now tied to another window.
+    ///
+    /// hyprdesk (MLG-621): the window that opened the clipboard is closing
+    /// while others remain. Every window shares the same display, so the
+    /// connection outlives it. A new one would only receive the selection at
+    /// the next focus change.
+    pub fn reattach(&mut self, next: Arc<Window>) {
+        match &mut self.state {
+            State::Connected { window, .. } => *window = next,
+            State::Unavailable => *self = Self::connect(next),
+        }
+    }
+
     /// Reads the current content of the [`Clipboard`] as text.
     pub fn read(&self, kind: Kind) -> Option<String> {
         match &self.state {

@@ -1,3 +1,25 @@
+--- a/src/clipboard.rs
++++ b/src/clipboard.rs
+@@ -50,6 +50,19 @@
+         }
+     }
+ 
++    /// Keeps the connection of the [`Clipboard`], now tied to another window.
++    ///
++    /// hyprdesk (MLG-621): the window that opened the clipboard is closing
++    /// while others remain. Every window shares the same display, so the
++    /// connection outlives it. A new one would only receive the selection at
++    /// the next focus change.
++    pub fn reattach(&mut self, next: Arc<Window>) {
++        match &mut self.state {
++            State::Connected { window, .. } => *window = next,
++            State::Unavailable => *self = Self::connect(next),
++        }
++    }
++
+     /// Reads the current content of the [`Clipboard`] as text.
+     pub fn read(&self, kind: Kind) -> Option<String> {
+         match &self.state {
 --- a/src/lib.rs
 +++ b/src/lib.rs
 @@ -28,6 +28,7 @@
@@ -57,7 +79,7 @@
                                      // Reconfigure surface and try redrawing
                                      let physical_size =
                                          window.state.physical_size();
-@@ -1401,6 +1425,8 @@
+@@ -1401,13 +1425,19 @@
                  let _ = ui_caches.remove(&id);
                  let _ = interfaces.remove(&id);
  
@@ -65,7 +87,21 @@
 +
                  if let Some(window) = window_manager.remove(id) {
                      if clipboard.window_id() == Some(window.raw.id()) {
-                         *clipboard = window_manager
+-                        *clipboard = window_manager
++                        // hyprdesk (MLG-621) : la connexion passe à une
++                        // autre fenêtre au lieu d'être refaite.
++                        match window_manager
+                             .first()
+                             .map(|window| window.raw.clone())
+-                            .map(Clipboard::connect)
+-                            .unwrap_or_else(Clipboard::unconnected);
++                        {
++                            Some(next) => clipboard.reattach(next),
++                            None => *clipboard = Clipboard::unconnected(),
++                        }
+                     }
+ 
+                     events.push((
 --- a/src/platform.rs
 +++ b/src/platform.rs
 @@ -0,0 +1,67 @@
