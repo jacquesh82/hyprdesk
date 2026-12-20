@@ -1232,6 +1232,7 @@ impl App {
                     let Some(tab) = browser.find(tab_id) else {
                         return Task::none();
                     };
+                    let filter = tab.filter;
                     let Some(slot) = tab
                         .slots
                         .get_mut(index)
@@ -1249,6 +1250,10 @@ impl App {
                             // Fenêtre de choix : filtre de la demande (MLG-597).
                             if let Some(keeper) = &keeper {
                                 slot.entries.retain(|entry| keeper.keeps(entry));
+                            }
+                            // Filtre par type de la vue.
+                            if let Some(kind) = filter {
+                                slot.entries.retain(|entry| kind.admits(entry.kind));
                             }
                             icons = app.want_entry_icons(&slot.entries);
                             slot.partial = listing.partial;

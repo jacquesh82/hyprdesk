@@ -59,7 +59,7 @@ impl<'a> Ui<'a> {
         let height = rows as f32 * (size * 1.35 + 11.) + rules as f32 * 9. + 12.;
         // Le menu ⋯ (MLG-583) descend toujours sous son bouton et défile,
         // sans couvrir la barre d'outils.
-        let below = matches!(menu, Menu::Actions);
+        let below = matches!(menu, Menu::Actions | Menu::View);
         let room = if below {
             window.height - at.y - MARGIN
         } else {
@@ -136,6 +136,39 @@ impl<'a> Ui<'a> {
                     ));
                 }
                 vec![choices, reset]
+            }
+            // Le bouton « Trier et filtrer » : l'ordre, puis le type montré
+            // (une coche sur le choix en cours).
+            Menu::View => {
+                let check = |on: bool| on.then_some("✓");
+                let sorting = Sort::ALL
+                    .into_iter()
+                    .map(|sort| {
+                        let hint = (tab.sort == sort).then_some(if tab.descending {
+                            "↓"
+                        } else {
+                            "↑"
+                        });
+                        item(
+                            self.lang.sort(sort),
+                            hint,
+                            Action::Tab(TabAction::Sort(sort)),
+                        )
+                    })
+                    .collect();
+                let mut kinds = vec![item(
+                    "All types",
+                    check(tab.filter.is_none()),
+                    Action::Tab(TabAction::Filter(None)),
+                )];
+                kinds.extend(Kind::FILTERS.into_iter().map(|kind| {
+                    item(
+                        self.lang.kind_filter(kind),
+                        check(tab.filter == Some(kind)),
+                        Action::Tab(TabAction::Filter(Some(kind))),
+                    )
+                }));
+                vec![sorting, kinds]
             }
             // Le bouton ⋯ (MLG-583) : ce que propose le clic droit sur la
             // sélection et sur le dossier, puis la fenêtre, la vue et

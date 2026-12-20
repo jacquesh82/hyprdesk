@@ -428,6 +428,8 @@ fn glyph<'a>(name: &'static str, edge: f32, color: Color) -> El<'a> {
         "minus" => "M5 12h14",
         "close" => "m6 6 12 12M6 18 18 6",
         "dots" => "M5 12h.1m6.9 0h.1m6.9 0h.1",
+        // Trier et filtrer : trois traits de plus en plus courts.
+        "sort" => "M4 7h16M7 12h10m-7 5h4",
         "star" => "m12 3 3 6 7 1-5 5 1 6-6-3-6 3 1-6-5-5 7-1z",
         "disk" => "M4 6h16l1 11H3zm-1 11v3h18v-3m-5 1h2",
         "eject" => "M5 15 12 5l7 10zM5 19h14",

@@ -1,7 +1,7 @@
 use crate::{
     config::{SavedTab, SavedWindow},
     fs::Cancel,
-    model::{Entry, Mode, Place, Sort},
+    model::{Entry, Kind, Mode, Place, Sort},
     operations::{Operation, Outcome},
     preview::Preview,
 };
@@ -117,6 +117,9 @@ pub struct Tab {
     pub mode: Mode,
     pub sort: Sort,
     pub descending: bool,
+    /// Filtre par type de la vue : seuls les éléments de ce type restent
+    /// affichés. Tombe quand on change de dossier.
+    pub filter: Option<Kind>,
     pub slots: Vec<Slot>,
     pub active: usize,
     pub back: Vec<Place>,
@@ -152,6 +155,7 @@ impl Tab {
             mode,
             sort: Sort::Name,
             descending: false,
+            filter: None,
             slots: vec![Slot::new(place)],
             active: 0,
             back: vec![],
@@ -190,6 +194,9 @@ impl Tab {
     }
 
     pub fn navigate(&mut self, place: Place, record: bool) {
+        if self.place() != &place {
+            self.filter = None;
+        }
         if record && self.place() != &place {
             self.back.push(self.place().clone());
             if self.back.len() > 128 {
@@ -369,6 +376,8 @@ pub enum Menu {
     Columns,
     /// Le bouton ⋯ de la barre d'outils, ou la touche Menu (MLG-583).
     Actions,
+    /// Le bouton « Trier et filtrer » : tri et type montré.
+    View,
 }
 
 #[derive(Debug, Clone)]
@@ -733,6 +742,10 @@ pub enum TabAction {
     Zoom(Option<usize>, crate::zoom::Zoom),
     Split,
     Sort(Sort),
+    /// Filtre par type de la vue (`None` : tous les types).
+    Filter(Option<Kind>),
+    /// Le bouton « Trier et filtrer » de la barre d'outils.
+    ViewMenu,
     /// Appui sur la poignée d'une colonne de la liste (MLG-577).
     ColumnGrab(crate::columns::Column),
     /// Double-clic sur la poignée : largeur d'origine.

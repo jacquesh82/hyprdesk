@@ -109,11 +109,13 @@ impl<'a> Ui<'a> {
         }
     }
 
-    pub(super) fn slot_hint(self, slot: &Slot) -> Option<El<'a>> {
+    pub(super) fn slot_hint(self, slot: &Slot, filtered: bool) -> Option<El<'a>> {
         let value = if let Some(error) = &slot.error {
             error.clone()
         } else if slot.entries.is_empty() && slot.cancel.is_some() {
             self.tr_label("Loading…").into()
+        } else if slot.entries.is_empty() && filtered {
+            self.tr_label("No items of this type").into()
         } else if slot.entries.is_empty() {
             self.tr_label(match slot.place {
                 Place::Trash => "No items in the trash",
@@ -203,7 +205,7 @@ impl<'a> Ui<'a> {
 
     pub(super) fn grid(self, tab: &'a Tab) -> El<'a> {
         let slot = tab.slot();
-        if let Some(hint) = self.slot_hint(slot) {
+        if let Some(hint) = self.slot_hint(slot, tab.filter.is_some()) {
             return hint;
         }
         let edge = self.app.settings.icon_size;
@@ -257,7 +259,7 @@ impl<'a> Ui<'a> {
 
     pub(super) fn list(self, tab: &'a Tab, index: usize, compact: bool) -> El<'a> {
         let slot = &tab.slots[index];
-        if let Some(hint) = self.slot_hint(slot) {
+        if let Some(hint) = self.slot_hint(slot, tab.filter.is_some()) {
             return hint;
         }
         let edge = self.app.settings.row_size;
@@ -519,7 +521,7 @@ impl<'a> Ui<'a> {
 
     pub(super) fn gallery(self, tab: &'a Tab) -> El<'a> {
         let slot = tab.slot();
-        if let Some(hint) = self.slot_hint(slot) {
+        if let Some(hint) = self.slot_hint(slot, tab.filter.is_some()) {
             return hint;
         }
         let width = tab.film_scroll.width.max(360.);
@@ -967,6 +969,26 @@ impl<'a> Ui<'a> {
             line = line.push(small(
                 format!("{} {arrow}", lang.sort(tab.sort)),
                 Action::Tab(TabAction::Sort(tab.sort)),
+            ));
+        }
+        // Le filtre par type se voit toujours, même étroit : un clic le retire.
+        if let Some(kind) = tab.filter {
+            line = line.push(tooltip(
+                self.button(
+                    self.caption(format!("{} ✕", lang.kind_filter(kind)))
+                        .color(d.accent)
+                        .wrapping(text::Wrapping::None),
+                    Some(Action::Tab(TabAction::Filter(None))),
+                    false,
+                )
+                .padding([0, 6]),
+                self.panel(
+                    self.body(self.tr_label("Clear type filter")).size(12),
+                    d.raised,
+                    7.,
+                )
+                .padding([5, 8]),
+                tooltip::Position::Top,
             ));
         }
         if let Some((_, free, total)) = tab

@@ -72,6 +72,20 @@ impl Lang {
         }
     }
 
+    /// Libellé d'un type dans le filtre de la vue : au pluriel, comme une
+    /// catégorie.
+    pub fn kind_filter(self, kind: Kind) -> &'static str {
+        match kind {
+            Kind::Directory => self.get("Folders"),
+            Kind::Image => self.get("Images"),
+            Kind::Text => self.get("Text"),
+            Kind::Pdf => "PDF",
+            Kind::Media => self.get("Audio and video"),
+            Kind::Archive => self.get("Archives"),
+            Kind::File | Kind::Special => self.get("Others"),
+        }
+    }
+
     /// « sélectionné » s'accorde en français ; « selected » ne varie pas.
     pub fn selected(self, count: usize) -> &'static str {
         match (self.0, count) {
@@ -320,6 +334,15 @@ impl Lang {
             "Hide inspector" => "Masquer l’inspecteur",
             "Split view" => "Double panneau",
             "Sort" => "Trier",
+            // Tri et filtre par type de la vue (barre d'outils).
+            "Sort and filter" => "Trier et filtrer",
+            "All types" => "Tous les types",
+            "Folders" => "Dossiers",
+            "Images" => "Images",
+            "Audio and video" => "Audio et vidéo",
+            "Archives" => "Archives",
+            "No items of this type" => "Aucun élément de ce type",
+            "Clear type filter" => "Retirer le filtre de type",
             "Name" => "Nom",
             "Size" => "Taille",
             "Type" => "Type",

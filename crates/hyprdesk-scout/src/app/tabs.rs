@@ -112,6 +112,20 @@ impl App {
                 browser.dialog = None;
                 return self.refresh(id, browser);
             }
+            TabAction::Filter(kind) => {
+                let tab = browser.tab_mut();
+                // Choisir le filtre déjà actif le retire.
+                tab.filter = if tab.filter == kind { None } else { kind };
+                browser.dialog = None;
+                return self.refresh(id, browser);
+            }
+            // Sous le bouton, comme le menu ⋯ ; il se recale dans la fenêtre.
+            TabAction::ViewMenu => {
+                browser.dialog = Some(Dialog::Context {
+                    at: iced::Point::new(browser.pointer.x, 50.),
+                    menu: Menu::View,
+                });
+            }
             // L'appui est déjà relevé (Message::Pointer passe avant) : la
             // largeur suivra le pointeur depuis là.
             TabAction::ColumnGrab(column) => {

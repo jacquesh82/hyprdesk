@@ -59,6 +59,25 @@ pub enum Kind {
     Special,
 }
 
+impl Kind {
+    /// Les types que propose le filtre d'une vue ; « Autres » (`File`)
+    /// recouvre aussi les fichiers spéciaux.
+    pub const FILTERS: [Self; 7] = [
+        Self::Directory,
+        Self::Image,
+        Self::Text,
+        Self::Pdf,
+        Self::Media,
+        Self::Archive,
+        Self::File,
+    ];
+
+    /// Un élément de ce type passe-t-il le filtre `self` ?
+    pub fn admits(self, kind: Kind) -> bool {
+        self == kind || (self == Self::File && kind == Self::Special)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Entry {
     pub path: PathBuf,

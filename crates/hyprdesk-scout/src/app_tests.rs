@@ -1234,3 +1234,80 @@ fn get_info_permissions_apply_to_the_file() {
     assert_eq!((info.original, info.mode), (0o600, 0o600), "droits relus");
     assert!(matches!(info.message, Some(Ok(_))));
 }
+
+// Tri et filtre par type depuis la barre d'outils (vue Icônes comprise).
+
+/// Rend au dernier chargement de l'onglet la liste du dossier, comme le
+/// ferait la tâche de lecture.
+fn deliver(bench: &mut Bench) {
+    let generation = bench.browser().tab().slot().generation;
+    let listing = scout_fs::list(
+        &Place::Local(bench.folder.clone()),
+        false,
+        Sort::Name,
+        false,
+        &Cancel::default(),
+        None,
+    );
+    let _ = bench.app.update(Message::Loaded {
+        window: bench.id,
+        tab: TAB,
+        slot: 0,
+        generation,
+        result: listing,
+    });
+}
+
+#[test]
+fn the_type_filter_keeps_only_that_kind_and_toggles_off() {
+    use crate::model::Kind;
+    let mut bench = Bench::new();
+    bench.act(Action::Tab(TabAction::Mode(Mode::Icons)));
+    bench.act(Action::Tab(TabAction::ViewMenu));
+    assert!(matches!(
+        bench.browser().dialog,
+        Some(Dialog::Context {
+            menu: Menu::View,
+            ..
+        })
+    ));
+    bench.act(Action::Tab(TabAction::Filter(Some(Kind::Directory))));
+    assert!(bench.browser().dialog.is_none(), "le choix ferme le menu");
+    assert_eq!(bench.browser().tab().filter, Some(Kind::Directory));
+    deliver(&mut bench);
+    let entries = &bench.browser().tab().slot().entries;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].path, bench.folder.join("sub"));
+    // Le même choix retire le filtre ; tout revient au chargement suivant.
+    bench.act(Action::Tab(TabAction::Filter(Some(Kind::Directory))));
+    assert_eq!(bench.browser().tab().filter, None);
+    deliver(&mut bench);
+    assert_eq!(bench.browser().tab().slot().entries.len(), FILES.len() + 1);
+}
+
+#[test]
+fn the_type_filter_falls_when_the_folder_changes() {
+    use crate::model::Kind;
+    let mut bench = Bench::new();
+    bench.act(Action::Tab(TabAction::Filter(Some(Kind::Text))));
+    bench.act(Action::Nav(NavAction::Reload));
+    assert_eq!(
+        bench.browser().tab().filter,
+        Some(Kind::Text),
+        "relire le même dossier garde le filtre"
+    );
+    let sub = bench.folder.join("sub");
+    bench.act(Action::Nav(NavAction::Navigate(
+        crate::browser::Route::Local(sub),
+    )));
+    assert_eq!(bench.browser().tab().filter, None);
+}
+
+#[test]
+fn the_other_files_filter_also_takes_special_files() {
+    use crate::model::Kind;
+    assert!(Kind::File.admits(Kind::Special));
+    assert!(Kind::File.admits(Kind::File));
+    assert!(!Kind::Image.admits(Kind::File));
+    assert!(!Kind::File.admits(Kind::Directory));
+}

@@ -59,7 +59,15 @@ impl<'a> Ui<'a> {
             ));
         }
         let modes = self.panel(modes, self.design.background, 9.).padding(2);
-        let mut tools = row![navigation, modes]
+        // Tri et filtre par type, pour toutes les vues (la Liste a aussi ses
+        // en-têtes) ; en surbrillance quand un filtre cache des éléments.
+        let view = self.glyph(
+            "sort",
+            Some(Action::Tab(TabAction::ViewMenu)),
+            "Sort and filter",
+            tab.filter.is_some(),
+        );
+        let mut tools = row![navigation, modes, view]
             .spacing(10)
             .align_y(Alignment::Center);
         if browser.size.width >= 800. {
