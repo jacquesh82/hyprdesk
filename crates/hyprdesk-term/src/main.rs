@@ -31,6 +31,7 @@ mod settings_cli;
 mod shortcuts;
 mod suggest;
 mod term;
+mod tint;
 mod ui;
 
 fn main() -> std::process::ExitCode {

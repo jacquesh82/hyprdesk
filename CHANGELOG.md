@@ -24,6 +24,11 @@ and this project adheres to
   Sizes are the space taken on the disk, or the length of the files.
   Folders and files go to the trash in two clicks, and the figures follow.
   In the terminal, `hyprdisk --print` and `--json`.
+- **HyprTerm: tint a terminal** — right-click a tab and pick one of eight
+  colors: the terminal background takes the tint and the tab is marked, so a
+  server or a project is recognized at a glance. The tint applies to every
+  pane of the tab, follows the terminal when it moves to another tab or
+  window, and holds when the theme changes (MLG-767).
 
 ### Changed
 

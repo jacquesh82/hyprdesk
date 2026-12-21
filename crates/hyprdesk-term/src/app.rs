@@ -18,6 +18,7 @@ use crate::request::Request;
 use crate::secrets::Secret;
 use crate::shortcuts::{Action, Bound, Keymap};
 use crate::term::{self, Effect, Term, TermId};
+use crate::tint::Tint;
 use hyprdesk_theme_client::{Palette, ThemeClient};
 use hyprterm_plugin::Event;
 use hyprterm_view::{Appearance, Context, GridSize};
@@ -182,6 +183,8 @@ pub enum Message {
     MoveTabTo(window::Id, usize, window::Id),
     /// L'onglet (premier numéro) rejoint l'autre en panneau.
     JoinTab(window::Id, usize, usize),
+    /// Menu d'onglet : teinte des terminaux de cet onglet (`None` : aucune).
+    TintTab(window::Id, usize, Option<Tint>),
     /// Menu d'onglet : cet onglet d'un cran à gauche (-1) ou à droite (1).
     MoveTabAt(window::Id, usize, isize),
     /// Réponse à « Fermer quand même ? ».
@@ -745,8 +748,22 @@ impl App {
     fn recolor(&mut self) {
         for t in self.terms.values_mut() {
             let p = self.config.profile(Some(&t.profile));
-            configure_colors(&mut t.screen, self.palette.as_ref(), p);
+            configure_colors(&mut t.screen, self.palette.as_ref(), p, t.tint);
         }
+    }
+
+    /// Teinte un terminal, ou lui rend les couleurs de son profil.
+    fn set_tint(&mut self, id: TermId, tint: Option<Tint>) {
+        if let Some(t) = self.terms.get_mut(&id) {
+            t.tint = tint;
+            let p = self.config.profile(Some(&t.profile));
+            configure_colors(&mut t.screen, self.palette.as_ref(), p, tint);
+        }
+    }
+
+    /// Teinte d'un onglet : celle de son panneau courant.
+    pub fn tab_tint(&self, tab: &Tab) -> Option<Tint> {
+        self.terms.get(&tab.focused_term()?)?.tint
     }
 
     /// Message passager en bas d'une fenêtre.
@@ -839,7 +856,7 @@ impl App {
         spec.env
             .push(("HYPRTERM_PANE".into(), id.to_string().into()));
         let mut t = Term::new(id, spec, profile, req.args.hold);
-        configure_colors(&mut t.screen, self.palette.as_ref(), profile);
+        configure_colors(&mut t.screen, self.palette.as_ref(), profile, None);
         self.terms.insert(id, t);
         id
     }
@@ -1072,7 +1089,14 @@ impl App {
             return Task::none();
         }
         let cwd = self.beside(w, req);
+        // Le panneau voisin est du même onglet : il en prend la teinte.
+        let tint = self
+            .windows
+            .get(&w)
+            .and_then(Win::tab)
+            .and_then(|t| self.tab_tint(t));
         let id = self.new_term(req, cwd);
+        self.set_tint(id, tint);
         let Some(win) = self.windows.get_mut(&w) else {
             self.terms.remove(&id);
             return Task::none();
@@ -1970,6 +1994,17 @@ impl App {
                 return self.open_window(tab);
             }
             Message::JoinTab(w, i, into) => return self.join_tab(w, i, into),
+            Message::TintTab(w, i, tint) => {
+                let ids: Vec<TermId> = self
+                    .windows
+                    .get(&w)
+                    .and_then(|win| win.tabs.get(i))
+                    .map(|t| t.panes.iter().map(|(_, id)| *id).collect())
+                    .unwrap_or_default();
+                for id in ids {
+                    self.set_tint(id, tint);
+                }
+            }
             Message::MoveTabAt(w, i, d) => {
                 if let Some(win) = self.windows.get_mut(&w) {
                     win.move_tab(i, d);
@@ -2533,8 +2568,14 @@ fn events(e: iced::Event, status: event::Status, id: window::Id) -> Option<Messa
 }
 
 /// Couleurs d'un écran : 16 couleurs ANSI, texte, fond, curseur, sélection.
-/// Celles du thème du bureau si le profil le suit, puis celles du profil.
-fn configure_colors(screen: &mut Screen, theme: Option<&Palette>, profile: &Profile) {
+/// Celles du thème du bureau si le profil le suit, puis celles du profil ;
+/// la teinte du terminal se mêle au fond obtenu.
+fn configure_colors(
+    screen: &mut Screen,
+    theme: Option<&Palette>,
+    profile: &Profile,
+    tint: Option<Tint>,
+) {
     let theme = theme.filter(|_| profile.follow_theme);
     let mut table = default_color_table();
     for (i, t) in table.iter_mut().enumerate().take(16) {
@@ -2546,11 +2587,16 @@ fn configure_colors(screen: &mut Screen, theme: Option<&Palette>, profile: &Prof
         }
     }
     let slot = |name: &str| theme.and_then(|p| p.slot(name)).map(rgb);
+    let background = profile.background.or(slot("bg"));
+    let background = match tint {
+        Some(t) => Some(t.over(background.unwrap_or(0))),
+        None => background,
+    };
     screen.colors.set_configured(
         table,
         &[
             (Dynamic::Foreground, profile.foreground.or(slot("fg"))),
-            (Dynamic::Background, profile.background.or(slot("bg"))),
+            (Dynamic::Background, background),
             (Dynamic::Cursor, profile.cursor_color.or(slot("accent"))),
             (
                 Dynamic::CursorText,
@@ -2730,6 +2776,36 @@ fn join_side(width: f32, cell_width: usize) -> dock::Side {
         dock::Side::Right
     } else {
         dock::Side::Bottom
+    }
+}
+
+#[cfg(test)]
+mod tint_tests {
+    use super::*;
+
+    /// La teinte se mêle au fond du profil, sans toucher au texte ; retirée,
+    /// elle rend le fond du profil.
+    #[test]
+    fn teindre_puis_retirer() {
+        let mut screen = Screen::new(2, 10, 0);
+        let profile = Profile {
+            background: Some(0x101014),
+            foreground: Some(0xe0e0e0),
+            ..Store::load(None, None).config().0.profile(None).clone()
+        };
+        configure_colors(&mut screen, None, &profile, Some(Tint::Blue));
+        assert_eq!(screen.colors.background(), Tint::Blue.over(0x101014));
+        assert_ne!(screen.colors.background(), 0x101014);
+        assert_eq!(screen.colors.foreground(), 0xe0e0e0);
+        configure_colors(&mut screen, None, &profile, None);
+        assert_eq!(screen.colors.background(), 0x101014);
+        // Sans fond réglé, c'est le noir par défaut qui est teinté.
+        let bare = Profile {
+            background: None,
+            ..profile
+        };
+        configure_colors(&mut screen, None, &bare, Some(Tint::Red));
+        assert_eq!(screen.colors.background(), Tint::Red.over(0));
     }
 }
 

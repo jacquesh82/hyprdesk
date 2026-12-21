@@ -3,6 +3,7 @@
 
 use crate::config::Profile;
 use crate::request::Request;
+use crate::tint::Tint;
 use hyprterm_pty::{Pty, Size, Spawn};
 use hyprterm_view::GridSize;
 use hyprterm_vt::screen::ScreenEvent;
@@ -63,6 +64,8 @@ pub struct Term {
     pub exited: bool,
     /// Profil du terminal (son nom dans les réglages).
     pub profile: String,
+    /// Teinte choisie dans le menu de l'onglet.
+    pub tint: Option<Tint>,
     /// Un programme attend un mot de passe.
     pub password: bool,
     /// Dossier annoncé par le shell (OSC 7).
@@ -150,6 +153,7 @@ impl Term {
             hold: hold || profile.hold,
             exited: false,
             profile: profile.name.clone(),
+            tint: None,
             password: false,
             osc7,
             osc52_pending: String::new(),
