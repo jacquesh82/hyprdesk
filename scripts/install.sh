@@ -434,7 +434,14 @@ if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
     mapfile -t APPS < <(plan_apps)
     mapfile -t BUILD_ARGS < <(hyprdesk_build_args "${APPS[@]}")
     hd_run "$(t "compilation de hyprdesk" "building hyprdesk")${APPS[*]:+, ${APPS[*]}}" \
-        cargo build --release --locked "${BUILD_ARGS[@]}"
+        env CARGO_PROFILE_RELEASE_STRIP=none cargo build --release --locked "${BUILD_ARGS[@]}"
+    # Symboles à part, binaires allégés comme avant : la pile d'un gel reste
+    # lisible (MLG-739). Jamais bloquant.
+    SYMBOLS="${XDG_STATE_HOME:-$HOME/.local/state}/hyprdesk/symboles"
+    SYMBOLS_OF=("${HYPRDESK_BINARIES[@]}")
+    for a in "${APPS[@]}"; do SYMBOLS_OF+=("$(hyprdesk_app "$a" 2)"); done
+    hyprdesk_symbols_split "${CARGO_TARGET_DIR:-target}/release" "$SYMBOLS" "${SYMBOLS_OF[@]}" \
+        || hd_warn "$(t "symboles de débogage non gardés (binutils absent ?)" "debug symbols not kept (binutils missing?)")"
     PKG_FILE=""
     # Pile PAM du verrouillage, que le paquet pose sinon (postinstall.sh) :
     # sans elle, hyprdesk se replie sur « login ». Jamais écrasée.

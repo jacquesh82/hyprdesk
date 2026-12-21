@@ -3,6 +3,7 @@ use crate::core::Color;
 use crate::graphics::color;
 use crate::graphics::compositor;
 use crate::graphics::error;
+use crate::graphics::gpu::{self, Stage};
 use crate::graphics::{self, Shell, Viewport};
 use crate::settings::{self, Settings};
 use crate::{Engine, Renderer};
@@ -15,6 +16,8 @@ pub struct Compositor {
     alpha_mode: wgpu::CompositeAlphaMode,
     engine: Engine,
     settings: Settings,
+    /// hyprdesk (MLG-739) : sonde de la carte, retirée avec ce compositeur.
+    _probe: gpu::Probe,
 }
 
 /// A compositor error.
@@ -184,6 +187,29 @@ impl Compositor {
             ..limits
         });
 
+        // hyprdesk (MLG-739) : mode de présentation retenu par wgpu pour les
+        // modes automatiques, pour le journal.
+        let present_mode = {
+            let available = compatible_surface
+                .as_ref()
+                .map(|s| s.get_capabilities(&adapter).present_modes)
+                .unwrap_or_default();
+            let order: &[wgpu::PresentMode] = match settings.present_mode {
+                wgpu::PresentMode::AutoVsync => {
+                    &[wgpu::PresentMode::FifoRelaxed]
+                }
+                wgpu::PresentMode::AutoNoVsync => {
+                    &[wgpu::PresentMode::Immediate, wgpu::PresentMode::Mailbox]
+                }
+                _ => std::slice::from_ref(&settings.present_mode),
+            };
+            order
+                .iter()
+                .copied()
+                .find(|mode| available.contains(mode))
+                .unwrap_or(wgpu::PresentMode::Fifo)
+        };
+
         let mut errors = Vec::new();
 
         for required_limits in limits {
@@ -203,6 +229,32 @@ impl Compositor {
 
             match result {
                 Ok((device, queue)) => {
+                    // hyprdesk (MLG-739) : wgpu attend sans limite la fin des
+                    // travaux avant de configurer une surface ; cette sonde
+                    // pose la même question avec une durée bornée.
+                    let probe = {
+                        let info = adapter.get_info();
+                        let device = device.clone();
+                        gpu::Probe::new(
+                            format!(
+                                "{:?}, {}, pilote {} {}, présentation {:?}",
+                                info.backend,
+                                info.name,
+                                info.driver,
+                                info.driver_info,
+                                present_mode,
+                            ),
+                            move |wait| {
+                                device
+                                    .poll(wgpu::PollType::Wait {
+                                        submission_index: None,
+                                        timeout: Some(wait),
+                                    })
+                                    .is_ok()
+                            },
+                        )
+                    };
+
                     let engine = Engine::new(
                         &adapter,
                         device,
@@ -219,6 +271,7 @@ impl Compositor {
                         alpha_mode,
                         engine,
                         settings,
+                        _probe: probe,
                     });
                 }
                 Err(error) => {
@@ -248,22 +301,24 @@ pub fn present(
     background_color: Color,
     on_pre_present: impl FnOnce(),
 ) -> Result<(), compositor::SurfaceError> {
-    match surface.get_current_texture() {
+    match gpu::stage(Stage::Acquire, || surface.get_current_texture()) {
         Ok(frame) => {
             let view = &frame
                 .texture
                 .create_view(&wgpu::TextureViewDescriptor::default());
 
-            let _submission = renderer.present(
-                Some(background_color),
-                frame.texture.format(),
-                view,
-                viewport,
-            );
+            let _submission = gpu::stage(Stage::Render, || {
+                renderer.present(
+                    Some(background_color),
+                    frame.texture.format(),
+                    view,
+                    viewport,
+                )
+            });
 
             // Present the frame
             on_pre_present();
-            frame.present();
+            gpu::stage(Stage::Present, || frame.present());
 
             Ok(())
         }

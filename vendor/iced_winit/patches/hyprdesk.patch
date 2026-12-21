@@ -39,9 +39,65 @@
                  debug::theme_changed(|| {
                      if is_first {
                          theme::Base::palette(window.state.theme())
-@@ -979,6 +982,9 @@
+@@ -787,10 +790,27 @@
+                             continue;
+                         }
+ 
++                        // hyprdesk (MLG-739) : carte graphique muette ou
++                        // veille annoncée. Pas de dessin, nouvel essai plus
++                        // tard ; clavier, messages et sockets continuent.
++                        graphics::gpu::window(id);
++                        if !graphics::gpu::drawable() {
++                            window.redraw_at = graphics::gpu::next_try();
++                            continue;
++                        }
++
+                         // Window was resized between redraws
+                         if window.surface_version
+                             != window.state.surface_version()
+                         {
++                            // hyprdesk (MLG-739) : `configure_surface` attend
++                            // sans limite la fin des travaux de la carte ; au
++                            // réveil d'une veille, elle peut ne jamais venir.
++                            if !graphics::gpu::ready() {
++                                window.redraw_at = graphics::gpu::next_try();
++                                continue;
++                            }
++
+                             let ui = user_interfaces
+                                 .remove(&id)
+                                 .expect("Remove user interface");
+@@ -802,10 +822,15 @@
+                             );
+                             layout_span.finish();
+ 
+-                            current_compositor.configure_surface(
+-                                &mut window.surface,
+-                                physical_size.width,
+-                                physical_size.height,
++                            graphics::gpu::stage(
++                                graphics::gpu::Stage::Configure,
++                                || {
++                                    current_compositor.configure_surface(
++                                        &mut window.surface,
++                                        physical_size.width,
++                                        physical_size.height,
++                                    );
++                                },
+                             );
+ 
+                             window.surface_version =
+@@ -978,7 +1003,17 @@
+ 
                          window.draw_preedit();
  
++                        // hyprdesk (MLG-739) : veille annoncée pendant la
++                        // préparation du dessin.
++                        if graphics::gpu::closed() {
++                            window.redraw_at = graphics::gpu::next_try();
++                            continue;
++                        }
++
                          let present_span = debug::present(id);
 +                        // hyprdesk : durée de la présentation, pour le
 +                        // journal (HyprTerm figé au réveil d'une veille).
@@ -49,7 +105,7 @@
                          match current_compositor.present(
                              &mut window.renderer,
                              &mut window.surface,
-@@ -994,10 +1000,28 @@
+@@ -994,26 +1029,86 @@
                                      // This is an unrecoverable error.
                                      panic!("{error:?}");
                                  }
@@ -69,17 +125,98 @@
 +                                    // est resté bloqué pendant l'attente.
 +                                    log::warn!(
 +                                        "présentation de la fenêtre {id:?} : \
-+                                        {error:?} après {} ms, surface \
-+                                        reconfigurée",
++                                        {error:?} après {} ms, surface à \
++                                        reconfigurer",
 +                                        present_start.elapsed().as_millis()
 +                                            / 100
 +                                            * 100
 +                                    );
 +
++                                    // hyprdesk (MLG-739) : reconfigurer ou
++                                    // détruire la surface attend la carte
++                                    // sans limite. Si elle ne répond pas, la
++                                    // surface sera refaite au dessin qui
++                                    // suivra sa réponse.
++                                    if !graphics::gpu::ready() {
++                                        window.forget_configuration();
++                                        window.redraw_at =
++                                            graphics::gpu::next_try();
++                                        continue;
++                                    }
++
                                      // Reconfigure surface and try redrawing
                                      let physical_size =
                                          window.state.physical_size();
-@@ -1401,13 +1425,19 @@
+ 
+                                     if error == compositor::SurfaceError::Lost {
+-                                        window.surface = current_compositor
+-                                            .create_surface(
+-                                                window.raw.clone(),
+-                                                physical_size.width,
+-                                                physical_size.height,
+-                                            );
+-                                    } else {
+-                                        current_compositor.configure_surface(
++                                        // hyprdesk (MLG-739) : l'original
++                                        // configurait la surface neuve avant
++                                        // de détruire l'ancienne. Une fenêtre
++                                        // n'a qu'une chaîne d'échange : refus
++                                        // du pilote, panique de wgpu et tous
++                                        // les shells perdus. Créée ici sans
++                                        // configuration (taille nulle), elle
++                                        // la reçoit au dessin suivant.
++                                        let surface = graphics::gpu::stage(
++                                            graphics::gpu::Stage::Create,
++                                            || {
++                                                current_compositor
++                                                    .create_surface(
++                                                        window::Handle::new(
++                                                            &window.raw,
++                                                        ),
++                                                        0,
++                                                        0,
++                                                    )
++                                            },
++                                        );
++                                        let lost = std::mem::replace(
+                                             &mut window.surface,
+-                                            physical_size.width,
+-                                            physical_size.height,
++                                            surface,
++                                        );
++                                        graphics::gpu::stage(
++                                            graphics::gpu::Stage::Destroy,
++                                            || drop(lost),
++                                        );
++                                        window.forget_configuration();
++                                    } else {
++                                        graphics::gpu::stage(
++                                            graphics::gpu::Stage::Configure,
++                                            || {
++                                                current_compositor
++                                                    .configure_surface(
++                                                        &mut window.surface,
++                                                        physical_size.width,
++                                                        physical_size.height,
++                                                    );
++                                            },
+                                         );
+                                     }
+ 
+@@ -1274,6 +1369,12 @@
+     }
+ 
+     let _ = ManuallyDrop::into_inner(user_interfaces);
++
++    // hyprdesk (MLG-739) : fin du programme sans attendre une carte muette.
++    if !graphics::gpu::settled() {
++        std::mem::forget(window_manager);
++        std::mem::forget(compositor);
++    }
+ }
+ 
+ /// Builds a window's [`UserInterface`] for the [`Program`].
+@@ -1401,23 +1502,38 @@
                  let _ = ui_caches.remove(&id);
                  let _ = interfaces.remove(&id);
  
@@ -102,6 +239,37 @@
                      }
  
                      events.push((
+                         id,
+                         core::Event::Window(core::window::Event::Closed),
+                     ));
++
++                    window.close();
+                 }
+ 
+                 if window_manager.is_empty() {
+-                    *compositor = None;
++                    // hyprdesk (MLG-739) : détruire le contexte d'une carte
++                    // muette attend, puis panique (wgpu). Abandonné : la
++                    // prochaine fenêtre en ouvrira un neuf.
++                    if graphics::gpu::settled() {
++                        *compositor = None;
++                    } else {
++                        std::mem::forget(compositor.take());
++                    }
+                 }
+             }
+             window::Action::GetOldest(channel) => {
+@@ -1636,7 +1752,9 @@
+                 }
+             }
+             window::Action::Screenshot(id, channel) => {
+-                if let Some(window) = window_manager.get_mut(id)
++                // hyprdesk (MLG-739) : une capture attend la carte sans limite.
++                if graphics::gpu::ready()
++                    && let Some(window) = window_manager.get_mut(id)
+                     && let Some(compositor) = compositor
+                 {
+                     let bytes = compositor.screenshot(
 --- a/src/platform.rs
 +++ b/src/platform.rs
 @@ -0,0 +1,67 @@
@@ -172,3 +340,173 @@
 +        }
 +    }
 +}
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -15,7 +15,7 @@
+ use crate::core::{
+     Color, InputMethod, Padding, Point, Rectangle, Size, Text, Vector,
+ };
+-use crate::graphics::Compositor;
++use crate::graphics::{self, Compositor};
+ use crate::program::{self, Program};
+ use crate::runtime::window::raw_window_handle;
+ 
+@@ -23,7 +23,59 @@
+ use winit::monitor::MonitorHandle;
+ 
+ use std::collections::BTreeMap;
+-use std::sync::Arc;
++use std::sync::{Arc, Weak};
++
++/// hyprdesk (MLG-739) : la fenêtre, donnée à sa surface sans qu'elle la
++/// retienne. L'original donnait un `Arc` : une surface abandonnée (carte
++/// graphique muette) gardait alors sa fenêtre à l'écran pour toujours.
++#[derive(Clone)]
++pub struct Handle(Weak<winit::window::Window>);
++
++impl Handle {
++    pub fn new(window: &Arc<winit::window::Window>) -> Self {
++        Self(Arc::downgrade(window))
++    }
++}
++
++#[allow(unsafe_code)]
++impl raw_window_handle::HasWindowHandle for Handle {
++    fn window_handle(
++        &self,
++    ) -> Result<
++        raw_window_handle::WindowHandle<'_>,
++        raw_window_handle::HandleError,
++    > {
++        let window = self
++            .0
++            .upgrade()
++            .ok_or(raw_window_handle::HandleError::Unavailable)?;
++        let raw = window.window_handle()?.as_raw();
++
++        // SAFETY : `Window` détruit ou abandonne la surface avant la fenêtre
++        // (ordre des champs) ; abandonnée, la surface n'est plus utilisée.
++        Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(raw) })
++    }
++}
++
++#[allow(unsafe_code)]
++impl raw_window_handle::HasDisplayHandle for Handle {
++    fn display_handle(
++        &self,
++    ) -> Result<
++        raw_window_handle::DisplayHandle<'_>,
++        raw_window_handle::HandleError,
++    > {
++        let window = self
++            .0
++            .upgrade()
++            .ok_or(raw_window_handle::HandleError::Unavailable)?;
++        let raw = window.display_handle()?.as_raw();
++
++        // SAFETY : la connexion vit autant que la boucle d'événements, donc
++        // plus longtemps que toute fenêtre.
++        Ok(unsafe { raw_window_handle::DisplayHandle::borrow_raw(raw) })
++    }
++}
+ 
+ pub struct WindowManager<P, C>
+ where
+@@ -60,10 +112,20 @@
+         let state = State::new(program, id, &window, system_theme);
+         let surface_size = state.physical_size();
+         let surface_version = state.surface_version();
+-        let surface = compositor.create_surface(
+-            window.clone(),
+-            surface_size.width,
+-            surface_size.height,
++        // hyprdesk (MLG-739) : configurer une surface attend la carte sans
++        // limite. Muette, la surface est créée sans configuration (taille
++        // nulle), faite plus tard par le premier dessin permis.
++        graphics::gpu::window(id);
++        let configured = graphics::gpu::ready();
++        let surface = graphics::gpu::stage(
++            graphics::gpu::Stage::Create,
++            || {
++                compositor.create_surface(
++                    Handle::new(&window),
++                    if configured { surface_size.width } else { 0 },
++                    if configured { surface_size.height } else { 0 },
++                )
++            },
+         );
+         let renderer = compositor.create_renderer();
+ 
+@@ -72,10 +134,10 @@
+         let _ = self.entries.insert(
+             id,
+             Window {
++                surface,
+                 raw: window,
+                 state,
+                 exit_on_close_request,
+-                surface,
+                 surface_version,
+                 renderer,
+                 mouse_interaction: mouse::Interaction::None,
+@@ -85,9 +147,16 @@
+             },
+         );
+ 
+-        self.entries
++        let window = self
++            .entries
+             .get_mut(&id)
+-            .expect("Get window that was just inserted")
++            .expect("Get window that was just inserted");
++
++        if !configured {
++            window.forget_configuration();
++        }
++
++        window
+     }
+ 
+     pub fn is_empty(&self) -> bool {
+@@ -163,11 +232,13 @@
+     C: Compositor<Renderer = P::Renderer>,
+     P::Theme: theme::Base,
+ {
++    /// hyprdesk (MLG-739) : avant `raw`, donc détruite avant la fenêtre dont
++    /// elle dépend et qu'elle ne retient plus ([`Handle`]).
++    pub surface: C::Surface,
+     pub raw: Arc<winit::window::Window>,
+     pub state: State<P>,
+     pub exit_on_close_request: bool,
+     pub mouse_interaction: mouse::Interaction,
+-    pub surface: C::Surface,
+     pub surface_version: u64,
+     pub renderer: P::Renderer,
+     pub redraw_at: Option<Instant>,
+@@ -181,6 +252,26 @@
+     C: Compositor<Renderer = P::Renderer>,
+     P::Theme: theme::Base,
+ {
++    /// hyprdesk (MLG-739) : la surface sera configurée au prochain dessin,
++    /// même si la taille ne change pas.
++    pub fn forget_configuration(&mut self) {
++        self.surface_version = self.state.surface_version().wrapping_sub(1);
++    }
++
++    /// hyprdesk (MLG-739) : ferme la fenêtre. Détruire sa surface attend la
++    /// carte sans limite : muette, la surface et le moteur de rendu sont
++    /// abandonnés (leur mémoire n'est pas rendue), la fenêtre se ferme
++    /// quand même.
++    pub fn close(self) {
++        if graphics::gpu::settled() {
++            graphics::gpu::stage(graphics::gpu::Stage::Destroy, || drop(self));
++        } else {
++            std::mem::forget(self.surface);
++            std::mem::forget(self.renderer);
++            std::mem::forget(self.preedit);
++        }
++    }
++
+     pub fn position(&self) -> Option<Point> {
+         self.raw
+             .outer_position()

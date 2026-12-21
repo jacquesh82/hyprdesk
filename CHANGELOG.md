@@ -47,6 +47,14 @@ and this project adheres to
 
 ### Fixed
 
+- **HyprTerm: a silent graphics card no longer freezes every window** — after
+  a suspend, the NVIDIA driver may never finish the work it was given, and
+  HyprTerm waited for it without a limit, with all its windows, the keyboard
+  and remote control. It now asks the card first, for one second at most:
+  without an answer, drawing is suspended and tried again later, while typing,
+  shells, tabs and `hyprterm @` go on. Drawing also stops before a suspend and
+  resumes after it. A lost surface no longer ends HyprTerm. The log names the
+  graphics engine in use and any drawing step that does not finish (MLG-739).
 - **Panorama: System module scrolls smoothly** — in the side-by-side zone and
   in the modules band, the curves of the System module now scroll
   continuously, as on a System page, instead of jumping once per second. Its
