@@ -89,6 +89,8 @@ fn suivre<H: text::Highlighter, E: Lignes + text::Editor>(
 /// première rangée par rapport à la zone de texte (défilement compris).
 pub trait Lignes {
     fn visibles(&self) -> Vec<(usize, f32)>;
+    /// Rangées à l'écran au-dessus de la ligne ; `None` si on ne la voit pas.
+    fn rangees_au_dessus(&self, ligne: usize) -> Option<i32>;
     /// Largeur de la plus longue rangée visible.
     fn largeur(&self) -> f32;
     /// HyprNote (NOTE.27) : ligne et colonne (caractères) sous le point,
@@ -118,6 +120,15 @@ impl Lignes for iced_graphics::text::Editor {
             }
         }
         v
+    }
+
+    fn rangees_au_dessus(&self, ligne: usize) -> Option<i32> {
+        let i = self
+            .buffer()
+            .layout_runs()
+            .filter(|run| run.line_top >= 0.0)
+            .position(|run| run.line_i == ligne)?;
+        i32::try_from(i).ok()
     }
 
     fn largeur(&self) -> f32 {
@@ -576,6 +587,14 @@ where
     /// Returns the selected text of the [`Content`].
     pub fn selection(&self) -> Option<String> {
         self.0.borrow().editor.copy()
+    }
+
+    /// HyprNote : rangées à l'écran au-dessus de cette ligne (NOTE.30).
+    pub fn rangees_au_dessus(&self, ligne: usize) -> Option<i32>
+    where
+        R::Editor: Lignes,
+    {
+        self.0.borrow().editor.rangees_au_dessus(ligne)
     }
 
     /// Returns the kind of [`LineEnding`] used for separating lines in the [`Content`].

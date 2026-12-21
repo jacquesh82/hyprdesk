@@ -67,6 +67,29 @@ pub fn tf(s: &'static str, valeurs: &[&dyn std::fmt::Display]) -> String {
 }
 
 const EN: &[(&str, &str)] = &[
+    // Sélection dans l'aperçu, copies, plan (MLG-740 à 742).
+    ("Sélection copiée", "Selection copied"),
+    ("Copier le bloc", "Copy block"),
+    ("Copier la section", "Copy section"),
+    ("Copier tout le document", "Copy whole document"),
+    ("Copier tout", "Copy all"),
+    ("Bloc copié", "Block copied"),
+    ("Section copiée", "Section copied"),
+    ("Document copié", "Document copied"),
+    ("Rien à copier ici", "Nothing to copy here"),
+    (
+        "Fichier trop gros pour être copié en entier",
+        "File too large to copy as a whole",
+    ),
+    ("Plan", "Outline"),
+    (
+        "Le plan montre les titres d'une note Markdown (.md).",
+        "The outline shows the headings of a Markdown note (.md).",
+    ),
+    (
+        "Aucun titre. Une ligne « # Titre » en fait un.",
+        "No headings. A line like “# Title” makes one.",
+    ),
     // Menu contextuel, chemin, format, sélection verticale (MLG-728 à 731).
     ("Copier", "Copy"),
     ("Coller", "Paste"),
@@ -358,7 +381,9 @@ mod tests {
     fn table_complete() {
         let src = [
             include_str!("app.rs"),
+            include_str!("app/apercu.rs"),
             include_str!("ui/mod.rs"),
+            include_str!("ui/apercu.rs"),
             include_str!("ui/panneau.rs"),
             include_str!("ui/fichiers.rs"),
             include_str!("app/fichiers.rs"),

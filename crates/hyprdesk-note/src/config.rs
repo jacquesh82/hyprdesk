@@ -19,6 +19,8 @@ pub enum Affichage {
 pub enum Vue {
     #[default]
     Notes,
+    /// Les titres de la note (MLG-742).
+    Plan,
     Fichiers,
     Recherche,
 }

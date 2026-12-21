@@ -24,6 +24,18 @@ and this project adheres to
   Sizes are the space taken on the disk, or the length of the files.
   Folders and files go to the trash in two clicks, and the figures follow.
   In the terminal, `hyprdisk --print` and `--json`.
+- **HyprNote: select and copy in the preview** — the rendered Markdown can now
+  be selected with the mouse, across headings, lists, tables and code
+  (double-click for a word, triple-click for a paragraph, Shift-click to
+  extend), and copied with Ctrl + C. The view scrolls when you drag past its
+  edge (MLG-740).
+- **HyprNote: copy a block, a section or the whole document** — hover a block
+  of the preview for its copy button, use the right-click menu in the preview
+  or the editor, or "Copy all" in the header (Ctrl + Shift + C). You get the
+  Markdown source; a code block gives its code alone (MLG-741).
+- **HyprNote: outline** — an Outline tab in the side pane lists the headings of
+  a Markdown note. A click goes there in the editor and in the preview, and the
+  current section stays marked (MLG-742).
 
 ### Changed
 
@@ -47,6 +59,8 @@ and this project adheres to
 
 ### Fixed
 
+- **HyprNote: code blocks of the preview use a monospace font** — they were
+  shown in the text font.
 - **Panorama: System module scrolls smoothly** — in the side-by-side zone and
   in the modules band, the curves of the System module now scroll
   continuously, as on a System page, instead of jumping once per second. Its

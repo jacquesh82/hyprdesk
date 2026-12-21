@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use iced::{Point, Task};
 
-use super::{App, Message, position};
+use super::{App, Copie, Message, position};
 use crate::langue::{t, tf};
 use crate::ui::editeur::{Action, Cursor, Edit, GesteBloc, LineEnding, Motion};
 use hyprdesk_note::annuler::Genre;
@@ -35,6 +35,9 @@ pub enum Commande {
     ToutSelectionner,
     CopierChemin,
     Reformater,
+    /// Un bloc, une section, le document (MLG-741).
+    CopierPartie(Copie),
+    ToutSelectionnerApercu,
     Bloc(GesteBloc),
     BlocClavier(Sens),
 }
@@ -62,6 +65,7 @@ impl App {
     pub(super) fn commande(&mut self, c: Commande) -> Task<Message> {
         if !matches!(c, Commande::Menu(_) | Commande::Colle(_)) {
             self.menu_editeur = None;
+            self.menu_apercu = None;
         }
         match c {
             Commande::Menu(p) => self.menu_editeur = Some(p),
@@ -82,6 +86,8 @@ impl App {
             }
             Commande::CopierChemin => return self.copier_chemin(),
             Commande::Reformater => return self.reformater(),
+            Commande::CopierPartie(c) => return self.copier_partie(c),
+            Commande::ToutSelectionnerApercu => self.tout_choisir_apercu(),
             Commande::Bloc(g) => self.geste_bloc(g),
             Commande::BlocClavier(s) => self.bloc_clavier(s),
         }
@@ -221,7 +227,7 @@ impl App {
     }
 
     /// Le curseur ordinaire en (ligne, octet), sans sélection.
-    fn placer(&mut self, ligne: usize, octet: usize) {
+    pub(super) fn placer(&mut self, ligne: usize, octet: usize) {
         if self.contenu.selection().is_some_and(|s| !s.is_empty()) {
             self.contenu.perform(Action::Move(Motion::Left));
         }
