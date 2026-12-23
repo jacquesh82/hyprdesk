@@ -790,10 +790,27 @@ async fn run_instance<P>(
                             continue;
                         }
 
+                        // hyprdesk (MLG-739) : carte graphique muette ou
+                        // veille annoncée. Pas de dessin, nouvel essai plus
+                        // tard ; clavier, messages et sockets continuent.
+                        graphics::gpu::window(id);
+                        if !graphics::gpu::drawable() {
+                            window.redraw_at = graphics::gpu::next_try();
+                            continue;
+                        }
+
                         // Window was resized between redraws
                         if window.surface_version
                             != window.state.surface_version()
                         {
+                            // hyprdesk (MLG-739) : `configure_surface` attend
+                            // sans limite la fin des travaux de la carte ; au
+                            // réveil d'une veille, elle peut ne jamais venir.
+                            if !graphics::gpu::ready() {
+                                window.redraw_at = graphics::gpu::next_try();
+                                continue;
+                            }
+
                             let ui = user_interfaces
                                 .remove(&id)
                                 .expect("Remove user interface");
@@ -805,10 +822,15 @@ async fn run_instance<P>(
                             );
                             layout_span.finish();
 
-                            current_compositor.configure_surface(
-                                &mut window.surface,
-                                physical_size.width,
-                                physical_size.height,
+                            graphics::gpu::stage(
+                                graphics::gpu::Stage::Configure,
+                                || {
+                                    current_compositor.configure_surface(
+                                        &mut window.surface,
+                                        physical_size.width,
+                                        physical_size.height,
+                                    );
+                                },
                             );
 
                             window.surface_version =
@@ -981,6 +1003,13 @@ async fn run_instance<P>(
 
                         window.draw_preedit();
 
+                        // hyprdesk (MLG-739) : veille annoncée pendant la
+                        // préparation du dessin.
+                        if graphics::gpu::closed() {
+                            window.redraw_at = graphics::gpu::next_try();
+                            continue;
+                        }
+
                         let present_span = debug::present(id);
                         // hyprdesk : durée de la présentation, pour le
                         // journal (HyprTerm figé au réveil d'une veille).
@@ -1015,29 +1044,71 @@ async fn run_instance<P>(
                                     // est resté bloqué pendant l'attente.
                                     log::warn!(
                                         "présentation de la fenêtre {id:?} : \
-                                        {error:?} après {} ms, surface \
-                                        reconfigurée",
+                                        {error:?} après {} ms, surface à \
+                                        reconfigurer",
                                         present_start.elapsed().as_millis()
                                             / 100
                                             * 100
                                     );
+
+                                    // hyprdesk (MLG-739) : reconfigurer ou
+                                    // détruire la surface attend la carte
+                                    // sans limite. Si elle ne répond pas, la
+                                    // surface sera refaite au dessin qui
+                                    // suivra sa réponse.
+                                    if !graphics::gpu::ready() {
+                                        window.forget_configuration();
+                                        window.redraw_at =
+                                            graphics::gpu::next_try();
+                                        continue;
+                                    }
 
                                     // Reconfigure surface and try redrawing
                                     let physical_size =
                                         window.state.physical_size();
 
                                     if error == compositor::SurfaceError::Lost {
-                                        window.surface = current_compositor
-                                            .create_surface(
-                                                window.raw.clone(),
-                                                physical_size.width,
-                                                physical_size.height,
-                                            );
-                                    } else {
-                                        current_compositor.configure_surface(
+                                        // hyprdesk (MLG-739) : l'original
+                                        // configurait la surface neuve avant
+                                        // de détruire l'ancienne. Une fenêtre
+                                        // n'a qu'une chaîne d'échange : refus
+                                        // du pilote, panique de wgpu et tous
+                                        // les shells perdus. Créée ici sans
+                                        // configuration (taille nulle), elle
+                                        // la reçoit au dessin suivant.
+                                        let surface = graphics::gpu::stage(
+                                            graphics::gpu::Stage::Create,
+                                            || {
+                                                current_compositor
+                                                    .create_surface(
+                                                        window::Handle::new(
+                                                            &window.raw,
+                                                        ),
+                                                        0,
+                                                        0,
+                                                    )
+                                            },
+                                        );
+                                        let lost = std::mem::replace(
                                             &mut window.surface,
-                                            physical_size.width,
-                                            physical_size.height,
+                                            surface,
+                                        );
+                                        graphics::gpu::stage(
+                                            graphics::gpu::Stage::Destroy,
+                                            || drop(lost),
+                                        );
+                                        window.forget_configuration();
+                                    } else {
+                                        graphics::gpu::stage(
+                                            graphics::gpu::Stage::Configure,
+                                            || {
+                                                current_compositor
+                                                    .configure_surface(
+                                                        &mut window.surface,
+                                                        physical_size.width,
+                                                        physical_size.height,
+                                                    );
+                                            },
                                         );
                                     }
 
@@ -1298,6 +1369,12 @@ async fn run_instance<P>(
     }
 
     let _ = ManuallyDrop::into_inner(user_interfaces);
+
+    // hyprdesk (MLG-739) : fin du programme sans attendre une carte muette.
+    if !graphics::gpu::settled() {
+        std::mem::forget(window_manager);
+        std::mem::forget(compositor);
+    }
 }
 
 /// Builds a window's [`UserInterface`] for the [`Program`].
@@ -1444,10 +1521,19 @@ fn run_action<'a, P, C>(
                         id,
                         core::Event::Window(core::window::Event::Closed),
                     ));
+
+                    window.close();
                 }
 
                 if window_manager.is_empty() {
-                    *compositor = None;
+                    // hyprdesk (MLG-739) : détruire le contexte d'une carte
+                    // muette attend, puis panique (wgpu). Abandonné : la
+                    // prochaine fenêtre en ouvrira un neuf.
+                    if graphics::gpu::settled() {
+                        *compositor = None;
+                    } else {
+                        std::mem::forget(compositor.take());
+                    }
                 }
             }
             window::Action::GetOldest(channel) => {
@@ -1666,7 +1752,9 @@ fn run_action<'a, P, C>(
                 }
             }
             window::Action::Screenshot(id, channel) => {
-                if let Some(window) = window_manager.get_mut(id)
+                // hyprdesk (MLG-739) : une capture attend la carte sans limite.
+                if graphics::gpu::ready()
+                    && let Some(window) = window_manager.get_mut(id)
                     && let Some(compositor) = compositor
                 {
                     let bytes = compositor.screenshot(

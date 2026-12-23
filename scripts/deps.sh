@@ -366,6 +366,41 @@ hyprdesk_hyprnote_defaults_remove() {
     return 1
 }
 
+# hyprdesk_symbols_split <dossier construit> <dossier des symboles> <binaire…> :
+# compilation, met à part la table des symboles de chaque binaire puis l'en
+# allège (MLG-739). La pile d'un processus figé ou d'un vidage mémoire se lit
+# ensuite avec ses noms de fonctions, retrouvée par le BuildID :
+#   gdb -iex "set debug-file-directory <dossier>" -p <pid>
+#   addr2line -Cfe <dossier>/.build-id/ab/cdef….debug 0x1234
+# Les trois dernières versions de chaque binaire sont gardées. Code 1 si une
+# étape manque : le binaire reste alors entier, donc utilisable.
+hyprdesk_symbols_split() {
+    local src="$1" dst="$2" b id debug rc=0 old
+    shift 2
+    command -v objcopy >/dev/null 2>&1 && command -v readelf >/dev/null 2>&1 || return 1
+    for b in "$@"; do
+        id="$(readelf -n -- "$src/$b" 2>/dev/null | sed -n 's/^ *Build ID: \([0-9a-f]\{40\}\)$/\1/p' | head -1)"
+        [[ -n "$id" ]] || { rc=1; continue; }
+        debug="$dst/.build-id/${id:0:2}/${id:2}.debug"
+        # Déjà allégé par une installation précédente, rien de neuf à garder.
+        [[ "$(readelf -SW -- "$src/$b" 2>/dev/null)" == *' .symtab '* ]] || { [[ -f "$dst/$b/$id" ]] || rc=1; continue; }
+        mkdir -p -- "$dst/$b" "${debug%/*}" || return 1
+        if objcopy --only-keep-debug -- "$src/$b" "$dst/$b/.$id" \
+            && mv -f -- "$dst/$b/.$id" "$dst/$b/$id" \
+            && ln -sfn -- "../../$b/$id" "$debug" \
+            && objcopy --strip-all -- "$src/$b" "$src/.$b.$$" \
+            && mv -f -- "$src/.$b.$$" "$src/$b"; then
+            while IFS= read -r old; do
+                rm -f -- "$dst/$b/$old" "$dst/.build-id/${old:0:2}/${old:2}.debug"
+            done < <(find "$dst/$b" -maxdepth 1 -type f ! -name '.*' -printf '%T@ %f\n' | sort -rn | tail -n +4 | cut -d' ' -f2)
+        else
+            rm -f -- "$dst/$b/.$id" "$src/.$b.$$"
+            rc=1
+        fi
+    done
+    return "$rc"
+}
+
 # hyprdesk_bins_place <dossier construit> <dossier cible> : compilation, pose
 # de tous les binaires du bureau. Chaque copie remplace l'ancienne d'un coup
 # (mv), jamais un binaire à moitié écrit. Code 1 au premier binaire absent ou

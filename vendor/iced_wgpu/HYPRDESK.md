@@ -23,6 +23,18 @@ quand ses capacités le permettent : la lentille de verre de hyprdesk
 (`src/ui/lens.rs`) copie la zone déjà dessinée derrière elle pour la
 réfracter. Sans cette capacité, configuration d'origine.
 
+Ajout : carte interrogée avec une limite (`src/window/compositor.rs`,
+MLG-739). Le compositeur donne à `iced_graphics::gpu` de quoi demander à la
+carte si ses travaux sont finis, sans dépasser un délai, et le moteur retenu
+(API, carte, pilote, mode de présentation) pour le journal. `present` déclare
+ses étapes : acquisition, rendu, présentation.
+
+Correction : attentes des images bornées (`src/image/cache.rs`, MLG-739).
+`load_image` et le fil d'envoi des images attendaient la carte sans limite.
+Le premier renonce après une seconde ; le second attend par tranches d'une
+seconde. La capture d'écran (`src/lib.rs`) garde son attente d'origine :
+iced_winit ne la lance que si la carte répond.
+
 ## Origine
 
 - Archive de départ : `iced_wgpu-0.14.0.crate`, https://static.crates.io/crates/iced_wgpu/iced_wgpu-0.14.0.crate

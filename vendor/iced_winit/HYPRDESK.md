@@ -45,6 +45,25 @@ sous `#[cfg(all(feature = "wayland", unix))]`, ou mieux un
 évite le registre global. Le correctif reste petit : deux appels dans
 `src/lib.rs` (ouverture, fermeture) et `src/platform.rs`.
 
+Correction : une carte muette ne fige plus la boucle (`src/lib.rs`,
+`src/window.rs`, MLG-739). `Surface::configure` de wgpu attend sans limite la
+fin des travaux de la carte. Après une veille (pilote NVIDIA), ces travaux
+peuvent ne jamais finir : au premier changement de taille, le fil unique de
+HyprTerm restait dans cet appel, avec toutes ses fenêtres, le clavier et la
+commande à distance. La reprise de MLG-588 passait par le même appel. La
+boucle demande maintenant `graphics::gpu::ready()` avant de configurer, créer
+ou détruire une surface ; sans réponse, la fenêtre garde sa dernière image et
+le dessin est retenté plus tard. Fenêtre fermée ou fin du programme pendant
+ce temps : la surface est abandonnée, pas détruite. `window::Handle` ne tient
+la fenêtre que par une référence faible, pour qu'une surface abandonnée ne la
+garde pas ouverte.
+
+Correction : surface perdue (`src/lib.rs`, MLG-739). Sur `Lost`, l'original
+configurait la surface neuve avant de détruire l'ancienne : wgpu refusait
+(« Invalid surface ») et le programme s'arrêtait, avec tous ses shells. La
+surface neuve est créée sans configuration, l'ancienne détruite, puis la
+configuration se fait au dessin suivant.
+
 ## Origine
 
 - Archive de départ : `iced_winit-0.14.1.crate`, https://static.crates.io/crates/iced_winit/iced_winit-0.14.1.crate

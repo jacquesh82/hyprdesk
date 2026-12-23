@@ -116,6 +116,9 @@ pub enum Message {
     RemoteChecked(Vec<String>, ipc::Answering, Result<bool, String>),
     Output(TermId, Vec<u8>),
     Exited(TermId),
+    /// La machine sort de veille : rien à changer, tout à redessiner.
+    #[cfg(unix)]
+    Awake,
     Input(TermId, Vec<u8>),
     Resize(TermId, GridSize),
     Scroll(TermId, i32),
@@ -1528,6 +1531,8 @@ impl App {
                 }
                 return Task::batch(tasks);
             }
+            #[cfg(unix)]
+            Message::Awake => {}
             Message::Exited(id) => {
                 let Some(t) = self.terms.get_mut(&id) else {
                     return Task::none();
@@ -2402,6 +2407,8 @@ impl App {
         if cfg!(unix) {
             subs.push(Subscription::run(palette));
         }
+        #[cfg(unix)]
+        subs.push(Subscription::run(crate::veille::subscription));
         subs.push(Subscription::run(hyprdesk_dnd::events).map(Message::Dnd));
         subs.push(Subscription::run(plugins::calls));
         subs.push(Subscription::run(watch));
