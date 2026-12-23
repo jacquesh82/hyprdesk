@@ -5,7 +5,6 @@ pub mod editeur;
 pub mod fichiers;
 pub mod lecture;
 pub mod panneau;
-pub mod selection;
 pub mod style;
 
 use std::time::SystemTime;

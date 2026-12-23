@@ -1575,7 +1575,12 @@ impl App {
 
     /// Clic droit dans un champ de saisie (MLG-309). Pas dans le champ de
     /// renommage du menu lui-même : le menu se fermerait sur lui.
-    pub(super) fn open_edit_menu(&mut self, surface: Id, can_copy: bool) -> Task<Msg> {
+    pub(super) fn open_edit_menu(
+        &mut self,
+        surface: Id,
+        can_copy: bool,
+        editable: bool,
+    ) -> Task<Msg> {
         if self.icon_menu.as_ref().is_some_and(|m| m.win == surface) {
             return Task::none();
         }
@@ -1586,7 +1591,7 @@ impl App {
             MenuTarget::Edit(EditRef {
                 surface,
                 can_copy,
-                editable: true,
+                editable,
                 can_paste: super::edit::clipboard_has_text(),
             }),
             surface,

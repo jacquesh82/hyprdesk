@@ -10,6 +10,13 @@ and this project adheres to
 
 ### Added
 
+- **LYRA: select and copy in the conversation** — the text of the drawer can now
+  be selected with the mouse, from one message to the next: replies, your own
+  messages, code, commands to confirm and errors (double-click for a word,
+  triple-click for a paragraph, Shift-click to extend; the view scrolls when
+  you drag past its edge). Copy with Ctrl + C, a right click, or **Copy
+  selection** above the input. A reply being written keeps the selection. This
+  replaces the **Select** button, which turned one reply into plain text.
 - **Panorama: Quick Look module** — previews every file selected in HyprFiles
   or on the desktop, in the free zone of the side-by-side view, in the modules
   band or as a widget of a layout. A single file is shown large, several as a

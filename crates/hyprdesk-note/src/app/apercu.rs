@@ -13,9 +13,9 @@ use super::{App, DEFILE_APERCU, EDITEUR, Message, VUE_APERCU, position};
 use crate::config::{Affichage, Vue};
 use crate::langue::t;
 use crate::ui::editeur::{Action, Cursor};
-use crate::ui::selection::{Geste, Ordre};
 use hyprdesk_note::blocs::{self, Document};
 use hyprdesk_note::syntaxe::Langage;
+use hyprdesk_selection::{Geste, Ordre};
 
 /// Ce que l'aperçu montre : un `markdown::Content` par bloc. Un bloc dont
 /// le texte n'a pas changé garde le sien.

@@ -5820,8 +5820,8 @@ impl Preview {
                 | chat::ChatMsg::Suggest(_)
                 | chat::ChatMsg::Switch(_)
                 | chat::ChatMsg::ToggleSteps(_)
-                | chat::ChatMsg::Select(_)
-                | chat::ChatMsg::EditorAction(_)
+                | chat::ChatMsg::Geste(_)
+                | chat::ChatMsg::CopySelection
                 | chat::ChatMsg::Provider(_)),
             ) => self.app.chat_update(m).map(|m| PreviewMsg::Ui(Box::new(m))),
             Msg::Frame => self

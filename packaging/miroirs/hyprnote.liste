@@ -7,6 +7,8 @@ paquet  hyprdesk-note
 membre  crates/hyprdesk-note
 membre  crates/hyprdesk-theme-client
 membre  crates/hyprnote-plugin
+# Sélection dans l'aperçu Markdown, commune avec LYRA.
+membre  crates/hyprdesk-selection
 # Explorateur : icônes de fichiers et glisser de HyprFiles (MLG-720, MLG-722).
 membre  crates/hyprdesk-files
 membre  crates/hyprdesk-dnd

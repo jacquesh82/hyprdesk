@@ -339,8 +339,9 @@ pub enum Msg {
     WidgetContext(Id, String),
     DeskContext(Id),
     IconMenu(context::CMsg),
-    /// Clic droit dans un champ de saisie : surface, sélection à copier (MLG-309).
-    EditMenu(Id, bool),
+    /// Clic droit dans un champ de saisie : surface, sélection à copier,
+    /// saisie permise (MLG-309).
+    EditMenu(Id, bool, bool),
     /// Clic droit sur un bouton du dock : écran, clé du bouton (MLG-307).
     DockMenu(String, String),
     /// Clic droit sur une application de la grille du Lanceur (MLG-308).
@@ -6080,7 +6081,9 @@ impl App {
                 self.open_desk_menu(win)
             }
             Msg::IconMenu(m) => self.icon_menu_update(m),
-            Msg::EditMenu(surface, can_copy) => self.open_edit_menu(surface, can_copy),
+            Msg::EditMenu(surface, can_copy, editable) => {
+                self.open_edit_menu(surface, can_copy, editable)
+            }
             Msg::DockMenu(monitor, key) => self.open_dock_menu(&monitor, &key),
             Msg::GridMenu(id) => self.open_grid_menu(id),
             Msg::Switcher(m) => self.switcher_update(m),
