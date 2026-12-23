@@ -76,6 +76,14 @@ pub fn switch_destination(options: &mut PluginOptions, value: String, home: &Pat
     options.insert(key, active);
 }
 
+/// Réglages du profil de `destination`, sans changer de profil actif : son
+/// état et ses copies se lisent quel que soit le dépôt en service.
+pub fn options_for(g: &crate::config::General, destination: &str, home: &Path) -> Options {
+    let mut g = g.clone();
+    switch_destination(&mut g.plugin_options, destination.to_owned(), home);
+    super::options(&g)
+}
+
 pub fn saved_repositories(options: &PluginOptions) -> impl Iterator<Item = &str> {
     options.iter().filter_map(|(key, settings)| {
         if !key.starts_with(PREFIX) {

@@ -23,6 +23,14 @@ pub async fn pick_folder(title: String, start: Option<PathBuf>) -> Option<PathBu
     }
 }
 
+/// Demande un ou plusieurs dossiers. Vide : annulé ; une erreur du portail
+/// est rendue, pour être dite.
+pub async fn pick_folders(title: String, start: Option<PathBuf>) -> Result<Vec<PathBuf>, String> {
+    open_all(&title, start.as_deref(), Want::Folders)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Demande une image (filtre image/*) ; `start` : dossier de départ.
 /// `None` : annulé, ou portail absent (l'erreur est journalisée).
 pub async fn pick_image(title: String, start: Option<PathBuf>) -> Option<PathBuf> {
@@ -81,10 +89,16 @@ pub async fn pick_file_of(
 /// (nom du filtre, [(0 = motif glob | 1 = type MIME, valeur)]).
 enum Want {
     Folder,
+    /// Plusieurs dossiers à la fois.
+    Folders,
     File(String, Vec<(u32, String)>),
 }
 
 async fn open(title: &str, start: Option<&Path>, want: Want) -> zbus::Result<Option<PathBuf>> {
+    Ok(open_all(title, start, want).await?.into_iter().next())
+}
+
+async fn open_all(title: &str, start: Option<&Path>, want: Want) -> zbus::Result<Vec<PathBuf>> {
     let conn = zbus::Connection::session().await?;
     // Le chemin de la requête se déduit du nom unique et du jeton : on
     // s'abonne à la réponse AVANT l'appel, sans quoi elle peut filer.
@@ -105,7 +119,11 @@ async fn open(title: &str, start: Option<&Path>, want: Want) -> zbus::Result<Opt
 
     let mut options: HashMap<&str, Value<'_>> = HashMap::new();
     options.insert("handle_token", Value::from(token.as_str()));
-    options.insert("directory", Value::from(matches!(want, Want::Folder)));
+    options.insert(
+        "directory",
+        Value::from(matches!(want, Want::Folder | Want::Folders)),
+    );
+    options.insert("multiple", Value::from(matches!(want, Want::Folders)));
     options.insert("modal", Value::from(true));
     if let Want::File(name, rules) = want {
         // Filtre `a(sa(us))` : (nom, [(0 = motif glob | 1 = type MIME, valeur)]).
@@ -127,17 +145,17 @@ async fn open(title: &str, start: Option<&Path>, want: Want) -> zbus::Result<Opt
     .await?;
 
     let Some(msg) = responses.next().await else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     let (code, results): (u32, HashMap<String, OwnedValue>) = msg.body().deserialize()?;
     if code != 0 {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     let uris: Vec<String> = match results.get("uris") {
         Some(v) => v.try_clone()?.try_into()?,
-        None => return Ok(None),
+        None => return Ok(Vec::new()),
     };
-    Ok(uris.first().and_then(|u| file_uri_path(u)))
+    Ok(uris.iter().filter_map(|u| file_uri_path(u)).collect())
 }
 
 /// `file:///home/moi/Mes%20images` → `/home/moi/Mes images`.

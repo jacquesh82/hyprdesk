@@ -20,6 +20,9 @@ const SOURCES: &[(&str, &str)] = &[
     ("bt", include_str!("plugins/bluetooth.rs")),
     ("autostart", include_str!("plugins/autostart.rs")),
     ("backup", include_str!("plugins/backup.rs")),
+    ("backup", include_str!("plugins/backup/tableau.rs")),
+    ("backup", include_str!("plugins/backup/restaurer.rs")),
+    ("backup", include_str!("plugins/backup/destinations.rs")),
     ("bar", include_str!("plugins/bar.rs")),
     ("colors", include_str!("plugins/colors.rs")),
     // Libellés des curseurs (`crate::colors::FIELDS`).
