@@ -22,7 +22,7 @@ impl App {
             .current_file
             .as_deref()
             .and_then(hyprdesk_files::uri::to_path);
-        let mut tab = self.new_tab(Place::Local(folder), self.settings.default_mode);
+        let mut tab = Tab::new(self.id(), Place::Local(folder), self.settings.default_mode);
         tab.reveal = reveal;
         let tab_id = tab.id;
         // Pas de visite guidée dans un dialogue : elle attend la prochaine

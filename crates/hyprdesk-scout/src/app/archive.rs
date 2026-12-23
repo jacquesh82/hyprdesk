@@ -204,7 +204,8 @@ impl App {
                 if self.browsers.contains_key(&browser) {
                     let front = self.bring_front(browser);
                     let reveal = self.with_browser(browser, |app, state| {
-                        app.push_tab(browser, state, Place::Local(path), state.tab().mode)
+                        let mode = app.mode_elsewhere(state);
+                        app.push_tab(browser, state, Place::Local(path), mode)
                     });
                     return Task::batch([reveal, front]);
                 }

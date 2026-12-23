@@ -17,6 +17,7 @@ mod config;
 mod dbus;
 mod desktop;
 mod filename;
+mod folder_views;
 mod fs;
 mod hyprland;
 mod info;

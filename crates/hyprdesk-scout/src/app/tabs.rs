@@ -67,24 +67,9 @@ impl App {
             }
             TabAction::Mode(mode) => {
                 browser.dialog = None;
-                let tab = browser.tab_mut();
-                if tab.mode == mode {
-                    return Task::none();
-                }
-                if tab.slots.len() > 1
-                    && let Some(last) = tab.slots.pop()
-                {
-                    tab.slots.clear();
-                    tab.slots.push(last);
-                    tab.active = 0;
-                }
-                tab.mode = mode;
-                tab.slot_mut().scroll.offset = 0.;
-                if mode == Mode::Gallery && tab.slot().selected.is_empty() {
-                    tab.slot_mut().select(0, false, false);
-                }
-                tab.clear_previews();
-                return self.activate(id, browser);
+                let view = self.set_mode(id, browser, mode);
+                let keep = self.keep_view(id, browser, |view| view.mode = Some(mode));
+                return Task::batch([view, keep]);
             }
             TabAction::Split => {
                 browser.dialog = None;
@@ -109,9 +94,15 @@ impl App {
                     tab.sort = sort;
                     tab.descending = false;
                 }
+                let order = crate::folder_views::Order {
+                    by: tab.sort,
+                    descending: tab.descending,
+                };
                 browser.dialog = None;
-                return self.refresh(id, browser);
+                let keep = self.keep_view(id, browser, |view| view.order = Some(order));
+                return Task::batch([self.refresh(id, browser), keep]);
             }
+            TabAction::ForgetView => return self.forget_view(id, browser),
             TabAction::Filter(kind) => {
                 let tab = browser.tab_mut();
                 // Choisir le filtre déjà actif le retire.
@@ -158,5 +149,32 @@ impl App {
             }
         }
         Task::none()
+    }
+
+    /// Passe l'onglet actif à `mode`, sans rien retenir pour son dossier.
+    pub(super) fn set_mode(
+        &mut self,
+        id: window::Id,
+        browser: &mut Browser,
+        mode: Mode,
+    ) -> Task<Message> {
+        let tab = browser.tab_mut();
+        if tab.mode == mode {
+            return Task::none();
+        }
+        if tab.slots.len() > 1
+            && let Some(last) = tab.slots.pop()
+        {
+            tab.slots.clear();
+            tab.slots.push(last);
+            tab.active = 0;
+        }
+        tab.mode = mode;
+        tab.slot_mut().scroll.offset = 0.;
+        if mode == Mode::Gallery && tab.slot().selected.is_empty() {
+            tab.slot_mut().select(0, false, false);
+        }
+        tab.clear_previews();
+        self.activate(id, browser)
     }
 }

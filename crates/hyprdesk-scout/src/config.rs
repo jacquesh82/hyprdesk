@@ -106,6 +106,9 @@ pub struct Settings {
     pub preview_hex: bool,
     pub file_manager_dbus: bool,
     pub default_mode: Mode,
+    /// Chaque dossier garde la vue, le tri et les tailles qu'on y choisit
+    /// (voir `crate::folder_views`).
+    pub remember_views: bool,
     /// Profil de comportement (MLG-647). Ses valeurs en vigueur sont
     /// `keymap`, `default_mode` et `layout`.
     pub behavior: crate::behavior::Profile,
@@ -154,6 +157,7 @@ impl Default for Settings {
             preview_hex: false,
             file_manager_dbus: false,
             default_mode: Mode::Icons,
+            remember_views: true,
             behavior: crate::behavior::Profile::default(),
             behavior_follows_desktop: true,
             behavior_kept: crate::behavior::Kept::default(),

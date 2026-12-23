@@ -70,6 +70,17 @@ impl App {
                 self.settings.restore_session = value;
                 self.save_settings(id)
             }
+            PrefAction::RememberViews(value) => {
+                self.settings.remember_views = value;
+                // Sans mémoire, une seule taille pour tous les dossiers.
+                let sizes = if value {
+                    Task::none()
+                } else {
+                    self.release_sizes(id, browser)
+                };
+                Task::batch([self.save_settings(id), sizes])
+            }
+            PrefAction::ForgetViews => self.forget_views(id, browser),
             PrefAction::PreviewHex(value) => {
                 self.settings.preview_hex = value;
                 // L'aperçu en place est refait avec le nouveau choix.
@@ -81,14 +92,15 @@ impl App {
     }
 
     /// Le profil a changé : la vue de l'onglet suit aussitôt, sous les
-    /// Réglages restés ouverts, si sa vue par défaut n'est plus `before`.
+    /// Réglages restés ouverts, si sa vue par défaut n'est plus `before` ; pas
+    /// celle qu'on a choisie pour ce dossier.
     fn behavior_changed(
         &mut self,
         id: window::Id,
         browser: &mut Browser,
         before: Mode,
     ) -> Task<Message> {
-        let view = if self.settings.default_mode == before {
+        let view = if self.settings.default_mode == before || self.mode_kept(browser.tab()) {
             Task::none()
         } else {
             self.show_default_view(id, browser)
@@ -98,11 +110,7 @@ impl App {
 
     /// Met l'onglet dans la vue par défaut, sans fermer le dialogue ouvert.
     fn show_default_view(&mut self, id: window::Id, browser: &mut Browser) -> Task<Message> {
-        let dialog = browser.dialog.take();
-        let mode = self.settings.default_mode;
-        let task = self.tabs_action(id, browser, TabAction::Mode(mode));
-        browser.dialog = dialog;
-        task
+        self.set_mode(id, browser, self.settings.default_mode)
     }
 
     /// Le bureau a publié ses préférences : « Comme le bureau » suit son
@@ -122,7 +130,9 @@ impl App {
         let windows: Vec<_> = self
             .browsers
             .iter()
-            .filter(|(_, b)| b.chooser.is_none() && b.tab().mode == before)
+            .filter(|(_, b)| {
+                b.chooser.is_none() && b.tab().mode == before && !self.mode_kept(b.tab())
+            })
             .map(|(id, _)| *id)
             .collect();
         Task::batch(

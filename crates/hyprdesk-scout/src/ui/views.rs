@@ -208,7 +208,7 @@ impl<'a> Ui<'a> {
         if let Some(hint) = self.slot_hint(slot, tab.filter.is_some()) {
             return hint;
         }
-        let edge = self.app.settings.icon_size;
+        let edge = self.app.sizes(tab).0;
         let pitch = grid_pitch(edge, self.size());
         let columns = grid_columns(slot.scroll.width, edge);
         // Le nom, raccourci à la largeur de sa case.
@@ -262,7 +262,7 @@ impl<'a> Ui<'a> {
         if let Some(hint) = self.slot_hint(slot, tab.filter.is_some()) {
             return hint;
         }
-        let edge = self.app.settings.row_size;
+        let edge = self.app.sizes(tab).1;
         let pitch = list_pitch(edge, self.size());
         let thumbnails = tab.mode == Mode::List && edge >= ROW_THUMBNAILS;
         let range = visible(
@@ -486,7 +486,7 @@ impl<'a> Ui<'a> {
                     },
                     7.,
                 )
-                .width(208. + (self.app.settings.row_size - ROW_DEFAULT).max(0.))
+                .width(208. + (self.app.sizes(tab).1 - ROW_DEFAULT).max(0.))
                 .height(Fill)
                 .clip(true),
             );
@@ -804,7 +804,7 @@ impl<'a> Ui<'a> {
     }
 
     pub(super) fn thumbnail(self, entry: &Entry, mode: Mode, edge: f32) -> El<'a> {
-        let side = thumb_edge(mode, self.app.settings.icon_size);
+        let side = thumb_edge(mode, edge);
         // L'autre taille en attendant : le zoom ne repasse pas par l'icône.
         let other = if side == THUMB_LARGE {
             THUMB_SMALL
@@ -1034,10 +1034,10 @@ impl<'a> Ui<'a> {
         let d = self.design;
         let tab = browser.tab();
         let scale = Scale::of(tab.mode);
-        let settings = &self.app.settings;
+        let (icon, row) = self.app.sizes(tab);
         let value = match scale {
-            Scale::Icon => settings.icon_size,
-            Scale::Row => settings.row_size,
+            Scale::Icon => icon,
+            Scale::Row => row,
             // Rien à agrandir : pas de réglage.
             Scale::Picture if !tab.magnifies() => return Space::new().into(),
             Scale::Picture => tab.magnifier.zoom,

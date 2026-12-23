@@ -511,6 +511,12 @@ impl Lang {
             "Reset columns" => "Colonnes d’origine",
             "Inspector width" => "Largeur de l’inspecteur",
             "Restore session" => "Restaurer la session",
+            "Remember the view of each folder" => "Retenir la vue de chaque dossier",
+            "Icons or list, sort order and icon size, as you last set them in the folder. Other folders use the default view." => {
+                "Icônes ou liste, ordre de tri et taille des icônes, tels que vous les avez laissés dans le dossier. Les autres dossiers prennent la vue par défaut."
+            }
+            "Forget views" => "Oublier les vues",
+            "Reset this folder’s view" => "Rétablir la vue de ce dossier",
             "Window layout" => "Disposition de la fenêtre",
             "Arrange blocks…" => "Recomposer les blocs…",
             "Reset layout" => "Disposition d’origine",

@@ -197,7 +197,7 @@ pub fn trash_snapshot() -> Result<Vec<TrashSnapshotItem>, String> {
 impl Step {
     /// L'élément `path`, venu de `original` s'il a été déplacé, sinon
     /// apparu ; `None` s'il n'est plus là.
-    fn capture(path: PathBuf, original: Option<PathBuf>) -> Option<Self> {
+    pub(crate) fn capture(path: PathBuf, original: Option<PathBuf>) -> Option<Self> {
         let identity = (&fs::symlink_metadata(&path).ok()?).into();
         Some(match original {
             Some(from) => Self::Moved {

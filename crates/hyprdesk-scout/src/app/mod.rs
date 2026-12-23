@@ -32,6 +32,7 @@ use std::{
 pub(crate) mod archive;
 mod chooser;
 mod files;
+mod folder_views;
 mod info;
 mod nav;
 mod net;
@@ -283,6 +284,11 @@ pub struct App {
     io: Arc<tokio::sync::Semaphore>,
     decode: Arc<tokio::sync::Semaphore>,
     settings_revision: Revision,
+    /// Vue retenue pour chaque dossier ; `views_valid` : son fichier a pu
+    /// être lu.
+    pub views: crate::folder_views::FolderViews,
+    views_valid: bool,
+    views_revision: Revision,
     session_revision: Revision,
     settings_valid: bool,
     startup_error: Option<String>,
@@ -306,6 +312,9 @@ impl App {
             |error| (Settings::default(), Some(error)),
             |settings| (settings, None),
         );
+        let (views, views_error) = crate::folder_views::FolderViews::load(&roots.state)
+            .map_or_else(|error| (Default::default(), Some(error)), |v| (v, None));
+        let views_valid = views_error.is_none();
         let palette = (settings.appearance == Appearance::Hyprdesk)
             .then(|| hyprdesk_theme_client::ThemeClient::new().palette().ok())
             .flatten();
@@ -359,9 +368,12 @@ impl App {
             io: Arc::new(tokio::sync::Semaphore::new(4)),
             decode: Arc::new(tokio::sync::Semaphore::new(2)),
             settings_revision: Revision::default(),
+            views,
+            views_valid,
+            views_revision: Revision::default(),
             session_revision: Revision::default(),
             settings_valid: startup_error.is_none(),
-            startup_error,
+            startup_error: startup_error.or(views_error),
             server,
             focused: None,
             published: HashSet::new(),
@@ -411,8 +423,11 @@ impl App {
         value
     }
 
+    /// Un onglet sur ce lieu, dans la vue retenue pour lui, sinon `mode`.
     fn new_tab(&mut self, place: Place, mode: Mode) -> Tab {
-        Tab::new(self.id(), place, mode)
+        let mut tab = Tab::new(self.id(), place, mode);
+        self.recall_view(&mut tab, mode);
+        tab
     }
 
     fn new_browser(&mut self, tabs: Vec<Tab>, active: usize) -> Task<Message> {
@@ -1016,15 +1031,16 @@ impl App {
 
     fn update_thumbnails(&mut self, id: window::Id, tab: &mut Tab) -> Task<Message> {
         let mode = tab.mode;
+        let (icon, row) = self.sizes(tab);
         let slot = tab.slot();
         let range = match mode {
             Mode::Icons => {
                 let width = slot.scroll.width.max(1.);
-                let columns = grid_columns(width, self.settings.icon_size);
+                let columns = grid_columns(width, icon);
                 grid_entries(
                     slot.entries.len(),
                     columns,
-                    grid_pitch(self.settings.icon_size, self.design.typography.body_size),
+                    grid_pitch(icon, self.design.typography.body_size),
                     slot.scroll.offset,
                     slot.scroll.height.max(300.),
                 )
@@ -1035,9 +1051,9 @@ impl App {
                 tab.film_scroll.offset,
                 tab.film_scroll.width.max(360.),
             ),
-            Mode::List if self.settings.row_size >= ROW_THUMBNAILS => visible(
+            Mode::List if row >= ROW_THUMBNAILS => visible(
                 slot.entries.len(),
-                list_pitch(self.settings.row_size, self.design.typography.body_size),
+                list_pitch(row, self.design.typography.body_size),
                 slot.scroll.offset,
                 slot.scroll.height.max(300.),
             ),
@@ -1046,7 +1062,7 @@ impl App {
         if range == tab.thumbnail_range {
             return Task::none();
         }
-        let edge = thumb_edge(mode, self.settings.icon_size);
+        let edge = thumb_edge(mode, icon);
         let mut queue: Vec<_> = slot.entries[range.clone()]
             .iter()
             .filter(|entry| preview::has_thumbnail(entry))
@@ -1856,6 +1872,18 @@ impl App {
             Message::JobDone(id, mut outcome) => {
                 let mut error = outcome.errors.first().cloned();
                 let steps = std::mem::take(&mut outcome.undo);
+                // Un dossier renommé ou déplacé garde sa vue.
+                let mut relocated = false;
+                for step in &steps {
+                    if let Step::Moved { from, path, .. } = step {
+                        relocated |= self.views.relocate(from, path);
+                    }
+                }
+                let views = if relocated {
+                    self.save_views(None)
+                } else {
+                    Task::none()
+                };
                 match outcome.history {
                     // Annulé : rétablir le refera.
                     Some(false) => self.redo.extend((!steps.is_empty()).then_some(steps)),
@@ -1928,7 +1956,7 @@ impl App {
                         })
                     })
                     .collect::<Vec<_>>();
-                return Task::batch(tasks.into_iter().chain([self.start_job(), focus]));
+                return Task::batch(tasks.into_iter().chain([self.start_job(), focus, views]));
             }
             Message::Pointer(id, event) => {
                 use crate::pointer::PointerEvent;
@@ -2534,8 +2562,17 @@ impl App {
         browser.path_input = None;
         browser.status = None;
         browser.search_input = search_input(&place, self.settings.plugins.search);
+        let remembers = self.remembers(browser);
         let tab = browser.tab_mut();
+        // Le même dossier, relu ou rouvert : sa vue reste comme elle est.
+        let moved = tab.place() != &place;
+        let columns = (tab.mode == Mode::Columns)
+            .then(|| tab.slots[0].place.root().map(Path::to_path_buf))
+            .flatten();
         tab.navigate(place, record);
+        if remembers && moved {
+            self.enter_folder(tab, columns.as_deref());
+        }
         self.load(id, tab, 0)
     }
 
@@ -2638,9 +2675,9 @@ impl App {
             let place = Place::Local(entry.path);
             match target {
                 OpenTarget::Current => self.navigate(id, browser, place, true),
-                OpenTarget::Tab => self.push_tab(id, browser, place, browser.tab().mode),
+                OpenTarget::Tab => self.push_tab(id, browser, place, self.mode_elsewhere(browser)),
                 OpenTarget::Window => {
-                    let tab = self.new_tab(place, browser.tab().mode);
+                    let tab = self.new_tab(place, self.mode_elsewhere(browser));
                     self.new_browser(vec![tab], 0)
                 }
             }
@@ -2795,6 +2832,7 @@ impl App {
     }
 
     fn reveal_cursor(&self, tab: &mut Tab, slot: usize) -> Task<Message> {
+        let (icon_size, row_size) = self.sizes(tab);
         let view = &mut tab.slots[slot];
         let Some(index) = view.cursor else {
             return Task::none();
@@ -2813,13 +2851,13 @@ impl App {
         }
         let (row, pitch) = if tab.mode == Mode::Icons {
             (
-                index / grid_columns(view.scroll.width, self.settings.icon_size),
-                grid_pitch(self.settings.icon_size, self.design.typography.body_size),
+                index / grid_columns(view.scroll.width, icon_size),
+                grid_pitch(icon_size, self.design.typography.body_size),
             )
         } else {
             (
                 index,
-                list_pitch(self.settings.row_size, self.design.typography.body_size),
+                list_pitch(row_size, self.design.typography.body_size),
             )
         };
         let y = reveal_offset(view.scroll.offset, view.scroll.height, row, pitch);
@@ -3523,7 +3561,10 @@ impl App {
             } else {
                 let mode = browser.tab().mode;
                 let stride = if mode == Mode::Icons {
-                    grid_columns(browser.tab().slot().scroll.width, app.settings.icon_size) as isize
+                    grid_columns(
+                        browser.tab().slot().scroll.width,
+                        app.sizes(browser.tab()).0,
+                    ) as isize
                 } else {
                     1
                 };

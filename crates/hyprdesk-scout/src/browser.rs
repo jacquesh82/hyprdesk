@@ -117,6 +117,9 @@ pub struct Tab {
     pub mode: Mode,
     pub sort: Sort,
     pub descending: bool,
+    /// Tailles propres au dossier affiché ; sinon celles des Réglages.
+    pub icon_size: Option<f32>,
+    pub row_size: Option<f32>,
     /// Filtre par type de la vue : seuls les éléments de ce type restent
     /// affichés. Tombe quand on change de dossier.
     pub filter: Option<Kind>,
@@ -155,6 +158,8 @@ impl Tab {
             mode,
             sort: Sort::Name,
             descending: false,
+            icon_size: None,
+            row_size: None,
             filter: None,
             slots: vec![Slot::new(place)],
             active: 0,
@@ -187,6 +192,12 @@ impl Tab {
 
     pub fn slot_mut(&mut self) -> &mut Slot {
         &mut self.slots[self.active]
+    }
+
+    /// Tailles des icônes et des lignes, `base` pour ce qui n'est pas propre
+    /// au dossier.
+    pub fn sizes(&self, (icon, row): (f32, f32)) -> (f32, f32) {
+        (self.icon_size.unwrap_or(icon), self.row_size.unwrap_or(row))
     }
 
     pub fn place(&self) -> &Place {
@@ -744,6 +755,8 @@ pub enum TabAction {
     Sort(Sort),
     /// Filtre par type de la vue (`None` : tous les types).
     Filter(Option<Kind>),
+    /// Oublier la vue retenue pour ce dossier.
+    ForgetView,
     /// Le bouton « Trier et filtrer » de la barre d'outils.
     ViewMenu,
     /// Appui sur la poignée d'une colonne de la liste (MLG-577).
@@ -917,6 +930,9 @@ pub enum PrefAction {
     SidebarWidth(f32),
     InspectorWidth(f32),
     RestoreSession(bool),
+    /// Garder la vue de chaque dossier, et oublier celles gardées.
+    RememberViews(bool),
+    ForgetViews,
     /// Double clic sur une image ou une vidéo : le Coup d'œil (MLG-595).
     PreviewHex(bool),
 }

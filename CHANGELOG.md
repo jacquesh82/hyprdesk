@@ -35,6 +35,12 @@ and this project adheres to
   the original or in a folder of your choice, up to the whole backup, with its
   progress. When a repository cannot be read, the page says why (MLG-781).
 
+- **HyprFiles: every folder remembers its view** — icons, list, columns or
+  gallery, sort order and icon size come back as you left them in the folder,
+  after a restart too, and follow a folder renamed or moved in HyprFiles.
+  Folders you never set use the default view. *Sort and filter* resets the view
+  of the folder; Settings forgets them all or turns this off (MLG-783).
+
 ### Changed
 
 - **Settings → Backup** is now split in four tabs: Overview, Restore,
