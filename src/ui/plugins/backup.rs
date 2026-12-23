@@ -1,37 +1,63 @@
 //! Paquet intégré « Sauvegarde » (MLG-374) : la page du service de
-//! sauvegarde du cœur (`crate::backup`). Destination (disque externe monté,
-//! dossier ou SFTP), création du dépôt et mot de passe au trousseau, état de
-//! la dernière copie, « Sauvegarder maintenant », fréquence (copies
-//! automatiques lancées par le démon), dossiers, exclusions et rétention.
+//! sauvegarde du cœur (`crate::backup`), en quatre onglets (MLG-781).
+//!
+//! - Vue d'ensemble ([`tableau`]) : l'état en une phrase, ce qu'il reste à
+//!   faire, où sont les données (tous les dépôts, l'actif et les autres), le
+//!   fonctionnement et l'activité ; suivie sans geste (disque branché, copie
+//!   lancée ailleurs).
+//! - Restaurer ([`restaurer`]) : depuis n'importe quel dépôt lisible, à côté
+//!   de l'original ou dans un dossier.
+//! - Destinations ([`destinations`]) : profils, ajout, mot de passe.
+//! - Dossiers et fréquence : ce qui est copié, quand, exclusions, rétention.
 //!
 //! La page ne fait que lire l'état partagé et commander le service : une
 //! copie tourne dans son propre processus (`hyprdesk backup run`), page
 //! fermée ou non.
 //!
-//! Suivi en direct (MLG-460) : panneau « En cours » relu chaque seconde
-//! (jauge, fichiers et octets, débit, temps, fichier en cours), Arrêter,
-//! Réessayer, prochaine copie, historique, vérification du dépôt ; liste
-//! effective des dossiers sauvegardés, sélections de HyprFiles comprises.
-//!
 //! Contrat d'un paquet de réglages : voir `docs/PLUGINS.md`.
 
-use std::collections::BTreeSet;
 use std::path::PathBuf;
 
+use crate::backup::tableau::{self as moteur, Depot};
 use crate::backup::{self, Availability, Destination, Summary, live, profiles};
 use crate::i18n::text;
-use iced::widget::{button, column, container, progress_bar, radio, row, text_input};
-use iced::{Alignment, Color, Element, Length, Task};
+use iced::widget::{button, column, radio, row, text_input};
+use iced::{Alignment, Element, Length, Task};
 
 use super::super::panel::PanelMsg;
-use super::super::{App, Msg as UiMsg, color};
+use super::super::{App, Msg as UiMsg};
 use super::{PluginInfo, PluginMsg};
+
+mod destinations;
+mod restaurer;
+mod tableau;
+
+pub const TABS: &[super::SubTab] = &[
+    ("apercu", "Vue d'ensemble"),
+    ("restaurer", "Restaurer"),
+    ("destinations", "Destinations"),
+    ("contenu", "Dossiers et fréquence"),
+];
+
+/// Fréquences proposées : valeur du réglage, libellé.
+const SCHEDULES: [(&str, &str); 3] = [
+    ("off", "À la demande"),
+    ("hourly", "Toutes les heures"),
+    ("daily", "Chaque jour"),
+];
+
+fn schedule_label(s: backup::Schedule) -> &'static str {
+    SCHEDULES
+        .iter()
+        .find(|(id, _)| *id == s.id())
+        .map_or("", |(_, label)| label)
+}
 
 pub const INFO: PluginInfo = PluginInfo {
     id: "backup",
     label: "Sauvegarde",
     icon: "hyprdesk-backup",
-    summary: "Sauvegardes Restic par dépôt : sources, fréquence et historique.",
+    summary: "Où sont vos copies et dans quel état ; restaurer, destinations, dossiers et fréquence.",
     builtin: true,
 };
 
@@ -51,8 +77,8 @@ pub struct Probe {
     pub availability: Option<Availability>,
     /// Disques amovibles montés.
     pub disks: Vec<PathBuf>,
-    /// Dépôts trouvés à proximité de la destination active.
-    pub repositories: Vec<String>,
+    /// Tous les dépôts connus, l'actif d'abord.
+    pub depots: Vec<Depot>,
     pub state: backup::State,
     pub summary: Summary,
     /// Un cache restic existe déjà (`~/.cache/restic`) sans destination
@@ -77,7 +103,7 @@ impl Default for Probe {
             password: false,
             availability: None,
             disks: Vec::new(),
-            repositories: Vec::new(),
+            depots: Vec::new(),
             state: backup::State::default(),
             summary: Summary::Unconfigured,
             foreign_repo: false,
@@ -158,10 +184,20 @@ pub struct State {
     pub stopping: bool,
     /// Copie de l'historique dépliée (son début).
     pub expanded: Option<i64>,
+    /// Tout l'historique montré.
+    pub all_history: bool,
+    /// Dépôt d'où restaurer, s'il a été choisi.
+    pub restore_from: Option<String>,
+    /// Restaurer dans `folder_draft` plutôt qu'à côté de l'original.
+    pub to_folder: bool,
+    pub folder_draft: String,
+    /// Restauration en cours : l'élément et son avancement.
+    pub restoring: Option<(PathBuf, backup::Progress)>,
+    /// Dépôt dont on donne le mot de passe (`None` : l'actif).
+    pub link: Option<String>,
+    /// Suivi en cours : une relecture plus ancienne ne se poursuit pas.
+    pub watch: u64,
 }
-
-/// Copies montrées avant « Toutes les copies ».
-const RECENT: usize = 12;
 
 impl State {
     fn can_switch(&self) -> bool {
@@ -169,6 +205,14 @@ impl State {
             && !self.reading
             && self.new_password.is_none()
             && !matches!(self.probe.summary, Summary::Running { .. })
+    }
+
+    /// Dépôt d'où restaurer : le choisi, sinon le premier lisible.
+    fn restore_depot(&self) -> Option<&Depot> {
+        self.restore_from
+            .as_ref()
+            .and_then(|r| self.probe.depots.iter().find(|d| d.repo == *r))
+            .or_else(|| moteur::restore_default(&self.probe.depots))
     }
 }
 
@@ -200,21 +244,40 @@ pub enum Msg {
     Rescheduled(Result<String, String>),
     /// Lit les copies du dépôt.
     LoadSnapshots,
-    Snapshots(Result<Vec<backup::Snapshot>, String>),
+    /// Copies lues, et de quel dépôt.
+    Snapshots(String, Result<Vec<backup::Snapshot>, String>),
     AllSnapshots,
     /// Parcourt la copie de ce rang (dans `snapshots`).
     OpenSnapshot(usize),
     CloseSnapshot,
     Browse(PathBuf),
-    Listed(PathBuf, Result<Vec<(backup::Node, bool)>, String>),
-    /// Restaure cet élément de la copie parcourue, à côté de l'original.
+    /// Contenu d'un dossier d'une copie (son identifiant).
+    Listed(String, PathBuf, Result<Vec<(backup::Node, bool)>, String>),
+    /// Passe à un autre dossier sauvegardé de la copie.
+    Root(PathBuf),
+    /// Restaure cet élément de la copie parcourue.
     Restore(PathBuf),
     Restored(Result<PathBuf, String>),
+    /// Avancement de la restauration à redessiner.
+    Pulse,
     /// Ouvre le dossier qui contient l'élément restauré.
     Reveal(PathBuf),
-    /// Relecture légère de l'état pendant une copie (chaque seconde).
-    Tick,
-    Live(backup::Options, Box<backup::State>),
+    /// Montre un onglet de la page.
+    Show(&'static str),
+    /// Restaure depuis ce dépôt : ses copies sont lues aussitôt.
+    RestoreFrom(String),
+    ToFolder(bool),
+    FolderDraft(String),
+    /// Donne le mot de passe de ce dépôt (onglet Destinations).
+    LinkRepository(String),
+    AllHistory,
+    /// Ajoute ou retire un dossier du réglage.
+    AddSource(&'static str),
+    RemoveSource(PathBuf),
+    /// Relecture légère : chaque seconde pendant une copie, sinon toutes les
+    /// cinq secondes (disque branché, copie lancée ailleurs).
+    Tick(u64),
+    Live(backup::Options, u64, Box<backup::State>, Vec<PathBuf>),
     /// Arrête proprement la copie en cours.
     Stop,
     Stopped(Result<String, String>),
@@ -233,6 +296,8 @@ fn forget_browse(s: &mut State) {
     s.all_snapshots = false;
     s.snapshot = None;
     s.nodes = None;
+    s.root = PathBuf::new();
+    s.dir = PathBuf::new();
     s.reading = false;
     s.restored = None;
 }
@@ -240,6 +305,7 @@ fn forget_browse(s: &mut State) {
 /// Lit le contenu de `dir` dans la copie, hors du fil de l'interface.
 fn list_dir(o: backup::Options, snapshot: String, dir: PathBuf) -> Task<UiMsg> {
     let at = dir.clone();
+    let id = snapshot.clone();
     Task::perform(
         async move {
             tokio::task::spawn_blocking(move || {
@@ -256,7 +322,7 @@ fn list_dir(o: backup::Options, snapshot: String, dir: PathBuf) -> Task<UiMsg> {
             .await
             .unwrap_or_else(|e| Err(e.to_string()))
         },
-        move |r| wrap(Msg::Listed(at.clone(), r)),
+        move |r| wrap(Msg::Listed(id.clone(), at.clone(), r)),
     )
 }
 
@@ -265,8 +331,10 @@ fn list_text(v: &str) -> String {
     backup::split_list(v).join(", ")
 }
 
-/// Relit l'état du service pour ces réglages.
-pub fn read(o: &backup::Options) -> Probe {
+/// Relit l'état du service pour ces réglages ; `detected` : dépôts déjà
+/// trouvés par la page.
+pub fn read(g: &crate::config::General, detected: Vec<String>) -> Probe {
+    let o = &backup::options(g);
     let home = backup::home();
     let dest = o.destination(&home);
     let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
@@ -300,20 +368,26 @@ pub fn read(o: &backup::Options) -> Probe {
         }
         _ => Vec::new(),
     };
+    let depots = moteur::depots(g, &mounts, repositories.into_iter().chain(detected), |r| {
+        // Déjà demandé au trousseau pour le profil actif.
+        match &dest {
+            Some(d) if d.repository() == r => keyring.clone(),
+            _ => live::keyring(r),
+        }
+    });
+    let held = depots.iter().all(|d| d.keyring == live::Keyring::Present);
     Probe {
         restic: backup::restic_version(),
         secret_tool,
         password: secret_tool && keyring == live::Keyring::Present,
-        keyring_owner: (keyring != live::Keyring::Present)
-            .then(live::keyring_owner)
-            .flatten(),
+        keyring_owner: (!held).then(live::keyring_owner).flatten(),
         keyring,
         next: backup::echeance::prochaine(o),
         sources,
         sources_error,
         availability,
         disks: backup::removable_mounts(&mounts),
-        repositories,
+        depots,
         state: backup::load_state(o),
         summary: backup::summary(o),
         foreign_repo,
@@ -323,10 +397,16 @@ pub fn read(o: &backup::Options) -> Probe {
 /// Relit l'état, hors du fil de l'interface.
 pub fn load(app: &App) -> Task<UiMsg> {
     let o = backup::options(&app.cfg.general);
-    let settings = o.clone();
+    let g = app.cfg.general.clone();
+    let detected = app
+        .panel
+        .as_ref()
+        .map(|p| p.backup.detected.clone())
+        .unwrap_or_default();
+    let settings = o;
     Task::perform(
         async move {
-            tokio::task::spawn_blocking(move || read(&o))
+            tokio::task::spawn_blocking(move || read(&g, detected))
                 .await
                 .unwrap_or_default()
         },
@@ -342,7 +422,7 @@ pub(in crate::ui) fn init_fields(app: &mut App) {
     };
     let s = &mut p.backup;
     s.scan = None;
-    s.dest_draft = crate::design_options::choice(&g, "backup.destination");
+    s.dest_draft.clear();
     s.password_draft.clear();
     for (i, f) in Field::ALL.iter().enumerate() {
         let name = format!("backup.{}", f.key());
@@ -398,11 +478,19 @@ fn later(ms: u64) -> Task<UiMsg> {
     )
 }
 
-/// Relecture légère de l'état (sans processus), une seconde après.
-fn tick() -> Task<UiMsg> {
+/// Relecture légère de l'état (sans processus), un peu plus tard.
+fn tick(watch: u64, running: bool) -> Task<UiMsg> {
+    let wait = std::time::Duration::from_secs(if running { 1 } else { 5 });
+    Task::perform(async move { tokio::time::sleep(wait).await }, move |_| {
+        wrap(Msg::Tick(watch))
+    })
+}
+
+/// Redessine la jauge d'une restauration.
+fn pulse() -> Task<UiMsg> {
     Task::perform(
-        async move { tokio::time::sleep(std::time::Duration::from_millis(1000)).await },
-        |_| wrap(Msg::Tick),
+        async { tokio::time::sleep(std::time::Duration::from_millis(500)).await },
+        |()| wrap(Msg::Pulse),
     )
 }
 
@@ -492,6 +580,8 @@ impl App {
             p.backup.loaded = false;
             p.backup.expanded = None;
             p.backup.stopping = false;
+            p.backup.link = None;
+            p.backup.restore_from = None;
         }
         if backup::needs_reschedule(&before, &after) {
             if let Some(p) = self.panel.as_mut() {
@@ -503,182 +593,14 @@ impl App {
         }
     }
 
-    /// Restauration : les copies par date, le parcours d'une copie, la
-    /// restauration d'un élément à côté de l'original.
-    fn backup_restore_section<'a>(&'a self, st: &'a State, ready: bool) -> Element<'a, UiMsg> {
-        let g = &self.cfg.general;
-        let fg = color(g.theme.fg, 1.0);
-        let dim = self.ink().dim;
-        let warn = crate::ui::tone::warning();
-        let font = self.font;
-        let small = move |t: String, c: Color| -> Element<'a, UiMsg> {
-            text(t)
-                .font(font)
-                .size(crate::ui::tokens::ts(12.0))
-                .color(c)
-                .into()
-        };
-        let mut col = column![self.section("Restaurer")].spacing(10);
-        if !ready {
-            col = col.push(small(
-                crate::i18n::tr(
-                    "Les copies se parcourent une fois la destination choisie et le dépôt prêt.",
-                )
-                .to_string(),
-                dim,
-            ));
-            return col.into();
+    /// Pose les dossiers sauvegardés et rafraîchit le champ saisi.
+    fn backup_set_sources(&mut self, v: &[String]) -> Result<Task<UiMsg>, String> {
+        let list = v.join(", ");
+        let task = self.backup_set("sources", &list)?;
+        if let Some(p) = self.panel.as_mut() {
+            p.backup.drafts[0] = list;
         }
-        if let Some(r) = &st.restored {
-            col = col.push(
-                row![
-                    small(crate::tr!("Restauré : {p}", p = r.display()), fg),
-                    self.backup_button("Montrer", Some(Msg::Reveal(r.clone()))),
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center)
-                .wrap(),
-            );
-        }
-        let Some(list) = &st.snapshots else {
-            col = col.push(small(
-                crate::i18n::tr(
-                    "Retrouvez un fichier ou un dossier tel qu'il était à une date : il revient à côté de l'original, qui n'est pas touché.",
-                )
-                .to_string(),
-                dim,
-            ));
-            col = col.push(if st.reading {
-                small(crate::i18n::tr("Lecture des copies…").to_string(), dim)
-            } else {
-                self.backup_button("Parcourir les copies", Some(Msg::LoadSnapshots))
-            });
-            return col.into();
-        };
-        // À l'heure locale (une copie faite ailleurs garde son instant).
-        let date = |s: &backup::Snapshot| {
-            s.time
-                .with_timezone(&chrono::Local)
-                .format("%Y-%m-%d %H:%M")
-                .to_string()
-        };
-        let Some(snap) = &st.snapshot else {
-            if list.is_empty() {
-                col = col.push(small(
-                    crate::i18n::tr("Aucune copie encore.").to_string(),
-                    dim,
-                ));
-                return col.into();
-            }
-            let now = chrono::Utc::now().timestamp();
-            let limit = if st.all_snapshots { list.len() } else { RECENT };
-            for (i, s) in backup::recent_first(list, limit) {
-                col = col.push(
-                    row![
-                        text(date(s))
-                            .font(font)
-                            .size(crate::ui::tokens::ts(13.0))
-                            .color(fg),
-                        small(backup::ago_text(now - s.time.timestamp()), dim),
-                        iced::widget::Space::new().width(Length::Fill),
-                        self.backup_button("Parcourir", Some(Msg::OpenSnapshot(i))),
-                    ]
-                    .spacing(10)
-                    .align_y(Alignment::Center),
-                );
-            }
-            if list.len() > limit {
-                col = col.push(self.backup_button_owned(
-                    crate::tr!("Toutes les copies ({n})", n = list.len()),
-                    Some(Msg::AllSnapshots),
-                ));
-            }
-            return col.into();
-        };
-        // Une copie parcourue.
-        col = col.push(
-            row![
-                text(crate::tr!("Copie du {d}", d = date(snap)))
-                    .font(font)
-                    .size(crate::ui::tokens::ts(13.0))
-                    .color(fg),
-                iced::widget::Space::new().width(Length::Fill),
-                self.backup_button("Autres copies", Some(Msg::CloseSnapshot)),
-            ]
-            .spacing(10)
-            .align_y(Alignment::Center),
-        );
-        let up = backup::browse_up(&st.dir, &st.root);
-        col = col.push(
-            text(st.dir.to_string_lossy().into_owned())
-                .font(font)
-                .size(crate::ui::tokens::ts(12.0))
-                .color(dim),
-        );
-        col = col.push(
-            row![
-                self.backup_button("Dossier parent", up.map(Msg::Browse)),
-                self.backup_button(
-                    "Restaurer ce dossier",
-                    // Le dossier de départ (le dossier personnel) : trop gros
-                    // pour revenir d'un bloc à côté de lui-même.
-                    (!st.reading && st.dir != st.root).then(|| Msg::Restore(st.dir.clone())),
-                ),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center)
-            .wrap(),
-        );
-        let Some(nodes) = &st.nodes else {
-            col = col.push(small(crate::i18n::tr("Lecture…").to_string(), dim));
-            return col.into();
-        };
-        if nodes.is_empty() {
-            col = col.push(small(crate::i18n::tr("Dossier vide.").to_string(), dim));
-        }
-        for (n, here) in nodes {
-            let is_dir = n.kind == backup::NodeKind::Dir;
-            let name: Element<'_, UiMsg> = if is_dir {
-                self.focusable(
-                    button(
-                        text(format!("{}/", n.name))
-                            .font(font)
-                            .size(crate::ui::tokens::ts(13.0)),
-                    )
-                    .padding([2, 0])
-                    .style(move |_, status| button::Style {
-                        background: None,
-                        text_color: if matches!(status, button::Status::Hovered) {
-                            color(g.theme.accent, 1.0)
-                        } else {
-                            fg
-                        },
-                        ..Default::default()
-                    })
-                    .on_press(wrap(Msg::Browse(n.path.clone()))),
-                )
-            } else {
-                text(n.name.clone())
-                    .font(font)
-                    .size(crate::ui::tokens::ts(13.0))
-                    .color(fg)
-                    .into()
-            };
-            let mut line = row![name].spacing(10).align_y(Alignment::Center);
-            if !is_dir {
-                line = line.push(small(backup::size_text(n.size), dim));
-            }
-            if !here {
-                line = line.push(small(crate::i18n::tr("supprimé depuis").to_string(), warn));
-            }
-            line = line.push(iced::widget::Space::new().width(Length::Fill));
-            line = line.push(self.backup_button(
-                "Restaurer",
-                (!st.reading).then(|| Msg::Restore(n.path.clone())),
-            ));
-            col = col.push(line);
-        }
-        col.into()
+        Ok(task)
     }
 
     fn backup_button_owned<'a>(&self, label: String, msg: Option<Msg>) -> Element<'a, UiMsg> {
@@ -690,472 +612,91 @@ impl App {
                     .size(crate::ui::tokens::ts(13.0)),
             )
             .padding([6, 14])
+            .style(button::secondary)
             .on_press_maybe(msg.map(wrap)),
             on,
         )
     }
 
     pub(in crate::ui) fn backup_page(&self) -> Element<'_, UiMsg> {
-        let g = &self.cfg.general;
-        let fg = color(g.theme.fg, 1.0);
-        let accent = color(g.theme.accent, 1.0);
-        let dim = self.ink().dim;
-        let warn = crate::ui::tone::warning();
-        let font = self.font;
+        let ink = self.ink();
         let Some(st) = self.panel.as_ref().map(|p| &p.backup).filter(|s| s.loaded) else {
             return text("Lecture…")
-                .font(font)
+                .font(self.font)
                 .size(crate::ui::tokens::ts(13.0))
-                .color(dim)
+                .color(ink.dim)
                 .into();
         };
-        let pr = &st.probe;
-        let small = move |t: String, c: Color| -> Element<'_, UiMsg> {
-            text(t)
-                .font(font)
-                .size(crate::ui::tokens::ts(12.0))
-                .color(c)
-                .into()
-        };
-        let o = backup::options(g);
-        let home = backup::home();
-        let dest = o.destination(&home);
-        let repo = dest.as_ref().map(Destination::repository);
-        let now = chrono::Utc::now().timestamp();
-
-        let mut col = column![self.section("Sauvegarde des données")].spacing(10);
-        // — Destination —
-        col = col.push(self.section("Destination"));
-        let can_switch = st.can_switch() && st.scan.is_none();
-        match &dest {
-            None => {
-                col = col.push(small(
-                    crate::i18n::tr("Aucune : choisissez un disque externe ou un dossier.")
-                        .to_string(),
-                    fg,
-                ));
-            }
-            Some(d) => {
-                if pr.availability == Some(Availability::DiskAbsent) {
-                    col = col.push(small(
-                        crate::i18n::tr(
-                            "Disque absent : les copies attendent qu'il soit branché, sans échec.",
-                        )
-                        .to_string(),
-                        warn,
-                    ));
-                }
-                if matches!(d, backup::Destination::Sftp(_)) {
-                    col = col.push(small(
-                        crate::i18n::tr(
-                            "SFTP : restic se connecte par ssh sans terminal ; il faut une clé sans phrase de passe ou un agent SSH.",
-                        )
-                        .to_string(),
-                        dim,
-                    ));
-                }
-            }
-        }
-        if pr.foreign_repo {
-            col = col.push(small(
-                crate::i18n::tr(
-                    "Un dépôt restic a déjà servi sur ce poste (cache ~/.cache/restic) : pour le reprendre, donnez sa destination puis son mot de passe.",
-                )
-                .to_string(),
-                dim,
-            ));
-        }
-        if pr.disks.is_empty() {
-            col = col.push(small(
-                crate::i18n::tr("Aucun disque externe branché.").to_string(),
-                dim,
-            ));
-        } else {
-            let mut disks = row![].spacing(8);
-            for m in &pr.disks {
-                let name = m
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| m.to_string_lossy().into_owned());
-                let label = crate::tr!("Utiliser « {d} »", d = name);
-                disks = disks.push(
-                    self.focusable_when(
-                        button(text(label).font(font).size(crate::ui::tokens::ts(13.0)))
-                            .padding([6, 14])
-                            .on_press_maybe(can_switch.then(|| wrap(Msg::UseDisk(m.clone())))),
-                        can_switch,
-                    ),
-                );
-            }
-            col = col.push(disks.wrap());
-        }
-        col = col.push(
-            row![
-                self.focusable(
-                    text_input(
-                        crate::i18n::tr("/chemin/du/dossier ou sftp:utilisateur@hôte:/chemin"),
-                        &st.dest_draft,
-                    )
-                    .font(font)
-                    .size(crate::ui::tokens::ts(13.0))
-                    .padding(6)
-                    .width(Length::Fill)
-                    .on_input(|v| wrap(Msg::DestDraft(v)))
-                    .on_submit(wrap(Msg::DestApply)),
-                ),
-                self.backup_button(
-                    "Choisir",
-                    (can_switch && !st.dest_draft.trim().is_empty()).then_some(Msg::DestApply),
-                ),
-                self.backup_button(
-                    "Désactiver le profil",
-                    (can_switch && dest.is_some()).then_some(Msg::DestClear),
-                ),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center),
-        );
-
-        let repositories: BTreeSet<&str> = pr
-            .repositories
-            .iter()
-            .chain(&st.detected)
-            .map(String::as_str)
-            .chain(profiles::saved_repositories(&g.plugin_options))
-            .chain(repo.as_deref())
-            .collect();
-        if st.scan.is_some() {
-            col = col.push(small(
-                crate::i18n::tr("Recherche des dépôts Restic…").into(),
-                dim,
-            ));
-        }
-        if !repositories.is_empty() {
-            col = col.push(self.section("Profils de sauvegarde"));
-        }
-        for repository in repositories {
-            let active = repo.as_deref() == Some(repository);
-            let mut line = row![
-                super::super::selectable::selectable(repository.to_string())
-                    .font(font)
-                    .size(crate::ui::tokens::ts(13.0))
-                    .color(fg)
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center);
-            if active {
-                line = line.push(small(crate::i18n::tr("Profil actif").into(), dim));
-            } else {
-                let switch = can_switch.then(|| Msg::SelectRepository(repository.to_owned()));
-                line = line.push(self.backup_button("Activer le profil", switch));
-            }
-            col = col.push(line.wrap());
-        }
-        let detected_repository = repo
-            .as_ref()
-            .is_some_and(|repo| pr.repositories.contains(repo) || st.detected.contains(repo));
-        // Dépôt à créer ou à relier : le mot de passe va au trousseau.
-        if dest.is_some() && !pr.password && pr.secret_tool && pr.restic.is_some() {
-            // La vraie cause : pas d'entrée, trousseau verrouillé ou injoignable.
-            let cause = repo
-                .as_deref()
-                .and_then(|r| pr.keyring.problem(r, pr.keyring_owner.as_deref()));
-            col = col.push(small(
-                match cause {
-                    Some(c) if !pr.keyring.missing() => c,
-                    _ => crate::i18n::tr(
-                        "Saisissez le mot de passe du dépôt pour le relier au profil actif.",
-                    )
-                    .to_string(),
-                },
-                warn,
-            ));
-            let ready = can_switch && pr.availability != Some(Availability::DiskAbsent);
-            col = col.push(
-                row![
-                    self.focusable(
-                        text_input(
-                            crate::i18n::tr("mot de passe d'un dépôt existant"),
-                            &st.password_draft
-                        )
-                        .secure(true)
-                        .font(font)
-                        .size(crate::ui::tokens::ts(13.0))
-                        .padding(6)
-                        .width(220)
-                        .on_input(|v| wrap(Msg::PasswordDraft(v)))
-                        .on_submit(wrap(Msg::Init(true))),
-                    ),
-                    self.backup_button(
-                        "Relier",
-                        (ready && !st.password_draft.trim().is_empty()).then_some(Msg::Init(true)),
-                    ),
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center)
-                .wrap(),
-            );
-            if !detected_repository {
-                col = col.push(self.backup_button(
-                    "Créer le dépôt (mot de passe tiré au hasard)",
-                    ready.then_some(Msg::Init(false)),
-                ));
-            }
-        }
+        // Communs aux onglets : le mot de passe à noter, le dernier résultat.
+        let mut col = column![].spacing(10);
         if let Some(pw) = &st.new_password {
             let card = column![
-                small(
+                self.backup_small(
                     crate::i18n::tr(
                         "Mot de passe du dépôt, rangé dans le trousseau. Notez-le ailleurs : sans lui, la sauvegarde est illisible. Il ne sera plus montré.",
                     )
                     .to_string(),
-                    fg,
+                    ink.fg,
                 ),
                 super::super::selectable::selectable(pw.clone())
                     .font(iced::Font::MONOSPACE)
                     .size(crate::ui::tokens::ts(15.0))
-                    .color(fg),
+                    .color(ink.fg),
                 self.backup_button("C'est noté", Some(Msg::PasswordNoted)),
             ]
             .spacing(8);
-            col = col.push(container(card).padding(12).style(move |_| {
-                container::Style {
-                    background: Some(Color { a: 0.12, ..accent }.into()),
-                    border: iced::Border::default()
-                        .rounded(10)
-                        .width(1)
-                        .color(Color { a: 0.4, ..accent }),
-                    ..Default::default()
-                }
-            }));
-        }
-
-        // Outils absents : dits, avec le paquet à installer.
-        if pr.restic.is_none() {
-            col = col.push(small(
-                crate::i18n::tr(
-                    "restic n'est pas installé : installez le paquet restic pour sauvegarder.",
-                )
-                .to_string(),
-                warn,
-            ));
-        }
-        if !pr.secret_tool {
-            col = col.push(small(
-                crate::i18n::tr(
-                    "secret-tool est absent (paquet libsecret) : le mot de passe du dépôt ne peut pas être rangé dans le trousseau.",
-                )
-                .to_string(),
-                warn,
-            ));
+            col = col.push(self.backup_card(card, Some(ink.accent)));
         }
         if let Some((ok, m)) = &st.outcome {
-            col = col.push(small(m.clone(), if *ok { accent } else { warn }));
-        }
-
-        // — État —
-        col = col.push(self.section("État"));
-        let tone = match &pr.summary {
-            Summary::Failed { .. }
-            | Summary::Late { .. }
-            | Summary::Waiting { .. }
-            | Summary::Interrupted { .. } => warn,
-            Summary::Running { .. } => accent,
-            _ => fg,
-        };
-        col = col.push(
-            text(backup::summary_text(&pr.summary, now))
-                .font(font)
-                .size(crate::ui::tokens::ts(15.0))
-                .color(tone),
-        );
-        if let Some(last) = pr.state.last_success
-            && let Some(t) = chrono::DateTime::from_timestamp(last, 0)
-        {
-            let local = t.with_timezone(&chrono::Local);
-            let mut line = crate::tr!(
-                "{d} · {s} ajoutés",
-                d = local.format("%Y-%m-%d %H:%M").to_string(),
-                s = backup::size_text(pr.state.last_added)
-            );
-            if pr.state.last_unreadable > 0 {
-                line += &crate::tr!(" ; {n} fichiers illisibles", n = pr.state.last_unreadable);
-            }
-            col = col.push(small(line, dim));
-        }
-        if dest.is_some() {
-            col = col.push(small(
-                if o.schedule == backup::Schedule::Off {
-                    crate::i18n::tr("Copies à la demande seulement.").to_string()
-                } else if pr.next.is_some() {
-                    crate::i18n::tr("Copies automatiques en marche.").to_string()
-                } else {
-                    crate::i18n::tr(
-                        "Copies automatiques en attente : le dépôt est à créer ou à relier.",
-                    )
-                    .to_string()
-                },
-                if o.schedule != backup::Schedule::Off && pr.next.is_none() {
-                    warn
-                } else {
-                    dim
-                },
-            ));
-        }
-        if let Some(n) = pr.next.filter(|_| dest.is_some()) {
-            col = col.push(small(live::next_text(n, now), dim));
-        }
-        let running = matches!(pr.summary, Summary::Running { .. });
-        // — En cours — : la copie suivie en direct, d'où qu'elle vienne.
-        if running && let Some(r) = &pr.state.running {
-            col = col.push(self.section("Suivi en direct"));
-            let track = color(g.theme.fg, 0.15);
-            col = col.push(
-                progress_bar(0.0..=1.0, r.percent.clamp(0.0, 1.0) as f32)
-                    .girth(8)
-                    .length(Length::Fill)
-                    .style(move |_| progress_bar::Style {
-                        background: track.into(),
-                        bar: accent.into(),
-                        border: iced::Border::default().rounded(4),
-                    }),
-            );
-            for (i, l) in live::progress_lines(r, now).into_iter().enumerate() {
-                col = col.push(if i == 0 {
-                    text(l)
-                        .font(font)
-                        .size(crate::ui::tokens::ts(13.0))
-                        .color(fg)
-                        .into()
-                } else {
-                    small(l, dim)
-                });
-            }
-            col = col.push(if st.stopping {
-                small(
-                    crate::i18n::tr("Arrêt en cours : restic finit proprement…").to_string(),
-                    dim,
-                )
+            let tone = if *ok {
+                ink.accent
             } else {
-                self.backup_button("Arrêter", Some(Msg::Stop))
-            });
+                crate::ui::tone::warning()
+            };
+            col = col.push(self.backup_small(m.clone(), tone));
         }
-        let can_run = dest.is_some()
-            && pr.restic.is_some()
-            && pr.password
-            && !running
-            && pr.availability != Some(Availability::DiskAbsent);
-        let has_sources = pr.sources.iter().any(live::Source::passed);
-        let retry = matches!(
-            pr.summary,
-            Summary::Failed { .. } | Summary::Interrupted { .. }
-        );
-        col = col.push(
-            row![
-                self.backup_button(
-                    if retry {
-                        "Réessayer"
-                    } else {
-                        "Sauvegarder maintenant"
-                    },
-                    (can_run && has_sources).then_some(Msg::RunNow)
-                ),
-                self.backup_button("Vérifier le dépôt", can_run.then_some(Msg::Check)),
-            ]
-            .spacing(8)
-            .wrap(),
-        );
+        let page = if self.on_subtab(INFO.id, "restaurer") {
+            self.backup_restore_page(st)
+        } else if self.on_subtab(INFO.id, "destinations") {
+            self.backup_destinations(st)
+        } else if self.on_subtab(INFO.id, "contenu") {
+            self.backup_content(st)
+        } else {
+            self.backup_dashboard(st)
+        };
+        col.push(page).into()
+    }
 
-        // — Historique —
-        if !pr.state.history.is_empty() {
-            col = col.push(self.section("Historique"));
-            for r in pr.state.recent(10) {
-                let bad = matches!(
-                    r.result.as_str(),
-                    backup::RESULT_FAILED | backup::RESULT_INTERRUPTED
-                );
-                let mut line = row![small(
-                    backup::live::record_line(r),
-                    if r.result == backup::RESULT_FAILED {
-                        warn
-                    } else {
-                        fg
-                    }
-                )]
-                .spacing(10)
-                .align_y(Alignment::Center);
-                if bad && !r.message.is_empty() {
-                    line = line.push(self.backup_button(
-                        if st.expanded == Some(r.started) {
-                            "Masquer"
-                        } else {
-                            "Détails"
-                        },
-                        Some(Msg::ToggleRecord(r.started)),
-                    ));
-                }
-                col = col.push(line);
-                if bad && st.expanded == Some(r.started) {
-                    col = col.push(
-                        container(
-                            super::super::selectable::selectable(r.message.clone())
-                                .font(font)
-                                .size(crate::ui::tokens::ts(12.0))
-                                .color(dim),
-                        )
-                        .padding([0, 16]),
-                    );
-                }
-            }
-        }
-
-        // — Restaurer —
-        col = col.push(
-            self.backup_restore_section(st, dest.is_some() && pr.restic.is_some() && pr.password),
-        );
-
-        // — Fréquence —
-        col = col.push(self.section("Fréquence"));
-        let labels: [(&'static str, &'static str); 3] = [
-            ("off", "À la demande"),
-            ("hourly", "Toutes les heures"),
-            ("daily", "Chaque jour"),
-        ];
-        let current = labels.iter().position(|(id, _)| *id == o.schedule.id());
-        col = col.push(
-            row(labels.iter().enumerate().map(|(i, (_, label))| {
-                self.focusable(
-                    radio(crate::i18n::tr(label), i, current, move |v| {
-                        wrap(Msg::Schedule(labels[v].0))
-                    })
-                    .font(font)
-                    .size(crate::ui::tokens::ts(14.0)),
-                )
-            }))
-            .spacing(14)
-            .wrap(),
-        );
-        if dest.is_some() {
-            col = col.push(small(
-                crate::i18n::tr("La sauvegarde automatique utilise le profil actif.").into(),
-                dim,
+    /// Onglet Dossiers et fréquence.
+    fn backup_content<'a>(&'a self, st: &'a State) -> Element<'a, UiMsg> {
+        let g = &self.cfg.general;
+        let ink = self.ink();
+        let (fg, dim) = (ink.fg, ink.dim);
+        let warn = crate::ui::tone::warning();
+        let font = self.font;
+        let pr = &st.probe;
+        let o = backup::options(g);
+        let home = backup::home();
+        let mut col = column![self.section("Dossiers")].spacing(10);
+        // Liste effective : le réglage, puis ce qu'ajoute HyprFiles.
+        if let Some(e) = &pr.sources_error {
+            col = col.push(self.backup_small(
+                crate::tr!("Sélections de HyprFiles illisibles : {e}", e = e),
+                warn,
+            ));
+        } else if pr.sources.is_empty() {
+            col = col.push(self.backup_small(
+                crate::i18n::tr("Aucun dossier choisi : rien ne serait copié.").into(),
+                warn,
             ));
         }
-
-        // — Dossiers —
-        col = col.push(self.section("Dossiers"));
-        // Liste effective : le réglage, puis ce qu'ajoute HyprFiles.
-        col = col.push(small(
-            crate::i18n::tr("Dossiers sauvegardés à chaque copie :").to_string(),
-            dim,
-        ));
         for src in &pr.sources {
             let mut line = row![
                 text(live::tilde(&src.path, &home))
                     .font(font)
                     .size(crate::ui::tokens::ts(13.0))
                     .color(fg),
-                small(
+                self.backup_small(
                     crate::tr!("ajouté par {o}", o = live::source_origin_text(src.origin)),
                     dim
                 ),
@@ -1163,29 +704,27 @@ impl App {
             .spacing(10)
             .align_y(Alignment::Center);
             if let Some(n) = live::source_note(src, &home) {
-                line = line.push(small(n, if src.covered_by.is_some() { dim } else { warn }));
+                line = line
+                    .push(self.backup_small(n, if src.covered_by.is_some() { dim } else { warn }));
             }
             line = line.push(iced::widget::Space::new().width(Length::Fill));
-            if src.origin == live::SourceOrigin::HyprFiles {
-                line = line.push(
-                    self.backup_button("Retirer", Some(Msg::RemoveSelection(src.path.clone()))),
-                );
-            }
-            col = col.push(line.wrap());
-        }
-        if let Some(e) = &pr.sources_error {
-            col = col.push(small(
-                crate::tr!("Sélections de HyprFiles illisibles : {e}", e = e),
-                warn,
+            line = line.push(self.backup_quiet(
+                "Retirer",
+                Some(match src.origin {
+                    live::SourceOrigin::HyprFiles => Msg::RemoveSelection(src.path.clone()),
+                    live::SourceOrigin::Settings => Msg::RemoveSource(src.path.clone()),
+                }),
             ));
-        } else if !has_sources {
-            col = col.push(small(
-                crate::i18n::tr("Aucune source de sauvegarde disponible.").into(),
-                dim,
+            col = col.push(line);
+        }
+        if !o.source_paths(&home).contains(&home) {
+            col = col.push(self.backup_button(
+                "Ajouter tout le dossier personnel",
+                Some(Msg::AddSource("~")),
             ));
         }
         // Un champ saisi, appliqué avec les autres par « Appliquer ».
-        let draft = |f: Field| -> Element<'_, UiMsg> {
+        let draft = |f: Field| -> Element<'a, UiMsg> {
             let at = Field::ALL.iter().position(|x| *x == f).unwrap_or(0);
             let Some(opt) = crate::design_options::find(&format!("backup.{}", f.key())) else {
                 return iced::widget::Space::new().into();
@@ -1217,7 +756,7 @@ impl App {
         col = col.push(self.adv("Exclusions et conservation", || {
             column![
                 draft(Field::Exclude),
-                small(
+                self.backup_small(
                     crate::i18n::tr(
                         "Toujours exclus : caches (dont les dossiers marqués CACHEDIR.TAG, comme les target/ de cargo), corbeille, node_modules, environnements Python, stockage des conteneurs, et tout dossier qui contient un fichier .nobackup.",
                     )
@@ -1241,7 +780,55 @@ impl App {
             st.drafts[i].trim() != cur
         });
         col = col.push(self.backup_button("Appliquer", dirty.then_some(Msg::Apply)));
+
+        // — Fréquence —
+        col = col.push(self.section("Fréquence"));
+        let current = SCHEDULES.iter().position(|(id, _)| *id == o.schedule.id());
+        col = col.push(
+            row(SCHEDULES.iter().enumerate().map(|(i, (_, label))| {
+                self.focusable(
+                    radio(crate::i18n::tr(label), i, current, move |v| {
+                        wrap(Msg::Schedule(SCHEDULES[v].0))
+                    })
+                    .font(font)
+                    .size(crate::ui::tokens::ts(14.0)),
+                )
+            }))
+            .spacing(14)
+            .wrap(),
+        );
+        let now = chrono::Utc::now().timestamp();
+        col = col.push(match pr.next {
+            Some(n) => self.backup_small(live::next_text(n, now), dim),
+            None if o.schedule == backup::Schedule::Off => self.backup_small(
+                crate::i18n::tr("Copies à la demande seulement.").to_string(),
+                dim,
+            ),
+            None => self.backup_small(
+                crate::i18n::tr(
+                    "Copies automatiques en attente : le dépôt est à créer ou à relier.",
+                )
+                .to_string(),
+                warn,
+            ),
+        });
+        col = col.push(self.backup_small(
+            crate::i18n::tr("La sauvegarde automatique utilise le profil actif.").into(),
+            dim,
+        ));
         col.into()
+    }
+
+    /// Réglages du dépôt d'où l'on restaure, actif ou non.
+    fn backup_restore_options(&self) -> Option<(String, backup::Options)> {
+        let repo = self.panel.as_ref()?.backup.restore_depot()?.repo.clone();
+        let o = profiles::options_for(&self.cfg.general, &repo, &backup::home());
+        Some((repo, o))
+    }
+
+    /// Montre un onglet de la page.
+    fn backup_show(&self, tab: &'static str) -> Task<UiMsg> {
+        Task::done(UiMsg::Panel(PanelMsg::SubTab(INFO.id, tab)))
     }
 
     pub(in crate::ui) fn backup_update(&mut self, m: Msg) -> Task<UiMsg> {
@@ -1258,37 +845,47 @@ impl App {
                     return Task::none();
                 }
                 let running = matches!(probe.summary, Summary::Running { .. });
+                let watch = crate::storage::revision();
                 let Some(p) = self.panel.as_mut() else {
                     return Task::none();
                 };
                 p.backup.loaded = true;
                 p.backup.probe = *probe;
+                p.backup.watch = watch;
                 if !running {
                     p.backup.stopping = false;
                 }
-                if running && p.tab == INFO.id {
-                    tick()
+                if p.tab == INFO.id {
+                    tick(watch, running)
                 } else {
                     Task::none()
                 }
             }
-            Msg::Tick => match self.panel.as_ref() {
-                Some(p) if p.tab == INFO.id => {
+            Msg::Tick(watch) => match self.panel.as_ref() {
+                Some(p) if p.tab == INFO.id && p.backup.watch == watch => {
                     let o = backup::options(&self.cfg.general);
                     let settings = o.clone();
                     Task::perform(
                         async move {
-                            tokio::task::spawn_blocking(move || backup::load_state(&o))
-                                .await
-                                .unwrap_or_default()
+                            tokio::task::spawn_blocking(move || {
+                                let mounts = std::fs::read_to_string("/proc/self/mounts")
+                                    .unwrap_or_default();
+                                (backup::load_state(&o), backup::removable_mounts(&mounts))
+                            })
+                            .await
+                            .unwrap_or_default()
                         },
-                        move |st| wrap(Msg::Live(settings.clone(), Box::new(st))),
+                        move |(st, disks)| {
+                            wrap(Msg::Live(settings.clone(), watch, Box::new(st), disks))
+                        },
                     )
                 }
                 _ => Task::none(),
             },
-            Msg::Live(o, st) => {
-                if o != backup::options(&self.cfg.general) {
+            Msg::Live(o, watch, st, disks) => {
+                if o != backup::options(&self.cfg.general)
+                    || self.panel.as_ref().is_none_or(|p| p.backup.watch != watch)
+                {
                     return Task::none();
                 }
                 let repo = o.destination(&backup::home()).map(|d| d.repository());
@@ -1303,13 +900,19 @@ impl App {
                 let Some(p) = self.panel.as_mut() else {
                     return Task::none();
                 };
+                let was = matches!(p.backup.probe.summary, Summary::Running { .. });
+                let moved = disks != p.backup.probe.disks;
+                if let Some(d) = p.backup.probe.depots.iter_mut().find(|d| d.active) {
+                    d.state = (*st).clone();
+                    d.summary = summary.clone();
+                }
                 p.backup.probe.state = *st;
                 p.backup.probe.summary = summary;
-                if running {
-                    tick()
-                } else {
-                    // Fin de la copie : tout est relu (historique, échéance).
+                if moved || (was && !running) {
+                    // Disque branché ou retiré, fin d'une copie : tout est relu.
                     load(self)
+                } else {
+                    tick(watch, running)
                 }
             }
             Msg::Stop => {
@@ -1367,6 +970,64 @@ impl App {
                 }
                 Err(e) => fail(self, e),
             },
+            Msg::Show(tab) => self.backup_show(tab),
+            Msg::RestoreFrom(repo) => {
+                let show = self.backup_show("restaurer");
+                let Some(p) = self.panel.as_mut().filter(|p| !p.backup.reading) else {
+                    return show;
+                };
+                let st = &mut p.backup;
+                if st.restore_depot().is_none_or(|d| d.repo != repo) {
+                    forget_browse(st);
+                }
+                st.restore_from = Some(repo);
+                let ready = st.snapshots.is_none()
+                    && st.probe.restic.is_some()
+                    && st.restore_depot().is_some_and(|d| d.obstacle().is_none());
+                if ready {
+                    Task::batch([show, Task::done(wrap(Msg::LoadSnapshots))])
+                } else {
+                    show
+                }
+            }
+            Msg::ToFolder(on) => {
+                if let Some(p) = self.panel.as_mut() {
+                    p.backup.to_folder = on;
+                }
+                Task::none()
+            }
+            Msg::FolderDraft(v) => {
+                if let Some(p) = self.panel.as_mut() {
+                    p.backup.folder_draft = v;
+                }
+                Task::none()
+            }
+            Msg::LinkRepository(repo) => {
+                if let Some(p) = self.panel.as_mut() {
+                    p.backup.link = Some(repo);
+                    p.backup.password_draft.clear();
+                }
+                self.backup_show("destinations")
+            }
+            Msg::AllHistory => {
+                if let Some(p) = self.panel.as_mut() {
+                    p.backup.all_history = true;
+                }
+                Task::none()
+            }
+            Msg::AddSource(path) => {
+                let mut v = backup::options(&self.cfg.general).sources;
+                v.push(path.to_string());
+                self.backup_set_sources(&v)
+                    .unwrap_or_else(|e| fail(self, e))
+            }
+            Msg::RemoveSource(path) => {
+                let home = backup::home();
+                let mut v = backup::options(&self.cfg.general).sources;
+                v.retain(|s| backup::expand(s.trim(), &home) != path);
+                self.backup_set_sources(&v)
+                    .unwrap_or_else(|e| fail(self, e))
+            }
             Msg::ToggleRecord(at) => {
                 if let Some(p) = self.panel.as_mut() {
                     p.backup.expanded = (p.backup.expanded != Some(at)).then_some(at);
@@ -1434,7 +1095,17 @@ impl App {
                         let selected = match st.detected.as_slice() {
                             [] => fallback,
                             [repo] => repo.clone(),
-                            _ => return Task::none(),
+                            // Plusieurs : montrés parmi les profils, à choisir.
+                            _ => {
+                                st.outcome = Some((
+                                    true,
+                                    crate::i18n::tr(
+                                        "Plusieurs dépôts trouvés : activez celui à utiliser.",
+                                    )
+                                    .to_string(),
+                                ));
+                                return load(self);
+                            }
                         };
                         self.select_backup_repository(&selected)
                             .unwrap_or_else(|e| fail(self, e))
@@ -1459,7 +1130,11 @@ impl App {
                 Task::none()
             }
             Msg::Init(own) => {
-                let o = backup::options(&self.cfg.general);
+                let link = self.panel.as_ref().and_then(|p| p.backup.link.clone());
+                let o = match link {
+                    Some(r) => profiles::options_for(&self.cfg.general, &r, &backup::home()),
+                    None => backup::options(&self.cfg.general),
+                };
                 let Some(p) = self.panel.as_mut() else {
                     return Task::none();
                 };
@@ -1495,6 +1170,7 @@ impl App {
                 match r {
                     Ok(pw) => {
                         p.backup.new_password = pw;
+                        p.backup.link = None;
                         p.backup.outcome = Some((true, crate::i18n::tr("Dépôt prêt.").to_string()));
                         // Les copies automatiques attendaient un dépôt.
                         Task::batch([reschedule(o), load(self)])
@@ -1570,7 +1246,9 @@ impl App {
                 saved.chain(load(self))
             }
             Msg::LoadSnapshots => {
-                let o = backup::options(&self.cfg.general);
+                let Some((repo, o)) = self.backup_restore_options() else {
+                    return Task::none();
+                };
                 let Some(p) = self.panel.as_mut() else {
                     return Task::none();
                 };
@@ -1578,15 +1256,20 @@ impl App {
                 p.backup.outcome = None;
                 Task::perform(
                     async move {
-                        tokio::task::spawn_blocking(move || backup::snapshots(&o))
+                        tokio::task::spawn_blocking(move || backup::all_snapshots(&o))
                             .await
                             .unwrap_or_else(|e| Err(e.to_string()))
                     },
-                    |r| wrap(Msg::Snapshots(r)),
+                    move |r| wrap(Msg::Snapshots(repo.clone(), r)),
                 )
             }
-            Msg::Snapshots(r) => {
-                let Some(p) = self.panel.as_mut() else {
+            Msg::Snapshots(repo, r) => {
+                // Réponse d'un dépôt quitté entre-temps : ignorée.
+                let Some(p) = self
+                    .panel
+                    .as_mut()
+                    .filter(|p| p.backup.restore_depot().is_some_and(|d| d.repo == repo))
+                else {
                     return Task::none();
                 };
                 p.backup.reading = false;
@@ -1603,7 +1286,9 @@ impl App {
                 Task::none()
             }
             Msg::OpenSnapshot(i) => {
-                let o = backup::options(&self.cfg.general);
+                let Some((_, o)) = self.backup_restore_options() else {
+                    return Task::none();
+                };
                 let Some(p) = self.panel.as_mut() else {
                     return Task::none();
                 };
@@ -1625,8 +1310,16 @@ impl App {
                 }
                 Task::none()
             }
+            Msg::Root(dir) => {
+                if let Some(p) = self.panel.as_mut() {
+                    p.backup.root = dir.clone();
+                }
+                Task::done(wrap(Msg::Browse(dir)))
+            }
             Msg::Browse(dir) => {
-                let o = backup::options(&self.cfg.general);
+                let Some((_, o)) = self.backup_restore_options() else {
+                    return Task::none();
+                };
                 let Some(p) = self.panel.as_mut() else {
                     return Task::none();
                 };
@@ -1637,12 +1330,12 @@ impl App {
                 p.backup.nodes = None;
                 list_dir(o, id, dir)
             }
-            Msg::Listed(dir, r) => {
+            Msg::Listed(id, dir, r) => {
                 let Some(p) = self.panel.as_mut() else {
                     return Task::none();
                 };
                 // Réponse d'un dossier quitté entre-temps : ignorée.
-                if p.backup.dir != dir {
+                if p.backup.dir != dir || p.backup.snapshot.as_ref().is_none_or(|s| s.id != id) {
                     return Task::none();
                 }
                 match r {
@@ -1655,38 +1348,74 @@ impl App {
                 Task::none()
             }
             Msg::Restore(path) => {
-                let o = backup::options(&self.cfg.general);
+                let Some((_, o)) = self.backup_restore_options() else {
+                    return Task::none();
+                };
                 let Some(p) = self.panel.as_mut() else {
                     return Task::none();
                 };
                 let Some(snap) = p.backup.snapshot.clone() else {
                     return Task::none();
                 };
+                let folder = p.backup.to_folder.then(|| {
+                    let v = p.backup.folder_draft.trim();
+                    let v = if v.is_empty() {
+                        crate::i18n::tr("~/Restauration")
+                    } else {
+                        v
+                    };
+                    backup::expand(v, &backup::home())
+                });
+                if folder.as_ref().is_some_and(|f| !f.is_absolute()) {
+                    p.backup.outcome = Some((
+                        false,
+                        crate::i18n::tr("Dossier de restauration : chemin absolu ou ~/… attendu")
+                            .to_string(),
+                    ));
+                    return Task::none();
+                }
+                let progress = backup::Progress::default();
                 p.backup.reading = true;
                 p.backup.outcome = None;
                 p.backup.restored = None;
-                Task::perform(
+                p.backup.restoring = Some((path.clone(), progress.clone()));
+                let done = Task::perform(
                     async move {
-                        tokio::task::spawn_blocking(move || backup::restore(&o, &snap, &path))
-                            .await
-                            .unwrap_or_else(|e| Err(e.to_string()))
+                        tokio::task::spawn_blocking(move || {
+                            backup::restore_to(&o, &snap, &path, folder.as_deref(), &progress)
+                        })
+                        .await
+                        .unwrap_or_else(|e| Err(e.to_string()))
                     },
                     |r| wrap(Msg::Restored(r)),
-                )
+                );
+                Task::batch([done, pulse()])
+            }
+            // La jauge se relit à chaque message, jusqu'à la fin.
+            Msg::Pulse => match self.panel.as_ref() {
+                Some(p) if p.backup.restoring.is_some() => pulse(),
+                _ => Task::none(),
+            },
+            Msg::Restored(r) if self.panel.is_none() => {
+                if let Err(e) = r {
+                    tracing::warn!("{}", crate::tr!("sauvegarde : {e}", e = e));
+                }
+                Task::none()
             }
             Msg::Restored(r) => {
-                let o = backup::options(&self.cfg.general);
+                let o = self.backup_restore_options().map(|(_, o)| o);
                 let Some(p) = self.panel.as_mut() else {
                     return Task::none();
                 };
                 p.backup.reading = false;
+                p.backup.restoring = None;
                 match r {
                     Ok(dest) => {
                         p.backup.restored = Some(dest);
                         // L'élément restauré existe maintenant : relu.
-                        match p.backup.snapshot.as_ref().map(|s| s.id.clone()) {
-                            Some(id) => list_dir(o, id, p.backup.dir.clone()),
-                            None => Task::none(),
+                        match (o, p.backup.snapshot.as_ref().map(|s| s.id.clone())) {
+                            (Some(o), Some(id)) => list_dir(o, id, p.backup.dir.clone()),
+                            _ => Task::none(),
                         }
                     }
                     Err(e) => {
@@ -1739,6 +1468,34 @@ mod tests {
         &app.panel.as_ref().unwrap().backup
     }
 
+    /// Un dépôt lisible, prêt à restaurer.
+    fn depot(repo: &str, active: bool) -> Depot {
+        Depot {
+            repo: repo.into(),
+            dest: Destination::parse(repo, &backup::home()).unwrap(),
+            active,
+            availability: Availability::Ready,
+            keyring: live::Keyring::Present,
+            state: backup::State::default(),
+            summary: Summary::Never,
+            exists: Some(true),
+            copies: Some(2),
+            space: Some(crate::volumes::Espace {
+                total: 100,
+                used: 95,
+                avail: 5,
+            }),
+        }
+    }
+
+    /// Dessine chaque onglet de la page.
+    fn draw(a: &mut App) {
+        for (t, _) in TABS {
+            a.subtabs.insert(INFO.id, t);
+            let _ = a.backup_page();
+        }
+    }
+
     fn snap(id: &str, time: &str) -> backup::Snapshot {
         backup::Snapshot {
             id: id.into(),
@@ -1765,10 +1522,22 @@ mod tests {
     fn parcours_d_une_copie() {
         let mut a = app();
         let home = backup::home();
-        let _ = a.backup_update(Msg::Snapshots(Ok(vec![
-            snap("ancienne", "2026-11-27T10:00:00+01:00"),
-            snap("recente", "2026-11-28T18:00:00+01:00"),
-        ])));
+        {
+            let p = &mut a.panel.as_mut().unwrap().backup;
+            p.loaded = true;
+            p.probe.restic = Some("0.20.0".into());
+            p.probe.depots = vec![depot("/srv/a", true), depot("/srv/b", false)];
+        }
+        // Copies d'un autre dépôt que celui choisi : ignorées.
+        let _ = a.backup_update(Msg::Snapshots("/srv/b".into(), Ok(Vec::new())));
+        assert!(st(&a).snapshots.is_none());
+        let _ = a.backup_update(Msg::Snapshots(
+            "/srv/a".into(),
+            Ok(vec![
+                snap("ancienne", "2026-11-27T10:00:00+01:00"),
+                snap("recente", "2026-11-28T18:00:00+01:00"),
+            ]),
+        ));
         assert_eq!(st(&a).snapshots.as_ref().map(Vec::len), Some(2));
         let _ = a.backup_update(Msg::OpenSnapshot(1));
         assert_eq!(st(&a).snapshot.as_ref().unwrap().id, "recente");
@@ -1777,9 +1546,13 @@ mod tests {
         assert!(st(&a).nodes.is_none(), "lecture en cours");
         // Réponse d'un autre dossier : ignorée.
         let docs = home.join("Documents");
-        let _ = a.backup_update(Msg::Listed(docs.clone(), Ok(Vec::new())));
+        let _ = a.backup_update(Msg::Listed("recente".into(), docs.clone(), Ok(Vec::new())));
+        assert!(st(&a).nodes.is_none());
+        // Le même dossier d'une autre copie aussi.
+        let _ = a.backup_update(Msg::Listed("ancienne".into(), home.clone(), Ok(Vec::new())));
         assert!(st(&a).nodes.is_none());
         let _ = a.backup_update(Msg::Listed(
+            "recente".into(),
             home.clone(),
             Ok(vec![(node(&docs, backup::NodeKind::Dir), true)]),
         ));
@@ -1788,23 +1561,93 @@ mod tests {
         assert_eq!(st(&a).dir, docs);
         assert!(st(&a).nodes.is_none());
         // La page se dessine à chaque étape.
-        let _ = a.backup_page();
+        draw(&mut a);
         let _ = a.backup_update(Msg::Restored(Ok(home.join("Documents/a (copie).txt"))));
         assert!(st(&a).restored.is_some());
         let _ = a.backup_update(Msg::Restored(Err("disque absent".into())));
         assert_eq!(st(&a).outcome, Some((false, "disque absent".into())));
         let _ = a.backup_update(Msg::CloseSnapshot);
         assert!(st(&a).snapshot.is_none());
-        let _ = a.backup_page();
+        draw(&mut a);
+        // Un autre dépôt : ses copies à lui seront lues, le profil reste.
+        let _ = a.backup_update(Msg::RestoreFrom("/srv/b".into()));
+        assert!(st(&a).snapshots.is_none());
+        assert_eq!(st(&a).restore_depot().unwrap().repo, "/srv/b");
+        assert!(backup::options(&a.cfg.general).destination.is_empty());
+    }
+
+    /// Restaurer dans un dossier : chemin relatif refusé, jauge jusqu'à la fin.
+    #[test]
+    fn restaurer_dans_un_dossier() {
+        let mut a = app();
+        {
+            let p = &mut a.panel.as_mut().unwrap().backup;
+            p.loaded = true;
+            p.probe.restic = Some("0.20.0".into());
+            p.probe.depots = vec![depot("/srv/a", true)];
+            p.snapshots = Some(vec![snap("x", "2026-11-28T18:00:00+01:00")]);
+            p.snapshot = Some(snap("x", "2026-11-28T18:00:00+01:00"));
+            p.root = backup::home();
+            p.dir = backup::home();
+        }
+        let _ = a.backup_update(Msg::ToFolder(true));
+        let _ = a.backup_update(Msg::FolderDraft("relatif".into()));
+        let _ = a.backup_update(Msg::Restore(backup::home()));
+        assert!(matches!(st(&a).outcome, Some((false, _))));
+        assert!(st(&a).restoring.is_none());
+        let _ = a.backup_update(Msg::FolderDraft("/tmp/retour".into()));
+        let _ = a.backup_update(Msg::Restore(backup::home()));
+        assert!(st(&a).restoring.is_some() && st(&a).reading);
+        draw(&mut a);
+        let _ = a.backup_update(Msg::Restored(Ok("/tmp/retour/u".into())));
+        assert!(st(&a).restoring.is_none() && !st(&a).reading);
+        draw(&mut a);
+    }
+
+    /// Ce qui empêche de restaurer se dit, onglet par onglet.
+    #[test]
+    fn obstacles_dessines() {
+        let mut a = app();
+        a.panel.as_mut().unwrap().backup.loaded = true;
+        draw(&mut a);
+        for f in [
+            (|d| d.availability = Availability::DiskAbsent) as fn(&mut Depot),
+            |d| d.exists = Some(false),
+            |d| d.keyring = live::Keyring::Missing,
+            |d| d.keyring = live::Keyring::Locked,
+        ] {
+            let mut d = depot("/run/media/u/T7/x", true);
+            f(&mut d);
+            let p = &mut a.panel.as_mut().unwrap().backup;
+            p.probe.secret_tool = true;
+            p.probe.restic = Some("0.20.0".into());
+            p.probe.depots = vec![d];
+            draw(&mut a);
+        }
+        let _ = a.backup_update(Msg::LinkRepository("/run/media/u/T7/x".into()));
+        assert_eq!(st(&a).link.as_deref(), Some("/run/media/u/T7/x"));
+        draw(&mut a);
+    }
+
+    #[test]
+    fn dossiers_ajoutes_et_retires() {
+        let mut a = app();
+        let _ = a.backup_update(Msg::Draft(Field::Sources, "/srv/x".into()));
+        let _ = a.backup_update(Msg::Apply);
+        let _ = a.backup_update(Msg::AddSource("~"));
+        assert_eq!(backup::options(&a.cfg.general).sources, ["/srv/x", "~"]);
+        assert_eq!(st(&a).drafts[0], "/srv/x, ~");
+        let _ = a.backup_update(Msg::RemoveSource(backup::home()));
+        assert_eq!(backup::options(&a.cfg.general).sources, ["/srv/x"]);
+        let _ = a.backup_update(Msg::RemoveSource("/srv/x".into()));
+        assert!(backup::options(&a.cfg.general).sources.is_empty());
     }
 
     #[test]
     fn destination_choisie() {
         let mut a = app();
-        let _ = a.backup_update(Msg::Snapshots(Ok(vec![snap(
-            "x",
-            "2026-11-28T18:00:00+01:00",
-        )])));
+        a.panel.as_mut().unwrap().backup.snapshots =
+            Some(vec![snap("x", "2026-11-28T18:00:00+01:00")]);
         let disk = PathBuf::from("/run/media/u/Disque");
         let _ = a.backup_update(Msg::UseDisk(disk.clone()));
         let scan = st(&a).scan.unwrap();
@@ -1917,7 +1760,13 @@ mod tests {
         assert_eq!(st(&a).expanded, None);
         // La copie s'est finie : l'état relu ne la montre plus en cours.
         let o = backup::options(&a.cfg.general);
-        let _ = a.backup_update(Msg::Live(o, Box::default()));
+        let _ = a.backup_update(Msg::Live(o.clone(), 99, Box::default(), Vec::new()));
+        assert!(
+            matches!(st(&a).probe.summary, Summary::Running { .. }),
+            "relecture périmée"
+        );
+        let watch = st(&a).watch;
+        let _ = a.backup_update(Msg::Live(o, watch, Box::default(), Vec::new()));
         assert!(!matches!(st(&a).probe.summary, Summary::Running { .. }));
         let _ = a.backup_update(Msg::Stopped(Ok("arrêtée".into())));
         assert!(!st(&a).stopping);

@@ -25,8 +25,20 @@ and this project adheres to
   Folders and files go to the trash in two clicks, and the figures follow.
   In the terminal, `hyprdisk --print` and `--json`.
 
+- **Settings → Backup: an overview of your data** — the page now opens on a
+  dashboard: one sentence says whether your data is safe, then what is left to
+  do, where every copy is (each known repository, active or not: plugged in or
+  not, last backup, number of backups, free space) and the recent activity. A
+  disk plugged in or a backup started elsewhere shows up by itself (MLG-781).
+- **Settings → Backup: restore from any repository** — also from a profile that
+  is not the active one, and from backups made by another restic tool; next to
+  the original or in a folder of your choice, up to the whole backup, with its
+  progress. When a repository cannot be read, the page says why (MLG-781).
+
 ### Changed
 
+- **Settings → Backup** is now split in four tabs: Overview, Restore,
+  Destinations, Folders and frequency (MLG-781).
 - **Settings: everyday settings first** — in every pane, what is measured in
   pixels or milliseconds, written as a pattern or a command, or tied to rare
   hardware now belongs to the advanced settings, in one fold at the bottom of
