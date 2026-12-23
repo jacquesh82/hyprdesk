@@ -9,7 +9,10 @@
 //!   présentation en attente, périphérique graphique perdu) ;
 //! - toute panique, avec son lieu et sa pile ;
 //! - les réveils de veille (saut de l'horloge), pour dater le reste ;
-//! - un traitement de message qui bloque le serveur plus de deux secondes.
+//! - un traitement de message qui bloque le serveur plus de deux secondes ;
+//! - une étape de dessin qui dure autant (MLG-739) : laquelle, pour quelle
+//!   fenêtre, même si l'appel au pilote graphique ne revient jamais ;
+//! - la carte, le pilote et le mode de présentation retenus.
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -17,6 +20,8 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
+
+use iced::advanced::graphics::gpu;
 
 /// Taille à laquelle le journal est mis de côté au démarrage (`.1`).
 const ROTATE: u64 = 1024 * 1024;
@@ -175,6 +180,11 @@ pub fn stopped(how: &str) {
     write_now(&format!("arrêt : {how}"));
 }
 
+/// Consigne un événement daté.
+pub fn note(line: &str) {
+    write_now(line);
+}
+
 /// Encadre le traitement d'un message : le fil de veille signale celui qui
 /// dure.
 pub fn busy<T>(f: impl FnOnce() -> T) -> T {
@@ -198,6 +208,7 @@ fn watch() {
     let step = Duration::from_secs(2);
     let (mut mono, mut wall) = (Instant::now(), SystemTime::now());
     let mut reported = 0u64;
+    let mut drawing = Drawing::default();
     loop {
         std::thread::sleep(step);
         let (m, w) = (Instant::now(), SystemTime::now());
@@ -211,6 +222,12 @@ fn watch() {
             ));
         }
         (mono, wall) = (m, w);
+        if let Some(info) = gpu::take_information() {
+            write_now(&format!("moteur graphique : {info}"));
+        }
+        if let Some(line) = drawing.line(gpu::running()) {
+            write_now(&line);
+        }
         let since = BUSY_SINCE.load(Ordering::Relaxed);
         if since == 0 {
             reported = 0;
@@ -226,5 +243,58 @@ fn watch() {
                 stuck.as_secs()
             ));
         }
+    }
+}
+
+/// Étape de dessin déjà signalée : une ligne par appel bloqué, puis une
+/// toutes les trente secondes.
+#[derive(Default)]
+struct Drawing {
+    call: u64,
+    next: Duration,
+}
+
+impl Drawing {
+    fn line(&mut self, running: Option<gpu::Running>) -> Option<String> {
+        let r = running.filter(|r| r.elapsed >= STUCK)?;
+        if r.call == self.call && r.elapsed < self.next {
+            return None;
+        }
+        self.call = r.call;
+        self.next = r.elapsed + Duration::from_secs(30);
+        Some(format!(
+            "[WARN] dessin bloqué depuis {} s : {}, fenêtre {}",
+            r.elapsed.as_secs(),
+            r.stage.name(),
+            r.window
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn running(call: u64, secs: u64) -> Option<gpu::Running> {
+        Some(gpu::Running {
+            stage: gpu::Stage::Configure,
+            window: 3,
+            call,
+            elapsed: Duration::from_secs(secs),
+        })
+    }
+
+    #[test]
+    fn une_etape_bloquee_est_signalee_sans_inonder() {
+        let mut d = Drawing::default();
+        assert_eq!(d.line(None), None);
+        assert_eq!(d.line(running(1, 1)), None, "un dessin ordinaire");
+        assert_eq!(
+            d.line(running(1, 2)).as_deref(),
+            Some("[WARN] dessin bloqué depuis 2 s : configuration de la surface, fenêtre 3")
+        );
+        assert!((3..32).all(|s| d.line(running(1, s)).is_none()));
+        assert!(d.line(running(1, 32)).is_some(), "rappel");
+        assert!(d.line(running(2, 2)).is_some(), "un autre appel");
     }
 }

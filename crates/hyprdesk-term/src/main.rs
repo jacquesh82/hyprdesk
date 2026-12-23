@@ -32,6 +32,8 @@ mod shortcuts;
 mod suggest;
 mod term;
 mod ui;
+#[cfg(unix)]
+mod veille;
 
 fn main() -> std::process::ExitCode {
     // Au double-clic, aucune console n'est créée. Depuis un shell, rattache

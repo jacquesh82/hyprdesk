@@ -49,6 +49,8 @@ const UNIT: &str = "hyprdesk-backup";
 pub const NOBACKUP: &str = ".nobackup";
 pub mod profiles;
 pub mod selections;
+/// Tous les dépôts, l'état d'ensemble et ce qui manque.
+pub mod tableau;
 pub mod time_machine;
 
 /// Racines des disques amovibles.
@@ -1450,8 +1452,18 @@ pub fn size_text(bytes: u64) -> String {
 
 /// Instantanés de hyprdesk dans le dépôt, du plus ancien au plus récent.
 pub fn snapshots(o: &Options) -> Result<Vec<Snapshot>, String> {
+    read_snapshots(o, &snapshots_args())
+}
+
+/// Tous les instantanés du dépôt, ceux d'un autre outil compris : pour
+/// restaurer, leur origine n'importe pas.
+pub fn all_snapshots(o: &Options) -> Result<Vec<Snapshot>, String> {
+    read_snapshots(o, &["snapshots".into(), "--json".into()])
+}
+
+fn read_snapshots(o: &Options, args: &[String]) -> Result<Vec<Snapshot>, String> {
     let d = ready(o)?;
-    let out = restic(&d.repository(), &snapshots_args())
+    let out = restic(&d.repository(), args)
         .output()
         .map_err(|e| e.to_string())?;
     if !out.status.success() {
@@ -1473,9 +1485,78 @@ pub fn list(o: &Options, snapshot: &str, dir: &Path) -> Result<Vec<Node>, String
     Ok(children(&nodes, dir).into_iter().cloned().collect())
 }
 
+/// Avancement d'une restauration, partagé avec la page qui l'a lancée.
+#[derive(Debug, Clone, Default)]
+pub struct Progress(std::sync::Arc<std::sync::atomic::AtomicU32>);
+
+impl Progress {
+    /// 0 à 1.
+    pub fn get(&self) -> f32 {
+        self.0.load(std::sync::atomic::Ordering::Relaxed) as f32 / 1000.0
+    }
+
+    pub fn set(&self, ratio: f64) {
+        let v = (ratio.clamp(0.0, 1.0) * 1000.0) as u32;
+        self.0.store(v, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+impl PartialEq for Progress {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// Lance restic et suit sa progression ; rend sa sortie sans les lignes
+/// d'avancement.
+fn followed(mut c: Command, progress: &Progress) -> Result<std::process::Output, String> {
+    use std::io::{BufRead, Read};
+    let mut child = c
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let errors = child.stderr.take().map(|mut e| {
+        std::thread::spawn(move || {
+            let mut b = Vec::new();
+            let _ = e.read_to_end(&mut b);
+            b
+        })
+    });
+    let mut stdout = Vec::new();
+    if let Some(out) = child.stdout.take() {
+        for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+            if let Some(Event::Status { percent, .. }) = parse_event(&line) {
+                progress.set(percent);
+            } else {
+                stdout.extend_from_slice(line.as_bytes());
+                stdout.push(b'\n');
+            }
+        }
+    }
+    let status = child.wait().map_err(|e| e.to_string())?;
+    Ok(std::process::Output {
+        status,
+        stdout,
+        stderr: errors.and_then(|t| t.join().ok()).unwrap_or_default(),
+    })
+}
+
 /// Restaure `path` de l'instantané à côté de l'original, jamais par-dessus ;
 /// rend le chemin restauré.
 pub fn restore(o: &Options, snapshot: &Snapshot, path: &Path) -> Result<PathBuf, String> {
+    restore_to(o, snapshot, path, None, &Progress::default())
+}
+
+/// [`restore`], dans `folder` s'il est donné (créé au besoin) plutôt qu'à
+/// côté de l'original.
+pub fn restore_to(
+    o: &Options,
+    snapshot: &Snapshot,
+    path: &Path,
+    folder: Option<&Path>,
+    progress: &Progress,
+) -> Result<PathBuf, String> {
     use std::os::unix::fs::DirBuilderExt;
     let d = ready(o)?;
     if !path.is_absolute()
@@ -1489,11 +1570,25 @@ pub fn restore(o: &Options, snapshot: &Snapshot, path: &Path) -> Result<PathBuf,
             p = path.display()
         ));
     }
-    let parent = path
-        .parent()
+    let parent = folder
+        .or(path.parent())
         .filter(|p| p.is_absolute())
         .ok_or_else(|| crate::tr!("chemin absolu attendu : {p}", p = path.display()))?;
     std::fs::create_dir_all(parent).map_err(|e| format!("{} : {e}", parent.display()))?;
+    // Une copie entière : sa taille est connue, on ne remplit pas le disque.
+    if snapshot.paths.iter().any(|p| Path::new(p) == path)
+        && let Some(e) = crate::volumes::espace(parent)
+        && snapshot.paths.len() == 1
+        && snapshot.bytes > e.avail
+    {
+        return Err(crate::tr!(
+            "Place insuffisante dans {p} : {n} à restaurer, {l} libres",
+            p = parent.display(),
+            n = size_text(snapshot.bytes),
+            l = size_text(e.avail)
+        ));
+    }
+    let wanted = parent.join(path.file_name().unwrap_or_default());
     // Dossier de passage sur le même système de fichiers : un simple
     // renommage pose ensuite l'élément à sa place.
     let staging = parent.join(format!(
@@ -1504,9 +1599,10 @@ pub fn restore(o: &Options, snapshot: &Snapshot, path: &Path) -> Result<PathBuf,
         .mode(0o700)
         .create(&staging)
         .map_err(|e| format!("{} : {e}", parent.display()))?;
-    let out = restic(&d.repository(), &restore_args(&snapshot.id, path, &staging))
-        .output()
-        .map_err(|e| e.to_string());
+    let out = followed(
+        restic(&d.repository(), &restore_args(&snapshot.id, path, &staging)),
+        progress,
+    );
     let result = (|| {
         let out = out?;
         if !out.status.success() {
@@ -1523,7 +1619,7 @@ pub fn restore(o: &Options, snapshot: &Snapshot, path: &Path) -> Result<PathBuf,
         })?;
         for _ in 0..8 {
             let dest = restore_name(
-                path,
+                &wanted,
                 meta.is_dir(),
                 &snapshot.time.with_timezone(&chrono::Local),
                 |p| std::fs::symlink_metadata(p).is_ok(),

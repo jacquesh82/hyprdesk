@@ -12,6 +12,17 @@ pilote graphique en cours. Les boucles d'événements (vendor/iced_layershell,
 vendor/iced_sessionlock) y passent les leurs ; un autre fil voit par
 `running_call()` qu'un même appel ne finit pas.
 
+Ajout : `gpu` (`src/gpu.rs`, MLG-739), l'étape de dessin en cours (attente,
+configuration, création, destruction, acquisition, rendu, présentation), sa
+fenêtre et sa durée, lisibles d'un autre fil par `running()`, sans verrou.
+Le module porte aussi la garde d'iced_winit : avant tout appel qui attendrait
+la carte sans limite, `ready()` lui demande en une seconde au plus si ses
+travaux sont finis. Sinon le dessin est suspendu, avec des essais espacés, et
+la boucle d'événements continue. `hold()` et `release()` suspendent le dessin
+autour d'une veille. La garde est un état du processus : iced_renderer, non
+copié ici, sépare iced_winit d'iced_wgpu, qui fournit la question à poser
+(`Probe`). Sans `Probe` (tiny-skia), la garde laisse tout passer.
+
 ## Origine
 
 - Archive de départ : `iced_graphics-0.14.0.crate`, https://static.crates.io/crates/iced_graphics/iced_graphics-0.14.0.crate

@@ -15,7 +15,7 @@ use crate::core::time::Instant;
 use crate::core::{
     Color, InputMethod, Padding, Point, Rectangle, Size, Text, Vector,
 };
-use crate::graphics::Compositor;
+use crate::graphics::{self, Compositor};
 use crate::program::{self, Program};
 use crate::runtime::window::raw_window_handle;
 
@@ -23,7 +23,59 @@ use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::monitor::MonitorHandle;
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
+
+/// hyprdesk (MLG-739) : la fenêtre, donnée à sa surface sans qu'elle la
+/// retienne. L'original donnait un `Arc` : une surface abandonnée (carte
+/// graphique muette) gardait alors sa fenêtre à l'écran pour toujours.
+#[derive(Clone)]
+pub struct Handle(Weak<winit::window::Window>);
+
+impl Handle {
+    pub fn new(window: &Arc<winit::window::Window>) -> Self {
+        Self(Arc::downgrade(window))
+    }
+}
+
+#[allow(unsafe_code)]
+impl raw_window_handle::HasWindowHandle for Handle {
+    fn window_handle(
+        &self,
+    ) -> Result<
+        raw_window_handle::WindowHandle<'_>,
+        raw_window_handle::HandleError,
+    > {
+        let window = self
+            .0
+            .upgrade()
+            .ok_or(raw_window_handle::HandleError::Unavailable)?;
+        let raw = window.window_handle()?.as_raw();
+
+        // SAFETY : `Window` détruit ou abandonne la surface avant la fenêtre
+        // (ordre des champs) ; abandonnée, la surface n'est plus utilisée.
+        Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(raw) })
+    }
+}
+
+#[allow(unsafe_code)]
+impl raw_window_handle::HasDisplayHandle for Handle {
+    fn display_handle(
+        &self,
+    ) -> Result<
+        raw_window_handle::DisplayHandle<'_>,
+        raw_window_handle::HandleError,
+    > {
+        let window = self
+            .0
+            .upgrade()
+            .ok_or(raw_window_handle::HandleError::Unavailable)?;
+        let raw = window.display_handle()?.as_raw();
+
+        // SAFETY : la connexion vit autant que la boucle d'événements, donc
+        // plus longtemps que toute fenêtre.
+        Ok(unsafe { raw_window_handle::DisplayHandle::borrow_raw(raw) })
+    }
+}
 
 pub struct WindowManager<P, C>
 where
@@ -60,10 +112,20 @@ where
         let state = State::new(program, id, &window, system_theme);
         let surface_size = state.physical_size();
         let surface_version = state.surface_version();
-        let surface = compositor.create_surface(
-            window.clone(),
-            surface_size.width,
-            surface_size.height,
+        // hyprdesk (MLG-739) : configurer une surface attend la carte sans
+        // limite. Muette, la surface est créée sans configuration (taille
+        // nulle), faite plus tard par le premier dessin permis.
+        graphics::gpu::window(id);
+        let configured = graphics::gpu::ready();
+        let surface = graphics::gpu::stage(
+            graphics::gpu::Stage::Create,
+            || {
+                compositor.create_surface(
+                    Handle::new(&window),
+                    if configured { surface_size.width } else { 0 },
+                    if configured { surface_size.height } else { 0 },
+                )
+            },
         );
         let renderer = compositor.create_renderer();
 
@@ -72,10 +134,10 @@ where
         let _ = self.entries.insert(
             id,
             Window {
+                surface,
                 raw: window,
                 state,
                 exit_on_close_request,
-                surface,
                 surface_version,
                 renderer,
                 mouse_interaction: mouse::Interaction::None,
@@ -85,9 +147,16 @@ where
             },
         );
 
-        self.entries
+        let window = self
+            .entries
             .get_mut(&id)
-            .expect("Get window that was just inserted")
+            .expect("Get window that was just inserted");
+
+        if !configured {
+            window.forget_configuration();
+        }
+
+        window
     }
 
     pub fn is_empty(&self) -> bool {
@@ -163,11 +232,13 @@ where
     C: Compositor<Renderer = P::Renderer>,
     P::Theme: theme::Base,
 {
+    /// hyprdesk (MLG-739) : avant `raw`, donc détruite avant la fenêtre dont
+    /// elle dépend et qu'elle ne retient plus ([`Handle`]).
+    pub surface: C::Surface,
     pub raw: Arc<winit::window::Window>,
     pub state: State<P>,
     pub exit_on_close_request: bool,
     pub mouse_interaction: mouse::Interaction,
-    pub surface: C::Surface,
     pub surface_version: u64,
     pub renderer: P::Renderer,
     pub redraw_at: Option<Instant>,
@@ -181,6 +252,26 @@ where
     C: Compositor<Renderer = P::Renderer>,
     P::Theme: theme::Base,
 {
+    /// hyprdesk (MLG-739) : la surface sera configurée au prochain dessin,
+    /// même si la taille ne change pas.
+    pub fn forget_configuration(&mut self) {
+        self.surface_version = self.state.surface_version().wrapping_sub(1);
+    }
+
+    /// hyprdesk (MLG-739) : ferme la fenêtre. Détruire sa surface attend la
+    /// carte sans limite : muette, la surface et le moteur de rendu sont
+    /// abandonnés (leur mémoire n'est pas rendue), la fenêtre se ferme
+    /// quand même.
+    pub fn close(self) {
+        if graphics::gpu::settled() {
+            graphics::gpu::stage(graphics::gpu::Stage::Destroy, || drop(self));
+        } else {
+            std::mem::forget(self.surface);
+            std::mem::forget(self.renderer);
+            std::mem::forget(self.preedit);
+        }
+    }
+
     pub fn position(&self) -> Option<Point> {
         self.raw
             .outer_position()

@@ -37,8 +37,21 @@ and this project adheres to
   a Markdown note. A click goes there in the editor and in the preview, and the
   current section stays marked (MLG-742).
 
+- **Settings → Backup: an overview of your data** — the page now opens on a
+  dashboard: one sentence says whether your data is safe, then what is left to
+  do, where every copy is (each known repository, active or not: plugged in or
+  not, last backup, number of backups, free space) and the recent activity. A
+  disk plugged in or a backup started elsewhere shows up by itself (MLG-781).
+- **Settings → Backup: restore from any repository** — also from a profile that
+  is not the active one, and from backups made by another restic tool; next to
+  the original or in a folder of your choice, up to the whole backup, with its
+  progress. When a repository cannot be read, the page says why (MLG-781).
+
 ### Changed
 
+- **Settings → Backup** is now split in four tabs: Overview, Restore,
+  Destinations, Folders and frequency. Folders to back up are picked in the
+  file dialog, several at once, instead of typed (MLG-781).
 - **Settings: everyday settings first** — in every pane, what is measured in
   pixels or milliseconds, written as a pattern or a command, or tied to rare
   hardware now belongs to the advanced settings, in one fold at the bottom of
@@ -61,6 +74,14 @@ and this project adheres to
 
 - **HyprNote: code blocks of the preview use a monospace font** — they were
   shown in the text font.
+- **HyprTerm: a silent graphics card no longer freezes every window** — after
+  a suspend, the NVIDIA driver may never finish the work it was given, and
+  HyprTerm waited for it without a limit, with all its windows, the keyboard
+  and remote control. It now asks the card first, for one second at most:
+  without an answer, drawing is suspended and tried again later, while typing,
+  shells, tabs and `hyprterm @` go on. Drawing also stops before a suspend and
+  resumes after it. A lost surface no longer ends HyprTerm. The log names the
+  graphics engine in use and any drawing step that does not finish (MLG-739).
 - **Panorama: System module scrolls smoothly** — in the side-by-side zone and
   in the modules band, the curves of the System module now scroll
   continuously, as on a System page, instead of jumping once per second. Its

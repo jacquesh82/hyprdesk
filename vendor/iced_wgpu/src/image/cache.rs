@@ -128,9 +128,11 @@ impl Cache {
                     return Err(core::image::Error::OutOfMemory);
                 };
 
+                // hyprdesk (MLG-739) : attente bornée. La carte garde l'ordre
+                // des travaux : l'image sera là pour les dessins suivants.
                 let _ = device.poll(wgpu::PollType::Wait {
                     submission_index: Some(submission),
-                    timeout: None,
+                    timeout: Some(std::time::Duration::from_secs(1)),
                 });
 
                 #[allow(unsafe_code)]
@@ -627,10 +629,17 @@ mod worker {
                 callback(&shell);
             });
 
-            let _ = self.device.poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
-                timeout: None,
-            });
+            // hyprdesk (MLG-739) : attente par tranches. Une attente retient les
+            // verrous de wgpu ; sans fin, elle bloquerait l'envoi du dessin
+            // suivant, donc la boucle d'événements.
+            while let Err(wgpu::PollError::Timeout) =
+                self.device.poll(wgpu::PollType::Wait {
+                    submission_index: Some(submission.clone()),
+                    timeout: Some(std::time::Duration::from_secs(1)),
+                })
+            {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
         }
     }
 }

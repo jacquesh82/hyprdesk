@@ -543,6 +543,7 @@ pub fn tabs(id: &str) -> &'static [SubTab] {
         "assistant" => assistant::TABS,
         "hyprconfig" => hyprconfig::TABS,
         "storage" => storage::TABS,
+        "backup" => backup::TABS,
         _ => &[],
     }
 }

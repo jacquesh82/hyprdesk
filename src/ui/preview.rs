@@ -45,7 +45,7 @@ struct Preview {
     dialogue: super::filechooser::Dialogue,
 }
 
-const SCENES: [&str; 260] = [
+const SCENES: [&str; 263] = [
     "desktop",
     "typography",
     "icons",
@@ -339,6 +339,11 @@ const SCENES: [&str; 260] = [
     "sauvegarde",
     // Réglages → Sauvegarde : une copie parcourue, un fichier supprimé depuis.
     "sauvegarde-restaurer",
+    // Réglages → Sauvegarde : profil actif tout neuf et débranché, les copies
+    // sont sur un autre disque ; puis les destinations, et les dossiers.
+    "sauvegarde-a-faire",
+    "sauvegarde-destinations",
+    "sauvegarde-dossiers",
     // Réglages → Sauvegarde (MLG-460) : copie du minuteur suivie en direct,
     // dossiers effectifs (une sélection de HyprFiles), historique.
     "sauvegarde-en-cours",
@@ -1242,7 +1247,7 @@ impl Preview {
             "clavier-souris" | "acces-clavier" | "raccourcis-applications" => Some("input"),
             "ecran-connexion" => Some("login"),
             "mots-de-passe" => Some("passwords"),
-            "sauvegarde" | "sauvegarde-restaurer" | "sauvegarde-en-cours" => Some("backup"),
+            s if s.starts_with("sauvegarde") => Some("backup"),
             "ia-services" | "smartui" => Some("assistant"),
             "a-propos" => Some("about"),
             "stockage" | "stockage-occupation" | "stockage-carte" | "stockage-menage" => {
@@ -2609,10 +2614,7 @@ impl Preview {
             });
         }
         // Sauvegarde : dépôt sur un disque externe, à jour, un second disque.
-        if matches!(
-            SCENES[self.scene],
-            "sauvegarde" | "sauvegarde-restaurer" | "sauvegarde-en-cours"
-        ) {
+        if SCENES[self.scene].starts_with("sauvegarde") {
             let disk = std::path::PathBuf::from(demo::BACKUP_DISK);
             Arc::make_mut(&mut self.app.cfg)
                 .general
@@ -2625,6 +2627,91 @@ impl Preview {
                 );
             let last = chrono::Utc::now().timestamp() - 12 * 60;
             super::plugins::backup::init_fields(&mut self.app);
+            if let Some(tab) = match SCENES[self.scene] {
+                "sauvegarde-restaurer" => Some("restaurer"),
+                "sauvegarde-destinations" => Some("destinations"),
+                "sauvegarde-dossiers" => Some("contenu"),
+                _ => None,
+            } {
+                self.app.subtabs.insert("backup", tab);
+            }
+            // Deux dépôts : le disque de tous les jours, et un ancien.
+            let now = last + 12 * 60;
+            let fresh = matches!(
+                SCENES[self.scene],
+                "sauvegarde-a-faire" | "sauvegarde-destinations"
+            );
+            let depots = {
+                use crate::backup::live::Keyring;
+                use crate::backup::tableau::Depot;
+                use crate::backup::{
+                    Availability, Destination, PHASE_BACKUP, PHASE_CHECK, RESULT_OK,
+                    RESULT_PARTIAL, Record, State, Summary,
+                };
+                let record = |started: i64, kind: &str, result: &str| Record {
+                    started,
+                    ended: started + 95,
+                    kind: kind.into(),
+                    origin: "timer".into(),
+                    result: result.into(),
+                    added: 12_100_000,
+                    files: 112_000,
+                    message: String::new(),
+                };
+                let state = |last: i64| State {
+                    last_success: Some(last),
+                    last_added: 48_300_000,
+                    history: (0..24)
+                        .rev()
+                        .map(|i| {
+                            let at = last - i * 3600;
+                            match i {
+                                9 => record(at, PHASE_CHECK, RESULT_OK),
+                                4 | 15 => record(at, PHASE_BACKUP, RESULT_PARTIAL),
+                                _ => record(at, PHASE_BACKUP, RESULT_OK),
+                            }
+                        })
+                        .collect(),
+                    ..Default::default()
+                };
+                let depot = |mount: &std::path::Path, active: bool, last: Option<i64>| {
+                    let repo = crate::backup::disk_destination(mount);
+                    let there = last.is_some();
+                    Depot {
+                        dest: Destination::Disk(repo.clone().into()),
+                        repo,
+                        active,
+                        availability: if there {
+                            Availability::Ready
+                        } else {
+                            Availability::DiskAbsent
+                        },
+                        keyring: if there {
+                            Keyring::Present
+                        } else {
+                            Keyring::Missing
+                        },
+                        summary: last.map_or(Summary::Never, |last| Summary::UpToDate { last }),
+                        state: last.map(state).unwrap_or_default(),
+                        exists: there.then_some(true),
+                        copies: there.then_some(106),
+                        space: there.then_some(crate::volumes::Espace {
+                            total: 2_000_000_000_000,
+                            used: 1_240_000_000_000,
+                            avail: 760_000_000_000,
+                        }),
+                    }
+                };
+                let other = std::path::Path::new(demo::OTHER_DISK);
+                if fresh {
+                    vec![
+                        depot(&disk, true, None),
+                        depot(other, false, Some(now - 13 * 86_400)),
+                    ]
+                } else {
+                    vec![depot(&disk, true, Some(last))]
+                }
+            };
             if let Some(p) = self.app.panel.as_mut() {
                 p.backup.loaded = true;
                 p.backup.probe = super::plugins::backup::Probe {
@@ -2633,7 +2720,7 @@ impl Preview {
                     password: true,
                     availability: Some(crate::backup::Availability::Ready),
                     disks: vec![disk, demo::OTHER_DISK.into()],
-                    repositories: Vec::new(),
+                    depots,
                     state: crate::backup::State {
                         last_success: Some(last),
                         last_added: 48_300_000,
@@ -2644,9 +2731,28 @@ impl Preview {
                     keyring: crate::backup::live::Keyring::Present,
                     keyring_owner: None,
                     next: Some(last + 60 * 60),
-                    sources: Vec::new(),
+                    sources: if fresh {
+                        Vec::new()
+                    } else {
+                        vec![crate::backup::live::Source {
+                            path: demo::SHOWN_HOME.into(),
+                            origin: crate::backup::live::SourceOrigin::Settings,
+                            covered_by: None,
+                            missing: false,
+                            excluded: false,
+                        }]
+                    },
                     sources_error: None,
                 };
+                if fresh {
+                    let b = &mut p.backup.probe;
+                    b.availability = Some(crate::backup::Availability::DiskAbsent);
+                    b.password = false;
+                    b.keyring = crate::backup::live::Keyring::Missing;
+                    b.summary = crate::backup::Summary::Never;
+                    b.state = Default::default();
+                    b.next = None;
+                }
                 if SCENES[self.scene] == "sauvegarde-en-cours" {
                     use crate::backup::live::{Source, SourceOrigin};
                     use crate::backup::{RESULT_FAILED, RESULT_OK, Record, Running};
@@ -2718,6 +2824,10 @@ impl Preview {
                             files: 112_000,
                             message: msg.into(),
                         });
+                    }
+                    if let Some(d) = b.depots.first_mut() {
+                        d.state = b.state.clone();
+                        d.summary = b.summary.clone();
                     }
                     p.backup.expanded = b.state.history.get(1).map(|r| r.started);
                 }
