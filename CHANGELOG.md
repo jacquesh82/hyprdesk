@@ -38,7 +38,8 @@ and this project adheres to
 ### Changed
 
 - **Settings → Backup** is now split in four tabs: Overview, Restore,
-  Destinations, Folders and frequency (MLG-781).
+  Destinations, Folders and frequency. Folders to back up are picked in the
+  file dialog, several at once, instead of typed (MLG-781).
 - **Settings: everyday settings first** — in every pane, what is measured in
   pixels or milliseconds, written as a pattern or a command, or tied to rare
   hardware now belongs to the advanced settings, in one fold at the bottom of

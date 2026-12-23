@@ -116,10 +116,10 @@ impl Default for Probe {
     }
 }
 
-/// Champs saisis, appliqués ensemble par « Appliquer ».
+/// Champs saisis, appliqués ensemble par « Appliquer ». Les dossiers, eux, se
+/// choisissent dans le sélecteur de fichiers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Field {
-    Sources,
     Exclude,
     KeepHourly,
     KeepDaily,
@@ -127,8 +127,7 @@ pub enum Field {
 }
 
 impl Field {
-    pub const ALL: [Field; 5] = [
-        Field::Sources,
+    pub const ALL: [Field; 4] = [
         Field::Exclude,
         Field::KeepHourly,
         Field::KeepDaily,
@@ -138,7 +137,6 @@ impl Field {
     /// Clé du registre `design_options` (`backup.<clé>`).
     pub fn key(self) -> &'static str {
         match self {
-            Field::Sources => "sources",
             Field::Exclude => "exclude",
             Field::KeepHourly => "keep_hourly",
             Field::KeepDaily => "keep_daily",
@@ -158,7 +156,7 @@ pub struct State {
     /// Mot de passe d'un dépôt existant, pour s'y relier.
     pub password_draft: String,
     /// Champs de `Field`, dans l'ordre de `Field::ALL`.
-    pub drafts: [String; 5],
+    pub drafts: [String; 4],
     /// création du dépôt en cours.
     pub busy: bool,
     /// Mot de passe tiré au hasard, montré une fois.
@@ -272,7 +270,10 @@ pub enum Msg {
     LinkRepository(String),
     AllHistory,
     /// Ajoute ou retire un dossier du réglage.
-    AddSource(&'static str),
+    AddSources(Vec<PathBuf>),
+    /// Ouvre le sélecteur de dossiers du bureau, puis son résultat.
+    PickSources,
+    SourcesPicked(Result<Vec<PathBuf>, String>),
     RemoveSource(PathBuf),
     /// Relecture légère : chaque seconde pendant une copie, sinon toutes les
     /// cinq secondes (disque branché, copie lancée ailleurs).
@@ -427,7 +428,7 @@ pub(in crate::ui) fn init_fields(app: &mut App) {
     for (i, f) in Field::ALL.iter().enumerate() {
         let name = format!("backup.{}", f.key());
         s.drafts[i] = match f {
-            Field::Sources | Field::Exclude => list_text(&crate::design_options::choice(&g, &name)),
+            Field::Exclude => list_text(&crate::design_options::choice(&g, &name)),
             _ => format!("{}", crate::design_options::num(&g, &name).round() as i64),
         };
     }
@@ -593,14 +594,12 @@ impl App {
         }
     }
 
-    /// Pose les dossiers sauvegardés et rafraîchit le champ saisi.
+    /// Pose les dossiers sauvegardés, enregistrés aussitôt.
     fn backup_set_sources(&mut self, v: &[String]) -> Result<Task<UiMsg>, String> {
-        let list = v.join(", ");
-        let task = self.backup_set("sources", &list)?;
         if let Some(p) = self.panel.as_mut() {
-            p.backup.drafts[0] = list;
+            p.backup.outcome = None;
         }
-        Ok(task)
+        self.backup_set("sources", &v.join(", "))
     }
 
     fn backup_button_owned<'a>(&self, label: String, msg: Option<Msg>) -> Element<'a, UiMsg> {
@@ -717,22 +716,24 @@ impl App {
             ));
             col = col.push(line);
         }
+        let mut add =
+            row![self.backup_button("Ajouter des dossiers…", Some(Msg::PickSources))].spacing(8);
         if !o.source_paths(&home).contains(&home) {
-            col = col.push(self.backup_button(
+            add = add.push(self.backup_quiet(
                 "Ajouter tout le dossier personnel",
-                Some(Msg::AddSource("~")),
+                Some(Msg::AddSources(vec![home.clone()])),
             ));
         }
+        col = col.push(add.wrap());
         // Un champ saisi, appliqué avec les autres par « Appliquer ».
         let draft = |f: Field| -> Element<'a, UiMsg> {
             let at = Field::ALL.iter().position(|x| *x == f).unwrap_or(0);
             let Some(opt) = crate::design_options::find(&format!("backup.{}", f.key())) else {
                 return iced::widget::Space::new().into();
             };
-            let wide = matches!(f, Field::Sources | Field::Exclude);
+            let wide = f == Field::Exclude;
             let input = text_input(
                 match f {
-                    Field::Sources => "~/Documents",
                     Field::Exclude => crate::i18n::tr("*.iso, ~/Vidéos/brouillons"),
                     _ => "",
                 },
@@ -750,7 +751,14 @@ impl App {
             .on_submit(wrap(Msg::Apply));
             self.field(opt.label, "", self.focusable(input))
         };
-        col = col.push(draft(Field::Sources));
+        let dirty = Field::ALL.iter().enumerate().any(|(i, f)| {
+            let name = format!("backup.{}", f.key());
+            let cur = match f {
+                Field::Exclude => list_text(&crate::design_options::choice(g, &name)),
+                _ => format!("{}", crate::design_options::num(g, &name).round() as i64),
+            };
+            st.drafts[i].trim() != cur
+        });
         // Exclusions et nombre de copies gardées : les valeurs d'origine
         // conviennent, le détail est avancé (MLG-620).
         col = col.push(self.adv("Exclusions et conservation", || {
@@ -766,20 +774,10 @@ impl App {
                 draft(Field::KeepHourly),
                 draft(Field::KeepDaily),
                 draft(Field::KeepWeekly),
+                self.backup_button("Appliquer", dirty.then_some(Msg::Apply)),
             ]
             .spacing(10)
         }));
-        let dirty = Field::ALL.iter().enumerate().any(|(i, f)| {
-            let name = format!("backup.{}", f.key());
-            let cur = match f {
-                Field::Sources | Field::Exclude => {
-                    list_text(&crate::design_options::choice(g, &name))
-                }
-                _ => format!("{}", crate::design_options::num(g, &name).round() as i64),
-            };
-            st.drafts[i].trim() != cur
-        });
-        col = col.push(self.backup_button("Appliquer", dirty.then_some(Msg::Apply)));
 
         // — Fréquence —
         col = col.push(self.section("Fréquence"));
@@ -1015,10 +1013,48 @@ impl App {
                 }
                 Task::none()
             }
-            Msg::AddSource(path) => {
-                let mut v = backup::options(&self.cfg.general).sources;
-                v.push(path.to_string());
-                self.backup_set_sources(&v)
+            Msg::PickSources => {
+                if cfg!(test) {
+                    return Task::none();
+                }
+                let title = crate::i18n::tr("Dossiers à sauvegarder").to_string();
+                Task::perform(
+                    crate::portal::pick_folders(title, Some(backup::home())),
+                    |r| wrap(Msg::SourcesPicked(r)),
+                )
+            }
+            Msg::SourcesPicked(Err(e)) => fail(
+                self,
+                crate::tr!("Le sélecteur de dossiers ne s'est pas ouvert : {e}", e = e),
+            ),
+            Msg::SourcesPicked(Ok(v)) | Msg::AddSources(v) => {
+                let home = backup::home();
+                let o = backup::options(&self.cfg.general);
+                let mut known = o.source_paths(&home);
+                let mut list = o.sources;
+                for p in v {
+                    let text = live::tilde(&p, &home);
+                    // Le réglage est une liste à virgules : un tel nom y
+                    // deviendrait deux dossiers.
+                    if backup::split_list(&text) != [text.as_str()] {
+                        return fail(
+                            self,
+                            crate::tr!(
+                                "« {p} » ne peut pas être ajouté : son nom contient une virgule ou un retour à la ligne, ou finit par une espace. Ajoutez son dossier parent.",
+                                p = text
+                            ),
+                        );
+                    }
+                    if !known.contains(&p) {
+                        list.push(text);
+                        known.push(p);
+                    }
+                }
+                if list == backup::options(&self.cfg.general).sources {
+                    // Annulé, ou déjà dans la liste.
+                    return Task::none();
+                }
+                self.backup_set_sources(&list)
                     .unwrap_or_else(|e| fail(self, e))
             }
             Msg::RemoveSource(path) => {
@@ -1224,7 +1260,7 @@ impl App {
                 for (i, f) in Field::ALL.iter().enumerate() {
                     let name = format!("backup.{}", f.key());
                     let v = match f {
-                        Field::Sources | Field::Exclude => list_text(&drafts[i]),
+                        Field::Exclude => list_text(&drafts[i]),
                         _ => drafts[i].trim().to_string(),
                     };
                     if let Err(e) = crate::design_options::set(&mut settings, &self.cfg, &name, &v)
@@ -1632,11 +1668,26 @@ mod tests {
     #[test]
     fn dossiers_ajoutes_et_retires() {
         let mut a = app();
-        let _ = a.backup_update(Msg::Draft(Field::Sources, "/srv/x".into()));
-        let _ = a.backup_update(Msg::Apply);
-        let _ = a.backup_update(Msg::AddSource("~"));
-        assert_eq!(backup::options(&a.cfg.general).sources, ["/srv/x", "~"]);
-        assert_eq!(st(&a).drafts[0], "/srv/x, ~");
+        let sources = |a: &App| backup::options(&a.cfg.general).sources;
+        let _ = a.backup_update(Msg::RemoveSource(backup::home()));
+        assert!(sources(&a).is_empty());
+        let docs = backup::home().join("Mes documents");
+        let _ = a.backup_update(Msg::SourcesPicked(Ok(vec!["/srv/x".into(), docs])));
+        assert_eq!(sources(&a), ["/srv/x", "~/Mes documents"]);
+        // Annulé, ou déjà là : rien ne change.
+        let _ = a.backup_update(Msg::SourcesPicked(Ok(Vec::new())));
+        let _ = a.backup_update(Msg::SourcesPicked(Ok(vec!["/srv/x".into()])));
+        assert_eq!(sources(&a).len(), 2);
+        // Un nom à virgule couperait la liste : refusé, et dit.
+        let _ = a.backup_update(Msg::SourcesPicked(Ok(vec!["/srv/a, b".into()])));
+        assert_eq!(sources(&a).len(), 2);
+        assert!(matches!(st(&a).outcome, Some((false, _))));
+        let _ = a.backup_update(Msg::SourcesPicked(Err("portail absent".into())));
+        assert!(matches!(st(&a).outcome, Some((false, _))));
+        draw(&mut a);
+        let _ = a.backup_update(Msg::AddSources(vec![backup::home()]));
+        assert_eq!(sources(&a), ["/srv/x", "~/Mes documents", "~"]);
+        let _ = a.backup_update(Msg::RemoveSource(backup::home().join("Mes documents")));
         let _ = a.backup_update(Msg::RemoveSource(backup::home()));
         assert_eq!(backup::options(&a.cfg.general).sources, ["/srv/x"]);
         let _ = a.backup_update(Msg::RemoveSource("/srv/x".into()));
@@ -1702,13 +1753,9 @@ mod tests {
         let _ = a.backup_update(Msg::SelectRepository(first.clone()));
         let _ = a.backup_update(Msg::Rescheduled(Ok(String::new())));
         assert_eq!(backup::options(&a.cfg.general).destination, first);
-        let _ = a.backup_update(Msg::Draft(Field::Sources, "~".into()));
-        let _ = a.backup_update(Msg::Apply);
+        let _ = a.backup_update(Msg::AddSources(vec![backup::home()]));
         assert_eq!(backup::options(&a.cfg.general).sources, ["~"]);
-        let _ = a.backup_update(Msg::Draft(Field::Sources, String::new()));
-        let _ = a.backup_update(Msg::Apply);
-        init_fields(&mut a);
-        assert!(st(&a).drafts[0].is_empty());
+        let _ = a.backup_update(Msg::RemoveSource(backup::home()));
         assert!(
             backup::options(&a.cfg.general)
                 .source_paths(&backup::home())
