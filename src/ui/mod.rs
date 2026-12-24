@@ -5737,6 +5737,8 @@ impl App {
                 // La boîte « Forcer à quitter » suit les fenêtres (HIG ENT-10).
                 self.force_quit_refresh(&list);
                 self.clients = list;
+                // Fenêtre arrivée sur un écran Panorama : à l'écran principal.
+                tasks.push(self.panorama_degage());
                 // Fenêtre de LYRA ouverte ou fermée : sa place dans les marges.
                 if self.lyra_window_open() != lyra_before {
                     tasks.push(self.sync_window_gaps());

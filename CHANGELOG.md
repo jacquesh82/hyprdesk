@@ -10,6 +10,10 @@ and this project adheres to
 
 ### Added
 
+- **Panorama: no window on its screen** — a window that opens on a Panorama
+  screen, is dragged there or was already there moves to the main screen, on
+  the workspace it shows, and keeps the focus. Windows the Panorama hosts
+  itself (video player, picture-in-picture, guest window) stay (MLG-786).
 - **Panorama: Quick Look module** — previews every file selected in HyprFiles
   or on the desktop, in the free zone of the side-by-side view, in the modules
   band or as a widget of a layout. A single file is shown large, several as a

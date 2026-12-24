@@ -188,7 +188,8 @@ fn mentions_pip(title: &str) -> bool {
         || title.contains("mini player")
 }
 
-fn tagged(c: &Value) -> bool {
+/// Fenêtre tenue par le Panorama (lecteur, capture, invitée).
+pub fn tagged(c: &Value) -> bool {
     c["tags"].as_array().is_some_and(|tags| {
         tags.iter()
             .any(|t| t.as_str() == Some(super::video::TAG) || t.as_str() == Some(TAG))
