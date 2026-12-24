@@ -66,6 +66,14 @@ and this project adheres to
 
 ### Fixed
 
+- **HyprFiles: search finds deep folders** — a search now asks the hyprdesk index
+  first. When the index finds nothing, does not answer, or gives a path that no
+  longer exists, HyprFiles looks on the disk: from the old location, going up
+  one folder at a time without reading any folder twice. The disk search goes
+  level by level and up to 5 million items (500,000 before, which a large home
+  folder exceeds), and an incomplete search says so instead of "No results".
+  While it runs, a magnifier glides over small cards.
+  Direct search, the former default, can be chosen again in Settings → Plugins.
 - **HyprTerm: a silent graphics card no longer freezes every window** — after
   a suspend, the NVIDIA driver may never finish the work it was given, and
   HyprTerm waited for it without a limit, with all its windows, the keyboard

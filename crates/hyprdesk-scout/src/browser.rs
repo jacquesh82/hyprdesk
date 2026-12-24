@@ -41,6 +41,8 @@ pub struct Slot {
     pub cancel: Option<Cancel>,
     pub error: Option<String>,
     pub partial: bool,
+    /// Le disque a été parcouru (recherche).
+    pub live: bool,
     /// Sélection d'avant le lasso en cours (Ctrl ou Maj : on y ajoute).
     pub lasso_base: Option<HashSet<PathBuf>>,
 }
@@ -58,6 +60,7 @@ impl Slot {
             cancel: None,
             error: None,
             partial: false,
+            live: false,
             lasso_base: None,
         }
     }

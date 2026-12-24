@@ -10,7 +10,7 @@ use crate::{
     model::{Entry, Kind, Mode, Place, display_name, encode_path, parse_path, valid_name},
     network::{self, NetworkForm},
     operations::{self, Collision, Operation, Outcome, Step},
-    plugins::{self, Protocol, SearchBackend},
+    plugins::{Protocol, SearchBackend},
     preview::{self, Preview, Thumbnails},
     udisks::{self, Change as VolumeChange, Volume, VolumeId},
     watch,
@@ -664,14 +664,7 @@ impl App {
                     .as_ref()
                     .and_then(|desktop| desktop.index_socket.clone())
             });
-        let tags = matches!(
-            place,
-            Place::Search {
-                backend: SearchBackend::Direct,
-                ..
-            }
-        )
-        .then(|| fs::TagSearch {
+        let tags = matches!(place, Place::Search { .. }).then(|| fs::TagSearch {
             db: self.roots.data.join("tags.sqlite"),
             tags: self.settings.tags.clone(),
         });
@@ -704,79 +697,25 @@ impl App {
             }
             _ => Task::none(),
         };
-        let listing = Task::perform(
-            async move {
-                let _permit = pool.acquire().await.map_err(|e| e.to_string())?;
-                // Un bout de chemin (MLG-601) : l'index d'abord (il cherche
-                // aussi dans les chemins), le parcours du disque s'il ne
-                // donne rien ; un bout ancré (`/`, `~/`, `./`) se suit
-                // directement.
-                let fragment = match &place {
-                    Place::Search { query, .. } => crate::fs::path_fragment(query),
-                    _ => None,
-                };
-                let indexed = if let Place::Search {
-                    root,
-                    backend: SearchBackend::Indexed,
-                    ..
-                } = &place
-                    && let Some(fragment) = &fragment
-                {
-                    if index_enabled && !crate::fs::anchored(fragment) {
-                        let asked = fragment.trim_end_matches('/');
-                        match tokio::fs::canonicalize(root).await {
-                            Ok(root) => plugins::query_index(asked, index_socket.as_deref(), &root)
-                                .await
-                                .ok()
-                                .map(|mut answer| {
-                                    answer
-                                        .paths
-                                        .retain(|p| crate::fs::matches_fragment(p, fragment));
-                                    answer
-                                })
-                                .filter(|answer| !answer.paths.is_empty()),
-                            Err(_) => None,
-                        }
-                    } else {
-                        None
-                    }
-                } else if let Place::Search {
-                    root,
-                    query,
-                    backend: SearchBackend::Indexed,
-                } = &place
-                {
-                    if !index_enabled {
-                        return Err("Index plugin disabled / Plugin d’index désactivé".into());
-                    }
-                    if crate::fs::cancelled(&cancel).is_err() {
-                        return Err("Cancelled".into());
-                    }
-                    let root = tokio::fs::canonicalize(root)
-                        .await
-                        .map_err(|error| error.to_string())?;
-                    Some(plugins::query_index(query, index_socket.as_deref(), &root).await?)
-                } else {
-                    None
-                };
-                tokio::task::spawn_blocking(move || {
-                    if let (Some(answer), Place::Search { root, .. }) = (indexed, &place) {
-                        fs::filter_index(answer, root, hidden, sort, descending, &cancel)
-                    } else {
-                        fs::list(&place, hidden, sort, descending, &cancel, tags.as_ref())
-                    }
-                })
-                .await
-                .map_err(|e| e.to_string())?
-            },
-            move |result| Message::Loaded {
+        let request = crate::finder::Request {
+            place,
+            hidden,
+            sort,
+            descending,
+            cancel,
+            tags,
+            index: index_enabled,
+            socket: index_socket,
+        };
+        // Une recherche peut répondre deux fois : l'index, puis le disque.
+        let listing =
+            Task::stream(crate::finder::load(pool, request)).map(move |result| Message::Loaded {
                 window: id,
                 tab,
                 slot: index,
                 generation,
                 result,
-            },
-        );
+            });
         Task::batch([listing, free])
     }
 
@@ -1256,7 +1195,9 @@ impl App {
                     else {
                         return Task::none();
                     };
-                    slot.cancel = None;
+                    if !result.as_ref().is_ok_and(|listing| listing.more) {
+                        slot.cancel = None;
+                    }
                     let cursor = slot.current().map(|item| item.path.clone());
                     let reveal = tab.reveal.take();
                     let mut icons = Task::none();
@@ -1273,6 +1214,7 @@ impl App {
                             }
                             icons = app.want_entry_icons(&slot.entries);
                             slot.partial = listing.partial;
+                            slot.live = listing.live;
                             if !slot.selected.is_empty() {
                                 let paths: std::collections::HashSet<_> =
                                     slot.entries.iter().map(|item| &item.path).collect();
@@ -2340,7 +2282,7 @@ impl App {
                 browser.dialog = dialog;
             }
             browser.search_input =
-                search_input(browser.tab().place(), self.settings.plugins.search);
+                search_input(browser.tab().place(), self.settings.plugins.engine());
         }
         task
     }
@@ -2561,7 +2503,7 @@ impl App {
     ) -> Task<Message> {
         browser.path_input = None;
         browser.status = None;
-        browser.search_input = search_input(&place, self.settings.plugins.search);
+        browser.search_input = search_input(&place, self.settings.plugins.engine());
         let remembers = self.remembers(browser);
         let tab = browser.tab_mut();
         // Le même dossier, relu ou rouvert : sa vue reste comme elle est.
@@ -2584,7 +2526,7 @@ impl App {
         pane.active = index;
         browser.path_input = None;
         browser.status = None;
-        browser.search_input = search_input(browser.tab().place(), self.settings.plugins.search);
+        browser.search_input = search_input(browser.tab().place(), self.settings.plugins.engine());
         self.activate(id, browser)
     }
 
@@ -3792,7 +3734,12 @@ fn search_input(place: &Place, default: SearchBackend) -> String {
             backend: SearchBackend::Indexed,
             query,
             ..
-        } => format!(":f {query}"),
+        } if default != SearchBackend::Indexed => format!(":f {query}"),
+        Place::Search {
+            backend: SearchBackend::Indexed,
+            query,
+            ..
+        } => query.clone(),
         Place::Search { query, .. } if default == SearchBackend::Indexed => {
             format!(":local {query}")
         }

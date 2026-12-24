@@ -385,6 +385,10 @@ impl Lang {
             "Select a file to preview it" => "Sélectionnez un fichier à prévisualiser",
             "This folder is empty" => "Ce dossier est vide",
             "No results" => "Aucun résultat",
+            "No results in the folders that could be read" => {
+                "Aucun résultat dans les dossiers qui ont pu être lus"
+            }
+            "Searching…" => "Recherche en cours…",
             "No items in the trash" => "La corbeille est vide",
             "Partial results" => "Résultats partiels",
             "items" => "éléments",

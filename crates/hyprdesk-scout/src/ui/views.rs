@@ -36,12 +36,19 @@ impl<'a> Ui<'a> {
                 false,
             ));
         }
+        // L'index a répondu, le disque est encore parcouru.
+        if matches!(tab.place(), Place::Search { .. })
+            && tab.slot().cancel.is_some()
+            && !tab.slot().entries.is_empty()
+        {
+            header = header.push(crate::searching::dots(self.searching_colors()));
+        }
         let header = header
             .push(self.caption(match tab.place() {
                 Place::Search {
                     backend: SearchBackend::Indexed,
                     ..
-                } => self.tr_label("Hyprdesk index"),
+                } if !tab.slot().live => self.tr_label("Hyprdesk index"),
                 Place::Search { .. } => self.tr_label("Direct search"),
                 _ => self.lang.mode(tab.mode),
             }))
@@ -109,7 +116,33 @@ impl<'a> Ui<'a> {
         }
     }
 
+    fn searching_colors(self) -> crate::searching::Colors {
+        crate::searching::Colors {
+            ink: self.design.ink,
+            accent: self.design.accent,
+        }
+    }
+
     pub(super) fn slot_hint(self, slot: &Slot, filtered: bool) -> Option<El<'a>> {
+        if slot.error.is_none()
+            && slot.entries.is_empty()
+            && slot.cancel.is_some()
+            && matches!(slot.place, Place::Search { .. })
+        {
+            let hint = column![
+                crate::searching::lens(self.searching_colors()),
+                self.caption(self.tr_label("Searching…")),
+            ]
+            .spacing(14)
+            .align_x(Alignment::Center);
+            return Some(
+                container(hint)
+                    .center_x(Fill)
+                    .center_y(Fill)
+                    .padding(18)
+                    .into(),
+            );
+        }
         let value = if let Some(error) = &slot.error {
             error.clone()
         } else if slot.entries.is_empty() && slot.cancel.is_some() {
@@ -120,6 +153,9 @@ impl<'a> Ui<'a> {
             self.tr_label(match slot.place {
                 Place::Trash => "No items in the trash",
                 Place::Recent => "No recent files",
+                Place::Search { .. } if slot.partial => {
+                    "No results in the folders that could be read"
+                }
                 Place::Search { .. } => "No results",
                 Place::Local(_) => "This folder is empty",
             })
@@ -917,7 +953,11 @@ impl<'a> Ui<'a> {
         let state = if let Some(status) = &browser.status {
             status.clone()
         } else if slot.cancel.is_some() {
-            self.tr_label("Loading…").into()
+            self.tr_label(match slot.place {
+                Place::Search { .. } => "Searching…",
+                _ => "Loading…",
+            })
+            .into()
         } else {
             let mut parts = vec![
                 count(summary.folders, "folder", "folders"),
