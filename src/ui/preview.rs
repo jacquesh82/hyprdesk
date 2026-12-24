@@ -702,13 +702,13 @@ impl Preview {
             let img = app.builtin_icon(icon);
             app.named_icons.insert(icon.into(), img);
         }
-        app.icons = cfg
+        app.desk.icons = cfg
             .icons
             .iter()
             .map(|d| launch::resolve(d, None, 48, "kitty"))
             .collect();
-        let paths: Vec<_> = app.icons.iter().map(|r| r.image.clone()).collect();
-        app.icon_imgs = paths
+        let paths: Vec<_> = app.desk.icons.iter().map(|r| r.image.clone()).collect();
+        app.desk.imgs = paths
             .iter()
             .map(|p| app.app_handle_for(p.as_deref()))
             .collect();
@@ -721,7 +721,7 @@ impl Preview {
                 workspace: "1".into(),
                 monitor: crate::i18n::tr("APERÇU").into(),
             });
-            app.class_imgs.insert(icon.id.clone(), app.icon_imgs[index]);
+            app.class_imgs.insert(icon.id.clone(), app.desk.imgs[index]);
         }
         // Fichier dont le thème n'a pas l'icône du type (HIG ICO-11) : l'icône
         // de l'éditeur, son extension en capsule. Écrit en dur : l'aperçu ne
@@ -743,19 +743,19 @@ impl Preview {
         });
         // L'éditeur d'abord ; sans icône dans le thème de l'hôte, la première
         // application qui en a une, pour que la capsule se pose sur une image.
-        let image = app.icons[editor]
+        let image = app.desk.icons[editor]
             .image
             .clone()
-            .or_else(|| app.icons.iter().find_map(|r| r.image.clone()));
+            .or_else(|| app.desk.icons.iter().find_map(|r| r.image.clone()));
         // Image non masquée, comme un fichier réel (`handle_for`).
         let handle = app.handle_for(image.as_deref());
-        app.icons.push(launch::Resolved {
+        app.desk.icons.push(launch::Resolved {
             label: file.into(),
             image,
             command: "xdg-open /tmp/notes.md".into(),
             badge: Some("MD".into()),
         });
-        app.icon_imgs.push(handle);
+        app.desk.imgs.push(handle);
         for name in bar::STATIC_ICONS {
             let icon = app.builtin_icon(name);
             app.named_icons.insert(name.to_string(), icon);
@@ -974,15 +974,21 @@ impl Preview {
             .or_default();
         if icons_opts.get("appearance") != Some(&look) {
             icons_opts.insert("appearance".into(), look);
-            let paths: Vec<_> = self.app.icons.iter().map(|r| r.image.clone()).collect();
-            self.app.icon_imgs = paths
+            let paths: Vec<_> = self
+                .app
+                .desk
+                .icons
+                .iter()
+                .map(|r| r.image.clone())
+                .collect();
+            self.app.desk.imgs = paths
                 .iter()
                 .map(|p| self.app.app_handle_for(p.as_deref()))
                 .collect();
             for (index, icon) in self.app.cfg.icons.clone().iter().enumerate() {
                 self.app
                     .class_imgs
-                    .insert(icon.id.clone(), self.app.icon_imgs[index]);
+                    .insert(icon.id.clone(), self.app.desk.imgs[index]);
             }
         }
         let cfg = Arc::make_mut(&mut self.app.cfg);
@@ -5231,9 +5237,10 @@ impl Preview {
     /// d'icône de fenêtre : le fichier à capsule (HIG ICO-11) n'en est pas.
     fn app_stand_ins(&self) -> Vec<IconImg> {
         self.app
-            .icon_imgs
+            .desk
+            .imgs
             .iter()
-            .zip(&self.app.icons)
+            .zip(&self.app.desk.icons)
             .filter(|(_, r)| r.badge.is_none())
             .map(|(img, _)| *img)
             .collect()
@@ -5754,9 +5761,9 @@ impl Preview {
                 .app
                 .update_inner(m)
                 .map(|m| PreviewMsg::Ui(Box::new(m))),
-            Msg::IconHover(h) => self
+            Msg::Desk(super::desktop::DMsg::IconHover(h)) => self
                 .app
-                .update_inner(Msg::IconHover(h))
+                .update_inner(Msg::Desk(super::desktop::DMsg::IconHover(h)))
                 .map(|m| PreviewMsg::Ui(Box::new(m))),
             Msg::Hover(k, on) => self
                 .app

@@ -21,6 +21,7 @@ mod context;
 mod convex;
 mod curves;
 mod design;
+mod desktop;
 mod edit;
 mod engine;
 mod etats;
@@ -69,11 +70,11 @@ mod widget_view;
 mod wizard;
 
 use crate::i18n::text;
-use iced::widget::{Space, Stack, column, container, image, mouse_area, pin, svg};
+use iced::widget::{Space, Stack, column, container, image, svg};
 use iced::window::Id;
 use iced::{
-    Alignment, Background, Border, Color, Element, Event, Font, Length, Padding, Point, Size,
-    Subscription, Task, keyboard, mouse,
+    Background, Border, Color, Element, Event, Font, Length, Padding, Point, Size, Subscription,
+    Task, keyboard, mouse,
 };
 use iced_layershell::build_pattern::daemon;
 use iced_layershell::reexport::{
@@ -90,7 +91,7 @@ use crate::config::{
 };
 use crate::hypr::{self, Client, Monitor};
 use crate::launch::AppInfo;
-use crate::layout::{self, Cell, Layout};
+use crate::layout::Layout;
 use crate::settings::Settings as DeskSettings;
 use crate::{control, launch, widgets};
 use panel::{Panel, PanelMsg};
@@ -333,11 +334,8 @@ pub enum Msg {
     Wizard(wizard::WMsg),
     /// Lanceur avec recherche.
     Search(search::SMsg),
-    /// Clic droit sur une icône du bureau (surface, icône).
-    IconContext(Id, usize),
-    /// Clic droit sur un widget (Réglages ouverts) ; sur le fond du bureau.
+    /// Clic droit sur un widget (Réglages ouverts).
     WidgetContext(Id, String),
-    DeskContext(Id),
     IconMenu(context::CMsg),
     /// Clic droit dans un champ de saisie : surface, sélection à copier (MLG-309).
     EditMenu(Id, bool),
@@ -383,47 +381,17 @@ pub enum Msg {
     Key(Id, keyboard::Key),
     /// Une surface a perdu le clavier (le dock ouvert au clavier le rend).
     KeyboardLeft(Id),
-    IconPress(Id, usize),
-    /// Appui gauche sur le fond du bureau : lasso, ou clic qui vide la
-    /// sélection (MLG-511).
-    DeskPress(Id),
-    /// Dépôt venu de HyprFiles (MLG-515) : pointeur et fenêtres relevés,
-    /// la réponse peut partir.
-    DeskDropAt {
-        paths: Vec<std::path::PathBuf>,
-        at: Option<(f32, f32)>,
-        clients: Arc<serde_json::Value>,
-    },
-    /// Trame du fantôme de HyprFiles : pointeur à redemander (MLG-515).
-    FilesGhostTick,
-    /// Pointeur relevé pour le fantôme de HyprFiles (global).
-    FilesGhostAt(Option<(f32, f32)>),
+    /// Le bureau : icônes, fond, fantômes (`desktop`).
+    Desk(desktop::DMsg),
     /// Fenêtre glissée par sa barre de titre : trame, puis pointeur relevé
     /// (MLG-634).
     SnapDragTick,
     SnapDragAt(Option<(f32, f32)>),
-    /// Image de l'élément glissé hors de HyprFiles : chemin glissé, image,
-    /// extension en pastille.
-    FilesGhostImage(
-        std::path::PathBuf,
-        Option<std::path::PathBuf>,
-        Option<String>,
-    ),
-    /// Icônes lâchées : la fenêtre sous le pointeur (classe, titre), s'il y
-    /// en a une (MLG-515).
-    IconDropAt {
-        win: Id,
-        icon: usize,
-        at: Point,
-        window: Option<(String, String)>,
-        keys: hyprdesk_files::transfer::Keys,
-    },
     /// Clic sur un widget, réglages ouverts : sélection et début de glissé.
     WidgetPress(Id, String),
     /// Clic sur le fond d'un widget, réglages fermés : son contenu lié
     /// s'ouvre (HIG SYS-10).
     WidgetOpen(String),
-    IconHover(Option<(Id, usize)>),
     Hover(String, bool),
     Launch(usize),
     Media(String, &'static str),
@@ -532,20 +500,6 @@ enum IconImg {
     Vector(usize),
 }
 
-#[derive(Debug)]
-struct Drag {
-    win: Id,
-    icon: usize,
-    start: Point,
-    active: bool,
-    /// Appui simple dans une sélection de plusieurs icônes : elle reste
-    /// entière pour être glissée, et se réduit à l'icône si l'on relâche
-    /// sans avoir glissé (règle de HyprFiles, MLG-511).
-    collapse: bool,
-    /// Ctrl ou Maj tenus à l'appui : le relâchement n'ouvre rien.
-    modified: bool,
-}
-
 /// Widget glissé à la souris, réglages ouverts.
 #[derive(Debug)]
 struct WidgetDrag {
@@ -587,9 +541,6 @@ pub struct App {
     /// Capture sous la surface ouverte qui en a demandé une (MLG-275).
     behind: Option<(Id, Arc<behind::Behind>)>,
     rot: HashMap<usize, Rot>,
-    /// Icônes résolues, alignées sur `cfg.icons`.
-    icons: Vec<launch::Resolved>,
-    icon_imgs: Vec<IconImg>,
     /// Voir `UI_ICONS`.
     ui_imgs: Vec<IconImg>,
     rasters: Vec<image::Handle>,
@@ -613,21 +564,10 @@ pub struct App {
     pending_widgets: HashSet<String>,
     widget_generation: u64,
     layout: Layout,
-    selected: Option<(Id, usize)>,
-    /// Icônes choisies sur la surface de `selected` (MLG-511), et l'ancre
-    /// de Maj+clic : voir `plugins/desktop/selection.rs`.
-    picked: HashSet<usize>,
-    pick_anchor: Option<usize>,
-    /// Lasso tracé sur le fond du bureau.
-    desk_lasso: Option<plugins::desktop::DeskLasso>,
-    /// Icône glissée dessinée au-dessus des fenêtres (MLG-515).
-    drag_ghost: Option<plugins::desktop::Ghost>,
-    /// Éléments glissés hors de HyprFiles, dessinés par le bureau (MLG-515).
-    files_ghost: Option<plugins::desktop::FilesGhost>,
+    /// Le bureau : icônes, sélection, glissés (`desktop`).
+    desk: desktop::State,
     /// Fenêtre glissée par sa barre de titre, et la zone qu'elle vise.
     snap_drag: Option<plugins::desktop::SnapDrag>,
-    /// Dernier clic sur une icône (surface, icône, instant) : double clic.
-    last_click: Option<(Id, usize, Instant)>,
     /// Hyprbars chargé par hyprdesk (plein bureau, option `hyprbars`).
     hyprbars_on: bool,
     /// Style de ses boutons ; inconnu s'il était déjà chargé au démarrage.
@@ -635,9 +575,7 @@ pub struct App {
     /// Focus et bords posés dans Hyprland en plein bureau (`desktop_focus`) :
     /// vide quand ses valeurs sont en place.
     focus_applied: crate::desktop_focus::Values,
-    hovered: Option<(Id, usize)>,
     cursor: HashMap<Id, Point>,
-    drag: Option<Drag>,
     wdrag: Option<WidgetDrag>,
     /// Réglages de l'écran ⚙ (relus depuis settings.lua seul).
     settings: DeskSettings,
@@ -659,10 +597,6 @@ pub struct App {
     /// Volets ouverts dernièrement, le plus récent d'abord (accueils des
     /// dispositions des Réglages, MLG-616) ; le temps de la session.
     reglages_recents: Vec<&'static str>,
-    /// Surface survolée par un glisser-déposer de fichiers, et fichiers déjà
-    /// posés pendant ce dépôt (pour les ranger côte à côte).
-    drop_hover: Option<Id>,
-    drop_count: u16,
     /// Dock survolé par une application qu'il peut épingler (HIG DAT-04) :
     /// sa surface et l'application.
     dock_drop: Option<(Id, String)>,
@@ -740,8 +674,6 @@ pub struct App {
     corners: plugins::desktop::corners::Corners,
     /// Menu contextuel d'une icône du bureau ouvert.
     icon_menu: Option<context::IconMenu>,
-    /// Dossier Bureau suivi (réglage desktop_files) : empreinte, dernier relevé.
-    desk_stamp: Option<(crate::desktop_files::Stamp, Instant)>,
     /// Surfaces de la barre native.
     bar_surfaces: HashMap<Id, bar::BarSurface>,
     convex_frames: HashMap<Id, String>,
@@ -1272,8 +1204,6 @@ impl App {
             shown: HashMap::new(),
             behind: None,
             rot: HashMap::new(),
-            icons: Vec::new(),
-            icon_imgs: Vec::new(),
             ui_imgs: Vec::new(),
             rasters: Vec::new(),
             app_rasters: HashSet::new(),
@@ -1287,21 +1217,13 @@ impl App {
             pending_widgets: HashSet::new(),
             widget_generation: 0,
             layout: Layout::load(),
-            selected: None,
-            picked: HashSet::new(),
-            pick_anchor: None,
-            desk_lasso: None,
-            drag_ghost: None,
-            files_ghost: None,
+            desk: desktop::State::default(),
             snap_drag: None,
-            last_click: None,
             // État réel : une instance précédente a pu le laisser chargé.
             hyprbars_on: !preview && crate::hyprbars::loaded(),
             hyprbars_look: None,
             focus_applied: Vec::new(),
-            hovered: None,
             cursor: HashMap::new(),
-            drag: None,
             wdrag: None,
             settings: DeskSettings::default(),
             settings_revision: Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -1314,10 +1236,8 @@ impl App {
             adv_shown: Default::default(),
             panel_tab: plugins::desktop::INFO.id,
             reglages_recents: Vec::new(),
-            drop_hover: None,
             dock_drop: None,
             shell_undo: None,
-            drop_count: 0,
             apps: Arc::new(Vec::new()),
             clients: Vec::new(),
             urgent: HashSet::new(),
@@ -1362,7 +1282,6 @@ impl App {
             fullscreen_spaces: Default::default(),
             ws_geos_at: None,
             cal_months: 0,
-            desk_stamp: None,
             bar_surfaces: HashMap::new(),
             convex_frames: HashMap::new(),
             convex_runtime: Default::default(),
@@ -2722,8 +2641,8 @@ impl App {
                 self.last_poll.clear();
                 tasks.push(Task::done(Msg::Poll));
             } else {
-                self.drag = None;
-                self.hovered = None;
+                self.desk.drag = None;
+                self.desk.hovered = None;
                 self.session_windows.clear();
                 tasks.push(self.finish_fade());
             }
@@ -3145,20 +3064,9 @@ impl App {
             .collect()
     }
 
-    /// Icône du bureau sélectionnée (clic ou flèches) quand c'est un fichier
-    /// ou un dossier : la cible de « Mettre à la corbeille » du menu
-    /// « hyprdesk » (HIG MENU-04).
-    fn selected_file(&self) -> Option<&IconDef> {
-        let (_, idx) = self.selected?;
-        self.cfg
-            .icons
-            .get(idx)
-            .filter(|d| matches!(d.kind, crate::config::IconKind::Path(_)))
-    }
-
     pub(super) fn reload_icons(&mut self) -> Task<Msg> {
-        self.icons.clear();
-        self.icon_imgs.clear();
+        self.desk.icons.clear();
+        self.desk.imgs.clear();
         self.clear_selection();
         self.icons_gen += 1;
         self.icon_scale_seen = self.icon_scale();
@@ -3993,18 +3901,8 @@ impl App {
 
     fn poll_widgets(&mut self) -> Task<Msg> {
         let now = Instant::now();
-        // Dossier Bureau en icônes : relu quand il change (toutes les 2 s au plus).
-        if self.cfg.general.desktop_files
-            && self
-                .desk_stamp
-                .is_none_or(|(_, at)| now.duration_since(at) >= Duration::from_secs(2))
-        {
-            let s = crate::desktop_files::stamp();
-            let changed = self.desk_stamp.is_some_and(|(old, _)| old != s);
-            self.desk_stamp = Some((s, now));
-            if changed {
-                return Task::done(Msg::ConfigChanged);
-            }
+        if self.desk_folder_changed(now) {
+            return Task::done(Msg::ConfigChanged);
         }
         let mut seen = HashSet::new();
         let mut tasks = Vec::new();
@@ -4171,31 +4069,6 @@ impl App {
     }
 
     // -- Icônes ----------------------------------------------------------------
-
-    /// Icônes d'une surface avec leur cellule : (index dans cfg.icons, cellule).
-    fn placed(&self, id: Id) -> Vec<(usize, Cell)> {
-        let Some((m, d)) = self.desktop_of(id) else {
-            return Vec::new();
-        };
-        let g = &self.cfg.general.grid;
-        let size = self.size_of(id);
-        let (cols, rows) = layout::grid_dims(size.width, size.height, g.cell, g.gap, g.margin);
-        let wanted: Vec<Option<Cell>> = d
-            .icons
-            .iter()
-            .map(|i| {
-                self.layout
-                    .get(&layout::key(&m.name, &m.workspace, &i.id))
-                    .or(i.pos)
-            })
-            .collect();
-        let cells = layout::place(&wanted, cols, rows);
-        d.icons
-            .iter()
-            .zip(cells)
-            .filter_map(|(i, c)| Some((index_of(&self.cfg.icons, *i), c?)))
-            .collect()
-    }
 
     fn builtin_icon(&mut self, name: &str) -> IconImg {
         match icons::get(name) {
@@ -4533,7 +4406,7 @@ impl App {
     /// workspace de cet écran (pas sur celui qui a le focus, souvent
     /// l'autre écran), donc dans son dock. Le bureau garde son mode.
     pub(super) fn launch_from(&mut self, desk: Option<Id>, idx: usize) -> Task<Msg> {
-        let Some(r) = self.icons.get(idx) else {
+        let Some(r) = self.desk.icons.get(idx) else {
             return Task::none();
         };
         let cmd = r.command.clone();
@@ -4616,276 +4489,6 @@ impl App {
         )
     }
 
-    /// Coup d'œil (MLG-362) sur l'icône `icon` d'un fichier du bureau `id`
-    /// (touche Espace, menu du clic droit) : les fichiers du même bureau, dans
-    /// l'ordre de la grille, en voisins. Une icône qui n'est pas un fichier : rien.
-    pub(super) fn desktop_quicklook(&mut self, id: Id, icon: usize) -> Task<Msg> {
-        let mut files: Vec<(Cell, usize)> = self.placed(id).iter().map(|(i, c)| (*c, *i)).collect();
-        files.sort();
-        let mut paths: Vec<(usize, PathBuf)> = files
-            .into_iter()
-            .filter_map(|(_, i)| match &self.cfg.icons.get(i)?.kind {
-                config::IconKind::Path(p) => Some((i, p.clone())),
-                _ => None,
-            })
-            .collect();
-        let at = match paths.iter().position(|(k, _)| *k == icon) {
-            Some(at) => at,
-            // Icône hors de la grille de ce bureau : elle seule.
-            None => match self.cfg.icons.get(icon).map(|d| &d.kind) {
-                Some(config::IconKind::Path(p)) => {
-                    paths = vec![(icon, p.clone())];
-                    0
-                }
-                _ => return Task::none(),
-            },
-        };
-        self.quicklook_open(
-            paths.into_iter().map(|(_, p)| p).collect(),
-            at,
-            crate::portal_fenetre::Ancre::Écran,
-        )
-    }
-
-    fn navigate(&mut self, id: Id, key: &keyboard::Key) -> Task<Msg> {
-        use keyboard::key::Named;
-        let placed = self.placed(id);
-        if placed.is_empty() {
-            return Task::none();
-        }
-        let cur = self
-            .selected
-            .filter(|(w, _)| *w == id)
-            .and_then(|(_, i)| placed.iter().find(|(x, _)| *x == i).copied());
-        let pick = |pred: &dyn Fn(Cell) -> Option<u32>| {
-            placed
-                .iter()
-                .filter_map(|(i, c)| pred(*c).map(|k| (k, *i)))
-                .min()
-                .map(|(_, i)| i)
-        };
-        // Ctrl+A : toutes les icônes, comme dans HyprFiles (MLG-511).
-        if self.mods.control()
-            && matches!(key.as_ref(), keyboard::Key::Character(c) if c.eq_ignore_ascii_case("a"))
-        {
-            self.pick_all(id);
-            return Task::none();
-        }
-        let next = match (key, cur) {
-            // Entrée ouvre toutes les icônes choisies (HyprFiles : « Ouvrir »).
-            (keyboard::Key::Named(Named::Enter), Some((i, _))) => {
-                let mut picked = self.picked_icons(id);
-                if picked.is_empty() {
-                    picked.push(i);
-                }
-                return Task::batch(
-                    picked
-                        .into_iter()
-                        .map(|icon| self.launch_from(Some(id), icon))
-                        .collect::<Vec<_>>(),
-                );
-            }
-            // Coup d'œil (MLG-362) sur l'icône choisie d'un fichier ; les
-            // flèches de la carte passent aux autres fichiers du bureau.
-            (keyboard::Key::Named(Named::Space), Some((i, _))) => {
-                return self.desktop_quicklook(id, i);
-            }
-            (keyboard::Key::Named(Named::Space), None) => return Task::none(),
-            (keyboard::Key::Named(Named::Enter), None) => None,
-            (_, None) => placed
-                .iter()
-                .min_by_key(|(_, c)| (c.0, c.1))
-                .map(|(i, _)| *i),
-            (keyboard::Key::Named(n), Some((_, (c, r)))) => {
-                let dist = |a: u16, b: u16| (a as i32 - b as i32).unsigned_abs();
-                match n {
-                    Named::ArrowDown => pick(&|(cc, rr)| (cc == c && rr > r).then(|| dist(rr, r))),
-                    Named::ArrowUp => pick(&|(cc, rr)| (cc == c && rr < r).then(|| dist(rr, r))),
-                    Named::ArrowRight => {
-                        pick(&|(cc, rr)| (cc > c).then(|| dist(cc, c) * 1000 + dist(rr, r)))
-                    }
-                    Named::ArrowLeft => {
-                        pick(&|(cc, rr)| (cc < c).then(|| dist(cc, c) * 1000 + dist(rr, r)))
-                    }
-                    _ => return Task::none(),
-                }
-            }
-            _ => return Task::none(),
-        };
-        // Maj+flèche étend la sélection depuis l'ancre (HyprFiles).
-        if let Some(i) = next {
-            self.pick(id, i, self.mods.shift(), false);
-        }
-        Task::none()
-    }
-
-    /// Glisser-déposer de fichiers vers le bureau : chaque fichier ou dossier
-    /// devient une icône, posée dans la case sous le pointeur (puis les
-    /// suivantes pour un dépôt de plusieurs fichiers).
-    fn on_drop(&mut self, win: Id, ev: DropEvent) -> Task<Msg> {
-        // Le dock reçoit les siens : une application à épingler (HIG DAT-04).
-        if self.launcher_surfaces.contains_key(&win) {
-            return self.dock_drop_event(win, ev);
-        }
-        match ev {
-            DropEvent::Hover(_) => {
-                self.drop_hover = Some(win);
-                self.drop_count = 0;
-                Task::none()
-            }
-            DropEvent::Left => {
-                self.drop_hover = None;
-                Task::none()
-            }
-            DropEvent::File(path) => {
-                // Seulement sur le bureau (pas la barre, le lanceur, les tiroirs).
-                if !self.surfaces.contains_key(&win) || !self.cfg.plugin_on("icons") {
-                    return Task::none();
-                }
-                let sel = self
-                    .monitor(win)
-                    .map(|m| self.cfg.general.icon_scope.selector(&m.name, &m.workspace))
-                    .unwrap_or_default();
-                let Some(id) = self.settings.add_dropped(&path, sel) else {
-                    return Task::none();
-                };
-                tracing::info!(
-                    "{}",
-                    crate::tr!("icône déposée : {path}", path = path.display())
-                );
-                if let Some(cell) = self.drop_cell(win, self.drop_count)
-                    && let Some(m) = self.monitor(win).cloned()
-                {
-                    self.layout
-                        .set(layout::key(&m.name, &m.workspace, &id), cell);
-                    self.layout.save();
-                }
-                self.drop_count += 1;
-                self.drop_hover = None;
-                self.commit()
-            }
-        }
-    }
-
-    /// Case libre sous le pointeur (ou la `n`-ième suivante sur la ligne).
-    fn drop_cell(&self, win: Id, n: u16) -> Option<(u16, u16)> {
-        let p = self.cursor.get(&win).copied()?;
-        let g = self.cfg.general.grid.clone();
-        let size = self.size_of(win);
-        let (cols, rows) = layout::grid_dims(size.width, size.height, g.cell, g.gap, g.margin);
-        let (rl, rt, _, _) = self.reserved(win);
-        let (c, r) = layout::cell_at(p.x - rl, p.y - rt, g.cell, g.gap, g.margin, cols, rows)?;
-        let taken: Vec<(u16, u16)> = self.placed(win).into_iter().map(|(_, c)| c).collect();
-        // Case visée, puis les suivantes (ligne par ligne) jusqu'à une libre.
-        (0..cols as u32 * rows as u32)
-            .map(|k| {
-                let i = (r as u32 * cols as u32 + c as u32 + k) % (cols as u32 * rows as u32);
-                ((i % cols as u32) as u16, (i / cols as u32) as u16)
-            })
-            .filter(|cell| !taken.contains(cell))
-            .nth(n as usize)
-    }
-
-    fn drop_icon(&mut self, win: Id, icon: usize) {
-        let moving = self.moving_icons(win, icon);
-        if moving.len() > 1 {
-            return self.drop_icons(win, icon, &moving);
-        }
-        let Some(p) = self.cursor.get(&win).copied() else {
-            return;
-        };
-        let g = self.cfg.general.grid.clone();
-        let size = self.size_of(win);
-        let (cols, rows) = layout::grid_dims(size.width, size.height, g.cell, g.gap, g.margin);
-        // Le curseur est en coordonnées de surface ; la grille commence après la zone réservée.
-        let (rl, rt, _, _) = self.reserved(win);
-        let Some(target) = layout::cell_at(p.x - rl, p.y - rt, g.cell, g.gap, g.margin, cols, rows)
-        else {
-            return;
-        };
-        let placed = self.placed(win);
-        let Some(&(_, from)) = placed.iter().find(|(i, _)| *i == icon) else {
-            return;
-        };
-        let Some(m) = self.monitor(win).cloned() else {
-            return;
-        };
-        let key_of = |i: usize| layout::key(&m.name, &m.workspace, &self.cfg.icons[i].id);
-        // Cellule occupée : les deux icônes échangent leur place.
-        if let Some(&(other, _)) = placed.iter().find(|(_, c)| *c == target) {
-            let k = key_of(other);
-            self.layout.set(k, from);
-        }
-        let k = key_of(icon);
-        self.layout.set(k, target);
-        self.layout.save();
-    }
-
-    /// Plusieurs icônes lâchées ensemble (MLG-511) : chacune garde son écart
-    /// à l'icône glissée, qui tombe sous le pointeur ; une case hors de la
-    /// grille ou prise par une icône restée en place cède la place à la case
-    /// libre la plus proche.
-    fn drop_icons(&mut self, win: Id, icon: usize, moving: &[usize]) {
-        let Some(p) = self.cursor.get(&win).copied() else {
-            return;
-        };
-        let g = self.cfg.general.grid.clone();
-        let size = self.size_of(win);
-        let (cols, rows) = layout::grid_dims(size.width, size.height, g.cell, g.gap, g.margin);
-        let (rl, rt, _, _) = self.reserved(win);
-        let Some(target) = layout::cell_at(p.x - rl, p.y - rt, g.cell, g.gap, g.margin, cols, rows)
-        else {
-            return;
-        };
-        let placed = self.placed(win);
-        let from = |i: usize| placed.iter().find(|(x, _)| *x == i).map(|(_, c)| *c);
-        let Some(origin) = from(icon) else {
-            return;
-        };
-        let Some(m) = self.monitor(win).cloned() else {
-            return;
-        };
-        let (dc, dr) = (
-            target.0 as i32 - origin.0 as i32,
-            target.1 as i32 - origin.1 as i32,
-        );
-        let (cols, rows) = (cols as i32, rows as i32);
-        let mut taken: HashSet<(u16, u16)> = placed
-            .iter()
-            .filter(|(i, _)| !moving.contains(i))
-            .map(|(_, c)| *c)
-            .collect();
-        let order = std::iter::once(icon).chain(moving.iter().copied().filter(|&i| i != icon));
-        for i in order {
-            let Some((c, r)) = from(i) else {
-                continue;
-            };
-            let want = (
-                (c as i32 + dc).clamp(0, cols - 1),
-                (r as i32 + dr).clamp(0, rows - 1),
-            );
-            let free = |cell: &(i32, i32)| !taken.contains(&(cell.0 as u16, cell.1 as u16));
-            let cell = if free(&want) {
-                Some(want)
-            } else {
-                (0..cols)
-                    .flat_map(|c| (0..rows).map(move |r| (c, r)))
-                    .filter(free)
-                    .min_by_key(|&(c, r)| ((c - want.0).abs() + (r - want.1).abs(), c, r))
-            };
-            let Some((c, r)) = cell else {
-                continue;
-            };
-            let cell = (c as u16, r as u16);
-            taken.insert(cell);
-            self.layout.set(
-                layout::key(&m.name, &m.workspace, &self.cfg.icons[i].id),
-                cell,
-            );
-        }
-        self.layout.save();
-    }
-
     // -- Mise à jour -------------------------------------------------------------
 
     fn update(&mut self, msg: Msg) -> Task<Msg> {
@@ -4936,9 +4539,8 @@ impl App {
     /// chaque mouvement). Le lasso du bureau en est (MLG-511) : sans lui, son
     /// rectangle ne suivait pas le pointeur.
     pub(in crate::ui) fn tracks_pointer(&self) -> bool {
-        self.drag.is_some()
+        self.desk.tracks_pointer()
             || self.wdrag.is_some()
-            || self.desk_lasso.is_some()
             || self.overview.as_ref().is_some_and(|o| o.press.is_some())
             || self.expose.as_ref().is_some_and(|e| e.press.is_some())
     }
@@ -4947,14 +4549,14 @@ impl App {
         match msg {
             Msg::Noop | Msg::DrawerFullscreen(..) | Msg::DrawerFloats(..) => Damage::None,
             // Fantôme de HyprFiles : sa surface seule, à chaque trame.
-            Msg::FilesGhostTick | Msg::SnapDragTick => Damage::None,
+            Msg::Desk(desktop::DMsg::GhostTick) | Msg::SnapDragTick => Damage::None,
             Msg::SnapDragAt(at) => match self.snap_drag_damage(*at) {
                 Some(id) => Damage::Only(vec![id]),
                 None => Damage::None,
             },
             // Seule la zone d'ancrage change, et sa surface se ferme.
             Msg::Hypr(hypr::Update::TitleDrag(_)) => Damage::None,
-            Msg::FilesGhostAt(_) => match self.files_ghost_surface() {
+            Msg::Desk(desktop::DMsg::GhostAt(_)) => match self.files_ghost_surface() {
                 Some(id) => Damage::Only(vec![id]),
                 None => Damage::None,
             },
@@ -5916,7 +5518,7 @@ impl App {
                             .is_some_and(|d| matches!(d.kind, config::IconKind::App(_)))
                     })
                     .collect();
-                self.icon_imgs = list
+                self.desk.imgs = list
                     .iter()
                     .zip(apps)
                     .map(|(r, app)| {
@@ -5935,7 +5537,7 @@ impl App {
                         None => self.builtin_icon(name),
                     })
                     .collect();
-                self.icons = list;
+                self.desk.icons = list;
                 // SmartUI design : les applications du bureau reçoivent aussi leur
                 // icône (chacune essayée une fois par session).
                 let desk_apps = self.smartui_desktop_names();
@@ -6059,25 +5661,9 @@ impl App {
             Msg::Search(m) => self.search_update(m),
             Msg::HyprSet(m) => self.hyprset_update(m),
             Msg::Curves(m) => self.curves_update(m),
-            Msg::IconContext(win, idx) => {
-                self.drag = None;
-                // HyprFiles : clic droit hors de la sélection, l'icône seule ;
-                // dans la sélection, elle reste entière.
-                if self.is_picked(win, idx) {
-                    self.selected = Some((win, idx));
-                } else {
-                    self.pick(win, idx, false, false);
-                }
-                self.open_icon_menu(win, idx)
-            }
             Msg::WidgetContext(win, id) => {
                 self.wdrag = None;
                 self.open_widget_menu(win, id)
-            }
-            Msg::DeskContext(win) => {
-                self.drag = None;
-                self.desk_lasso = None;
-                self.open_desk_menu(win)
             }
             Msg::IconMenu(m) => self.icon_menu_update(m),
             Msg::EditMenu(surface, can_copy) => self.open_edit_menu(surface, can_copy),
@@ -6947,20 +6533,7 @@ impl App {
                     }
                     return Task::none();
                 }
-                if self.desk_lasso_move(id, p) {
-                    return Task::none();
-                }
-                if let Some(d) = self.drag.as_mut()
-                    && d.win == id
-                    && !d.active
-                    && p.distance(d.start) > DRAG_THRESHOLD
-                {
-                    d.active = true;
-                    // Au-dessus des fenêtres, l'icône reste visible jusqu'à
-                    // HyprFiles (MLG-515).
-                    return self.ghost_open(id);
-                }
-                Task::none()
+                self.desk_cursor(id, p)
             }
             // Exposé : clic sur une vignette, ou dépôt sur un espace.
             Msg::Released if self.expose.as_ref().is_some_and(|e| e.press.is_some()) => {
@@ -7011,39 +6584,7 @@ impl App {
                 self.launcher_keyboard_left(id)
             }
             Msg::Released if self.bar_drag.is_some() => self.update_inner(Msg::BarDragEnd),
-            Msg::Released if self.desk_lasso_release() => Task::none(),
-            Msg::Released => match self.drag.take() {
-                // Sur une fenêtre HyprFiles, les fichiers lui vont (MLG-515).
-                Some(d) if d.active => self.icon_release(d.win, d.icon),
-                // Ctrl ou Maj : le clic choisit, il n'ouvre rien.
-                Some(d) if d.modified => {
-                    self.last_click = None;
-                    Task::none()
-                }
-                // Comme sur un bureau classique : un clic sélectionne, un
-                // double clic ouvre (ou un clic, selon `icon_double_click`).
-                Some(d) => {
-                    if d.collapse {
-                        self.pick(d.win, d.icon, false, false);
-                    }
-                    let now = Instant::now();
-                    let double = self.last_click.is_some_and(|(w, i, at)| {
-                        w == d.win && i == d.icon && now.duration_since(at) < DOUBLE_CLICK
-                    });
-                    if !self.cfg.general.icon_double_click || double {
-                        self.last_click = None;
-                        self.launch_from(Some(d.win), d.icon)
-                    } else {
-                        self.last_click = Some((d.win, d.icon, now));
-                        Task::none()
-                    }
-                }
-                // Clic ailleurs que sur une icône : plus de sélection.
-                None => {
-                    self.clear_selection();
-                    Task::none()
-                }
-            },
+            Msg::Released => self.desk_released(),
             Msg::Key(id, key) => {
                 // Boîte « Forcer à quitter » (HIG ENT-10) : sa surface tient le
                 // clavier seule, ses touches lui reviennent d'abord — flèches haut
@@ -7290,56 +6831,9 @@ impl App {
                 }
                 self.navigate(id, &key)
             }
-            Msg::IconPress(win, icon) => {
-                let start = self.cursor.get(&win).copied().unwrap_or(Point::ORIGIN);
-                // Règle de HyprFiles (MLG-511) : Ctrl bascule, Maj étend ;
-                // un appui simple dans une sélection de plusieurs la garde
-                // pour la glisser.
-                let (ctrl, shift) = (self.mods.control(), self.mods.shift());
-                let same = self.selected.is_some_and(|(w, _)| w == win);
-                let collapse = same
-                    && hyprdesk_files::selection::keeps_for_drag(
-                        &self.picked,
-                        &icon,
-                        !ctrl && !shift,
-                    );
-                self.desk_lasso = None;
-                if collapse {
-                    self.selected = Some((win, icon));
-                } else {
-                    self.pick(win, icon, shift, ctrl);
-                }
-                // Une icône que Ctrl vient de retirer ne se glisse pas.
-                self.drag = self.picked.contains(&icon).then_some(Drag {
-                    win,
-                    icon,
-                    start,
-                    active: false,
-                    collapse,
-                    modified: ctrl || shift,
-                });
-                Task::none()
-            }
-            Msg::DeskPress(win) => {
-                self.desk_press(win);
-                Task::none()
-            }
+            Msg::Desk(m) => self.desk_update(m),
             Msg::SnapDragTick => self.snap_drag_tick(),
             Msg::SnapDragAt(at) => self.snap_drag_at(at),
-            Msg::FilesGhostTick => self.files_ghost_tick(),
-            Msg::FilesGhostAt(at) => self.files_ghost_at(at),
-            Msg::FilesGhostImage(path, image, badge) => {
-                self.files_ghost_image(path, image, badge);
-                Task::none()
-            }
-            Msg::DeskDropAt { paths, at, clients } => self.desk_drop_at(paths, at, &clients),
-            Msg::IconDropAt {
-                win,
-                icon,
-                at,
-                window,
-                keys,
-            } => self.icon_drop_at(win, icon, at, window, keys),
             Msg::WidgetOpen(id) => self.widget_open(&id),
             Msg::WidgetPress(win, wid) => {
                 let Some(from) = self
@@ -7365,16 +6859,6 @@ impl App {
                     from,
                     moved: false,
                 });
-                Task::none()
-            }
-            Msg::IconHover(h) => {
-                if let Some((id, index)) = self.hovered {
-                    let _ = self.update_inner(Msg::Hover(format!("desktop:{id:?}:{index}"), false));
-                }
-                self.hovered = h;
-                if let Some((id, index)) = h {
-                    return self.update_inner(Msg::Hover(format!("desktop:{id:?}:{index}"), true));
-                }
                 Task::none()
             }
             Msg::Hover(key, on) => {
@@ -7628,13 +7112,12 @@ impl App {
             subs.push(iced::time::every(Duration::from_millis(250)).map(|_| Msg::OsdTick));
         }
         if self.snap_drag.is_some() {
-            subs.push(
-                iced::time::every(plugins::desktop::FILES_GHOST_TICK).map(|_| Msg::SnapDragTick),
-            );
+            subs.push(iced::time::every(desktop::FILES_GHOST_TICK).map(|_| Msg::SnapDragTick));
         }
-        if self.files_ghost.is_some() {
+        if self.desk.files_ghost.is_some() {
             subs.push(
-                iced::time::every(plugins::desktop::FILES_GHOST_TICK).map(|_| Msg::FilesGhostTick),
+                iced::time::every(desktop::FILES_GHOST_TICK)
+                    .map(|_| Msg::Desk(desktop::DMsg::GhostTick)),
             );
         }
         if self.panorama_ticking() {
@@ -7783,7 +7266,7 @@ impl App {
             }
             _ => None,
         }));
-        if self.drop_hover.is_some() {
+        if self.desk.drop_hover.is_some() {
             subs.push(iced::event::listen_with(|e, _, id| match e {
                 Event::Mouse(mouse::Event::CursorMoved { position }) => {
                     Some(Msg::Cursor(id, position))
@@ -8015,209 +7498,6 @@ impl App {
             },
         }
     }
-
-    fn icon_cell(
-        &self,
-        win: Id,
-        idx: usize,
-        def: &IconDef,
-        t: f32,
-        ghost: bool,
-    ) -> Element<'_, Msg> {
-        let g = &self.cfg.general;
-        let th = &g.theme;
-        let size = g.grid.icon_size as f32;
-        let alpha = if ghost { t * 0.5 } else { t };
-        let img: Element<'_, Msg> = match self.img_element(
-            self.icon_imgs.get(idx).copied().unwrap_or(IconImg::None),
-            size,
-            alpha,
-        ) {
-            Some(e) => e,
-            None => icons::fallback_icon(
-                def.label.as_deref().unwrap_or_default(),
-                size,
-                color(th.accent, alpha),
-                Color {
-                    a: alpha,
-                    ..design::on_accent(color(th.accent, 1.0), color(th.fg, 1.0), color(th.bg, 1.0))
-                },
-                self.title_font(),
-            ),
-        };
-        // Fichier dont le thème n'a pas l'icône du type : l'icône de
-        // l'application qui l'ouvre, son extension en capsule sur le bas
-        // (HIG ICO-11). La capsule grossit et s'estompe avec l'image.
-        let img = match self.icons.get(idx).and_then(|r| r.badge.clone()) {
-            Some(badge) => {
-                let (bg, ink) = (color(th.bg, 0.85 * alpha), color(th.fg, alpha));
-                iced::widget::stack![
-                    img,
-                    container(
-                        container(
-                            text(badge)
-                                .font(self.ui_font(iced::font::Weight::Semibold))
-                                .size(crate::ui::tokens::ts(10.0))
-                                .color(ink)
-                                .wrapping(iced::widget::text::Wrapping::None),
-                        )
-                        .padding([1, 6])
-                        .style(move |_| container::Style {
-                            background: Some(bg.into()),
-                            border: Border::default().rounded(10),
-                            ..Default::default()
-                        }),
-                    )
-                    .width(size)
-                    .height(size)
-                    .align_x(Alignment::Center)
-                    .align_y(Alignment::End)
-                ]
-                .into()
-            }
-            None => img,
-        };
-        let label = self
-            .icons
-            .get(idx)
-            .map(|r| r.label.clone())
-            .unwrap_or_else(|| def.label.clone().unwrap_or_default());
-        let fg = color(th.fg, alpha);
-        let selected = self.is_picked(win, idx);
-        let hover = self.hover_value(&format!("desktop:{win:?}:{idx}"));
-        let hl = if selected {
-            Some(color(th.accent, 0.45 * t))
-        } else if hover > 0.0 {
-            Some(color(th.fg, 0.09 * t * hover))
-        } else {
-            None
-        };
-        let cell = g.grid.cell as f32;
-        let label = two_line_label(&label, cell - 12.0 - 14.0, g.font_size);
-        // Deux lignes au plus ; la cellule s'allonge pour les contenir, la
-        // sélection couvre donc tout le nom (une hauteur fixe le rognait).
-        let line = g.font_size * 1.3;
-        let body = container(
-            column![
-                iced::widget::float(img).scale(1.0 + hover * 0.07),
-                container(
-                    text(label)
-                        .font(self.font)
-                        .size(g.font_size)
-                        .line_height(iced::widget::text::LineHeight::Absolute(line.into()))
-                        .color(fg)
-                        .align_x(Alignment::Center)
-                        .width(Length::Fill)
-                )
-                .max_height(2.0 * line + 6.0)
-                .clip(true)
-                .padding([3, 7])
-                .style(move |_| container::Style {
-                    background: Some(Color::from_rgba(0.02, 0.03, 0.06, 0.40 * alpha).into()),
-                    border: Border::default().rounded(7),
-                    ..Default::default()
-                })
-            ]
-            .spacing(9)
-            .align_x(Alignment::Center),
-        )
-        .width(cell)
-        // Centré dans la cellule pour une ligne, comme avant ; la seconde
-        // ligne allonge la cellule vers le bas.
-        .padding({
-            let one_line = 6.0 + size + 9.0 + line + 6.0 + 6.0;
-            let v = 6.0 + ((cell - one_line) / 2.0).max(0.0);
-            Padding {
-                top: v,
-                bottom: v,
-                left: 6.0,
-                right: 6.0,
-            }
-        })
-        .style(move |_| container::Style {
-            background: hl.map(Background::Color),
-            border: Border::default()
-                .rounded(16)
-                .width(if selected { 1.0 } else { 0.0 })
-                .color(color(th.accent, 0.6 * t)),
-            // Ombre de texte simulée par un fond léger quand rien n'est survolé.
-            ..Default::default()
-        });
-        mouse_area(body)
-            .on_press(Msg::IconPress(win, idx))
-            .on_right_press(Msg::IconContext(win, idx))
-            .on_enter(Msg::IconHover(Some((win, idx))))
-            .on_exit(Msg::IconHover(None))
-            .interaction(mouse::Interaction::Pointer)
-            .into()
-    }
-
-    fn view_icons(&self, win: Id, t: f32) -> Element<'_, Msg> {
-        let g = &self.cfg.general.grid;
-        let step = (g.cell + g.gap) as f32;
-        let dragging = self
-            .drag
-            .as_ref()
-            .filter(|d| d.active && d.win == win)
-            .map(|d| d.icon);
-        // Toute la sélection part avec l'icône glissée (MLG-511).
-        let moving = dragging
-            .map(|icon| self.moving_icons(win, icon))
-            .unwrap_or_default();
-        let mut layers: Vec<Element<'_, Msg>> = Vec::new();
-        for (idx, (c, r)) in self.placed(win) {
-            let def = &self.cfg.icons[idx];
-            let cell = self.icon_cell(win, idx, def, t, moving.contains(&idx));
-            layers.push(
-                pin(cell)
-                    .x(g.margin as f32 + c as f32 * step)
-                    .y(g.margin as f32 + r as f32 * step)
-                    .into(),
-            );
-        }
-        // L'icône qui suit le pointeur : sur le fantôme au-dessus des
-        // fenêtres quand il est ouvert, ici sinon.
-        let ghosted = self.drag_ghost.is_some_and(|g| g.desk == win);
-        if let (Some(idx), Some(p), false) = (dragging, self.cursor.get(&win), ghosted) {
-            let half = g.cell as f32 / 2.0;
-            let def = &self.cfg.icons[idx];
-            let (rl, rt, _, _) = self.reserved(win);
-            layers.push(
-                pin(self.icon_cell(win, idx, def, t, false))
-                    .x(p.x - rl - half)
-                    .y(p.y - rt - half)
-                    .into(),
-            );
-            // Plusieurs icônes : leur nombre sur celle qui suit le pointeur.
-            if moving.len() > 1 {
-                let accent = color(self.cfg.general.theme.accent, t);
-                layers.push(
-                    pin(container(
-                        text(moving.len().to_string())
-                            .font(self.ui_font(iced::font::Weight::Semibold))
-                            .size(crate::ui::tokens::ts(12.0))
-                            .color(Color::WHITE),
-                    )
-                    .padding([2, 8])
-                    .style(move |_| container::Style {
-                        background: Some(accent.into()),
-                        border: Border::default().rounded(11),
-                        ..Default::default()
-                    }))
-                    .x(p.x - rl + half - 22.0)
-                    .y(p.y - rt - half)
-                    .into(),
-                );
-            }
-        }
-        if let Some(lasso) = self.view_desk_lasso(win) {
-            layers.push(lasso);
-        }
-        Stack::with_children(layers)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into()
-    }
 }
 
 impl App {}
@@ -8285,9 +7565,9 @@ fn msg_name(m: &Msg) -> &'static str {
         Msg::Toasts(..) => "Toasts",
         Msg::Problem(..) => "Problem",
         Msg::Search(..) => "Search",
-        Msg::IconContext(..) => "IconContext",
+        Msg::Desk(desktop::DMsg::IconContext(..)) => "IconContext",
         Msg::WidgetContext(..) => "WidgetContext",
-        Msg::DeskContext(..) => "DeskContext",
+        Msg::Desk(desktop::DMsg::Context(..)) => "DeskContext",
         Msg::IconMenu(..) => "IconMenu",
         Msg::EditMenu(..) => "EditMenu",
         Msg::DockMenu(..) => "DockMenu",
@@ -8343,19 +7623,6 @@ impl App {
     }
 }
 
-/// Nom d'une icône du bureau borné à deux lignes de `width` pixels : au-delà,
-/// coupé d'une ellipse (iced n'en pose pas). Estimation par largeur moyenne
-/// de caractère ; le conteneur du nom rogne de toute façon à deux lignes.
-fn two_line_label(label: &str, width: f32, font_size: f32) -> String {
-    let per_line = (width / (font_size * 0.55)).floor().max(1.0) as usize;
-    let max = 2 * per_line;
-    if label.chars().count() <= max {
-        return label.to_string();
-    }
-    let cut: String = label.chars().take(max - 1).collect();
-    format!("{}…", cut.trim_end())
-}
-
 /// Thème iced des contrôles (panneau Réglages) tiré des couleurs de la config.
 fn make_theme(cfg: &Config) -> iced::Theme {
     let th = &cfg.general.theme;
@@ -8400,15 +7667,6 @@ mod regression_tests {
         assert_eq!(App::motion_millis(150, true), 90);
         assert_eq!(App::motion_millis(400, false), 220);
         assert_eq!(App::motion_millis(50, true), 50, "déjà court : inchangé");
-    }
-
-    /// Nom d'icône du bureau : intact sur deux lignes, coupé d'une ellipse au-delà.
-    #[test]
-    fn nom_d_icone_sur_deux_lignes() {
-        assert_eq!(two_line_label("Home folder", 70.0, 14.0), "Home folder");
-        let long = two_line_label("Un nom de fichier vraiment très long.pdf", 70.0, 14.0);
-        assert!(long.ends_with('…'), "{long}");
-        assert!(long.chars().count() <= 18, "{long}");
     }
 
     fn app() -> App {
