@@ -13,13 +13,14 @@ a widget, and where the launcher fits.
 | **Settings package** | `src/ui/plugins/<id>.rs` | an entry of the Settings screen: manifest, messages, state, view, update, CLI keys |
 | **Widget** | `src/widgets/`, `src/ui/widget_view.rs` | an element placed on the desktop or in the bar, fed by a data source |
 | **Widget plugin** | `~/.config/hypr/hyprdesk/widgets/<name>.lua` | a widget written in Lua, detected without recompiling |
-| **Desktop** | `src/ui/plugins/desktop.rs`, `desktop/` | each screen's desktop (background, icons, widgets), part of the core |
+| **Desktop** | `src/ui/desktop/` | each screen's desktop (background, icons, widgets), part of the core |
 | **Dock** | `src/ui/plugins/dock.rs`, `dock/` | the desktop dock: a standalone widget, the only control in `launcher-only` mode |
 
 ### Plugins with a surface: Desktop, Bar, Dock, Launcher, Panorama
 
 Five packages put a surface on screen on top of their Settings page. Each
-lives in its own folder, laid out the same way:
+lives in its own folder, laid out the same way — except the desktop surface,
+a core component in `src/ui/desktop/`:
 
 | Path | Role |
 |---|---|
@@ -28,9 +29,16 @@ lives in its own folder, laid out the same way:
 | `src/ui/plugins/<id>/…` | its other parts: modules, styles, menus, motion |
 | `src/<id>/` | UI-free logic also used outside the UI (CLI, LYRA, lock) — today `src/panorama/` |
 
-- **Desktop**: `surface.rs` (a screen's desktop: background, glass-mode
-  veil, icons and widgets, beside the Settings drawer), `layout.rs` (widgets
-  laid out without overlapping), `corners.rs` (hot corners: a 2 px square on
+- **Desktop**: its surface is the `src/ui/desktop/` component. All its state
+  is in `desktop::State` (`App::desk`), its messages in `DMsg` (`Msg::Desk`),
+  handled by `App::desk_update`. Its parts: `surface.rs` (a screen's desktop:
+  background, glass-mode veil, icons and widgets, beside the Settings
+  drawer), `view.rs` (drawing the icons), `grid.rs` (cells, keyboard),
+  `selection.rs` (selection, lasso), `drop.rs` (drops), `bridge.rs` (drags
+  from and to HyprFiles), `ghost.rs` (what is being dragged, above the
+  windows), `layout.rs` (widgets laid out without overlapping). The plugin
+  itself holds the Settings page, `snap_preview.rs` (where a dragged window
+  will land) and `corners.rs` (hot corners: a 2 px square on
   the `Overlay` layer per configured corner and screen, none on a screen
   showing a fullscreen window nor at a corner touched by a neighbouring
   screen; the action runs after `corners.delay`, the corner lights up, then

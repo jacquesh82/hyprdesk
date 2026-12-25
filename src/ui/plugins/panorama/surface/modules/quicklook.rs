@@ -136,13 +136,13 @@ impl App {
 
     /// Les fichiers choisis sur le bureau, s'ils ont changé.
     pub(in crate::ui) fn panorama_look_desk(&mut self) -> Task<Msg> {
-        let win = self.selected.map(|(w, _)| w);
+        let win = self.desk.selected.map(|(w, _)| w);
         match &self.panorama.look.desk_seen {
-            Some((w, picked)) if *w == win && *picked == self.picked => return Task::none(),
-            None if win.is_none() && self.picked.is_empty() => return Task::none(),
+            Some((w, picked)) if *w == win && *picked == self.desk.picked => return Task::none(),
+            None if win.is_none() && self.desk.picked.is_empty() => return Task::none(),
             _ => {}
         }
-        self.panorama.look.desk_seen = Some((win, self.picked.clone()));
+        self.panorama.look.desk_seen = Some((win, self.desk.picked.clone()));
         let paths: Vec<PathBuf> = win
             .map(|w| self.picked_icons(w))
             .unwrap_or_default()

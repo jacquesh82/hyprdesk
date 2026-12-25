@@ -12,6 +12,7 @@ use iced_layershell::reexport::{
     Anchor as LsAnchor, KeyboardInteractivity, Layer, NewLayerShellSettings, OutputOption,
 };
 
+use super::DMsg;
 use crate::ui::{App, Msg, color};
 
 /// Surface du fantôme et bureau d'où part le glisser.
@@ -25,14 +26,14 @@ impl App {
     /// Le glisser d'une icône vient de partir de `desk` : le fantôme s'ouvre
     /// sur son écran.
     pub(in crate::ui) fn ghost_open(&mut self, desk: Id) -> Task<Msg> {
-        if self.drag_ghost.is_some() {
+        if self.desk.ghost.is_some() {
             return Task::none();
         }
         let Some(output) = self.surfaces.get(&desk).cloned() else {
             return Task::none();
         };
         let id = Id::unique();
-        self.drag_ghost = Some(Ghost { id, desk });
+        self.desk.ghost = Some(Ghost { id, desk });
         Task::done(Msg::NewLayerShell {
             settings: NewLayerShellSettings {
                 size: Some((0, 0)),
@@ -51,10 +52,10 @@ impl App {
 
     /// Plus de glisser actif : le fantôme se ferme.
     pub(in crate::ui) fn sync_drag_ghost(&mut self) -> Task<Msg> {
-        let active = self.drag.as_ref().is_some_and(|d| d.active);
-        match self.drag_ghost {
+        let active = self.desk.drag.as_ref().is_some_and(|d| d.active);
+        match self.desk.ghost {
             Some(g) if !active => {
-                self.drag_ghost = None;
+                self.desk.ghost = None;
                 iced::window::close(g.id)
             }
             _ => Task::none(),
@@ -62,7 +63,7 @@ impl App {
     }
 
     pub(in crate::ui) fn is_drag_ghost(&self, id: Id) -> bool {
-        self.drag_ghost.is_some_and(|g| g.id == id)
+        self.desk.ghost.is_some_and(|g| g.id == id)
     }
 
     pub(in crate::ui) fn is_files_ghost(&self, id: Id) -> bool {
@@ -74,8 +75,10 @@ impl App {
     /// coordonnées.
     pub(in crate::ui) fn view_drag_ghost(&self) -> Element<'_, Msg> {
         let mut layers: Vec<Element<'_, Msg>> = Vec::new();
-        if let (Some(g), Some(d)) = (self.drag_ghost, self.drag.as_ref().filter(|d| d.active))
-            && let Some(p) = self.cursor.get(&g.desk)
+        if let (Some(g), Some(d)) = (
+            self.desk.ghost,
+            self.desk.drag.as_ref().filter(|d| d.active),
+        ) && let Some(p) = self.cursor.get(&g.desk)
             && let Some(def) = self.cfg.icons.get(d.icon)
         {
             let half = self.cfg.general.grid.cell as f32 / 2.0;
@@ -159,10 +162,10 @@ impl App {
                         .unwrap_or_default();
                         (first, look)
                     },
-                    |(path, (image, badge))| Msg::FilesGhostImage(path, image, badge),
+                    |(path, (image, badge))| Msg::Desk(DMsg::GhostImage(path, image, badge)),
                 );
-                let surface = self.files_ghost.take().and_then(|g| g.surface);
-                self.files_ghost = Some(FilesGhost {
+                let surface = self.desk.files_ghost.take().and_then(|g| g.surface);
+                self.desk.files_ghost = Some(FilesGhost {
                     paths,
                     image: None,
                     at: None,
@@ -183,7 +186,7 @@ impl App {
         image: Option<std::path::PathBuf>,
         badge: Option<String>,
     ) {
-        if let Some(g) = self.files_ghost.as_mut()
+        if let Some(g) = self.desk.files_ghost.as_mut()
             && g.paths.first() == Some(&path)
         {
             g.image = image.map(|i| (i, badge));
@@ -191,7 +194,7 @@ impl App {
     }
 
     pub(in crate::ui) fn files_ghost_hide(&mut self) -> Task<Msg> {
-        match self.files_ghost.take().and_then(|g| g.surface) {
+        match self.desk.files_ghost.take().and_then(|g| g.surface) {
             Some((id, _)) => iced::window::close(id),
             None => Task::none(),
         }
@@ -199,7 +202,7 @@ impl App {
 
     /// Trame : le pointeur est redemandé à Hyprland.
     pub(in crate::ui) fn files_ghost_tick(&mut self) -> Task<Msg> {
-        let Some(g) = &self.files_ghost else {
+        let Some(g) = &self.desk.files_ghost else {
             return Task::none();
         };
         if g.since.elapsed() > std::time::Duration::from_secs(60) {
@@ -212,7 +215,7 @@ impl App {
                     .ok()
                     .flatten()
             },
-            Msg::FilesGhostAt,
+            |at| Msg::Desk(DMsg::GhostAt(at)),
         )
     }
 
@@ -226,7 +229,7 @@ impl App {
             .iter()
             .find(|m| x >= m.x && y >= m.y && x < m.x + m.width as f32 && y < m.y + m.height as f32)
             .map(|m| m.name.clone());
-        let Some(g) = self.files_ghost.as_mut() else {
+        let Some(g) = self.desk.files_ghost.as_mut() else {
             return Task::none();
         };
         g.at = Some((x, y));
@@ -260,13 +263,18 @@ impl App {
 
     /// Surface du fantôme de HyprFiles, à redessiner à chaque trame.
     pub(in crate::ui) fn files_ghost_surface(&self) -> Option<Id> {
-        self.files_ghost.as_ref()?.surface.as_ref().map(|s| s.0)
+        self.desk
+            .files_ghost
+            .as_ref()?
+            .surface
+            .as_ref()
+            .map(|s| s.0)
     }
 
     /// L'icône du premier élément, son nom, et leur nombre s'ils sont plusieurs.
     pub(in crate::ui) fn view_files_ghost(&self) -> Element<'_, Msg> {
         let mut layers: Vec<Element<'_, Msg>> = Vec::new();
-        if let Some(g) = &self.files_ghost
+        if let Some(g) = &self.desk.files_ghost
             && let (Some((x, y)), Some((_, name))) = (g.at, g.surface.as_ref())
             && let Some(m) = self.monitors.iter().find(|m| &m.name == name)
         {
@@ -374,22 +382,23 @@ impl App {
 #[cfg(test)]
 mod tests {
     use crate::ui::Msg;
-    use crate::ui::plugins::desktop::selection::tests::{center, desk};
+    use crate::ui::desktop::DMsg;
+    use crate::ui::desktop::selection::tests::{center, desk};
 
     #[test]
     fn le_fantome_vit_le_temps_du_glisser() {
         let (mut app, win) = desk(&[(0, 0), (2, 2)]);
         app.cursor.insert(win, center(0, 0));
-        let _ = app.update_inner(Msg::IconPress(win, 0));
-        assert!(app.drag_ghost.is_none(), "un appui seul ne glisse pas");
+        let _ = app.update_inner(Msg::Desk(DMsg::IconPress(win, 0)));
+        assert!(app.desk.ghost.is_none(), "un appui seul ne glisse pas");
         let _ = app.update_inner(Msg::Cursor(win, center(3, 0)));
-        let ghost = app.drag_ghost.expect("glisser parti : fantôme ouvert");
+        let ghost = app.desk.ghost.expect("glisser parti : fantôme ouvert");
         assert_eq!(ghost.desk, win);
         assert!(app.is_drag_ghost(ghost.id));
         // L'icône suit le pointeur sur le fantôme, pas sur le bureau.
         let _ = app.update_inner(Msg::Released);
         let _ = app.sync_drag_ghost();
-        assert!(app.drag_ghost.is_none(), "relâché : fantôme fermé");
+        assert!(app.desk.ghost.is_none(), "relâché : fantôme fermé");
     }
 
     #[test]
@@ -400,7 +409,7 @@ mod tests {
         second.x = 1280.0;
         app.monitors.push(second.clone());
         let _ = app.files_ghost_request("show file:///tmp/a%20b.txt file:///tmp/c");
-        assert!(app.files_ghost.is_some());
+        assert!(app.desk.files_ghost.is_some());
         assert_eq!(
             app.files_ghost_surface(),
             None,
@@ -419,9 +428,9 @@ mod tests {
         let other = app.files_ghost_surface().unwrap();
         assert_ne!(other, first);
         let _ = app.files_ghost_request("hide");
-        assert!(app.files_ghost.is_none());
+        assert!(app.desk.files_ghost.is_none());
         // Demande illisible : rien ne change.
         let _ = app.files_ghost_request("jump");
-        assert!(app.files_ghost.is_none());
+        assert!(app.desk.files_ghost.is_none());
     }
 }

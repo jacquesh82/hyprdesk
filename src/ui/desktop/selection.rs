@@ -2,8 +2,8 @@
 //! de la crate commune `hyprdesk-files` — clic, Ctrl+clic, Maj+clic, Ctrl+A,
 //! lasso tracé depuis le fond, Échap.
 //!
-//! `App::selected` reste l'icône courante (celle des flèches, d'Entrée,
-//! d'Espace et du menu) ; `App::picked` tient les icônes choisies sur la
+//! `State::selected` reste l'icône courante (celle des flèches, d'Entrée,
+//! d'Espace et du menu) ; `State::picked` tient les icônes choisies sur la
 //! même surface. L'ordre des icônes, pour Maj+clic, est celui de la grille :
 //! colonne par colonne, de haut en bas, comme le placement automatique.
 
@@ -43,10 +43,10 @@ impl DeskLasso {
 impl App {
     /// Plus rien de choisi.
     pub(in crate::ui) fn clear_selection(&mut self) {
-        self.selected = None;
-        self.picked.clear();
-        self.pick_anchor = None;
-        self.desk_lasso = None;
+        self.desk.selected = None;
+        self.desk.picked.clear();
+        self.desk.anchor = None;
+        self.desk.lasso = None;
     }
 
     /// Icônes de la surface dans l'ordre de la grille.
@@ -58,24 +58,24 @@ impl App {
 
     /// L'icône est choisie (et donc mise en évidence).
     pub(in crate::ui) fn is_picked(&self, win: Id, icon: usize) -> bool {
-        self.selected.is_some_and(|(w, _)| w == win) && self.picked.contains(&icon)
+        self.desk.selected.is_some_and(|(w, _)| w == win) && self.desk.picked.contains(&icon)
     }
 
     /// Icônes choisies de la surface, dans l'ordre de la grille.
     pub(in crate::ui) fn picked_icons(&self, win: Id) -> Vec<usize> {
-        if self.selected.is_none_or(|(w, _)| w != win) {
+        if self.desk.selected.is_none_or(|(w, _)| w != win) {
             return Vec::new();
         }
         self.grid_order(win)
             .into_iter()
-            .filter(|i| self.picked.contains(i))
+            .filter(|i| self.desk.picked.contains(i))
             .collect()
     }
 
     /// Icônes qui partent avec `icon` glissée : toute la sélection si elle
     /// en fait partie, sinon elle seule.
     pub(in crate::ui) fn moving_icons(&self, win: Id, icon: usize) -> Vec<usize> {
-        if self.is_picked(win, icon) && self.picked.len() > 1 {
+        if self.is_picked(win, icon) && self.desk.picked.len() > 1 {
             self.picked_icons(win)
         } else {
             vec![icon]
@@ -84,9 +84,9 @@ impl App {
 
     /// Clic sur une icône : `extend` pour Maj, `toggle` pour Ctrl.
     pub(in crate::ui) fn pick(&mut self, win: Id, icon: usize, extend: bool, toggle: bool) {
-        if self.selected.is_none_or(|(w, _)| w != win) {
-            self.picked.clear();
-            self.pick_anchor = None;
+        if self.desk.selected.is_none_or(|(w, _)| w != win) {
+            self.desk.picked.clear();
+            self.desk.anchor = None;
         }
         let items = self.grid_order(win);
         let Some(index) = items.iter().position(|&i| i == icon) else {
@@ -94,7 +94,8 @@ impl App {
         };
         // L'ancre est gardée par icône : une icône déplacée reste l'ancre.
         let mut anchor = self
-            .pick_anchor
+            .desk
+            .anchor
             .and_then(|a| items.iter().position(|&i| i == a));
         selection::click(
             &items,
@@ -102,11 +103,11 @@ impl App {
             index,
             extend,
             toggle,
-            &mut self.picked,
+            &mut self.desk.picked,
             &mut anchor,
         );
-        self.pick_anchor = anchor.map(|rank| items[rank]);
-        self.selected = Some((win, icon));
+        self.desk.anchor = anchor.map(|rank| items[rank]);
+        self.desk.selected = Some((win, icon));
     }
 
     /// Ctrl+A : toutes les icônes de la surface.
@@ -115,10 +116,10 @@ impl App {
         let Some(&first) = items.first() else {
             return;
         };
-        if self.selected.is_none_or(|(w, _)| w != win) {
-            self.selected = Some((win, first));
+        if self.desk.selected.is_none_or(|(w, _)| w != win) {
+            self.desk.selected = Some((win, first));
         }
-        self.picked = items.into_iter().collect();
+        self.desk.picked = items.into_iter().collect();
     }
 
     /// Appui sur le fond du bureau : début d'un lasso (ou d'un clic qui
@@ -126,13 +127,13 @@ impl App {
     pub(in crate::ui) fn desk_press(&mut self, win: Id) {
         let start = self.cursor.get(&win).copied().unwrap_or(Point::ORIGIN);
         let add = self.mods.control() || self.mods.shift();
-        let base = if add && self.selected.is_some_and(|(w, _)| w == win) {
-            self.picked.clone()
+        let base = if add && self.desk.selected.is_some_and(|(w, _)| w == win) {
+            self.desk.picked.clone()
         } else {
             HashSet::new()
         };
-        self.drag = None;
-        self.desk_lasso = Some(DeskLasso {
+        self.desk.drag = None;
+        self.desk.lasso = Some(DeskLasso {
             win,
             start,
             at: start,
@@ -144,7 +145,7 @@ impl App {
     /// Le pointeur bouge pendant un lasso : les icônes couvertes rejoignent
     /// la sélection. `true` si le lasso a pris ce mouvement.
     pub(in crate::ui) fn desk_lasso_move(&mut self, win: Id, p: Point) -> bool {
-        let Some(lasso) = self.desk_lasso.as_mut().filter(|l| l.win == win) else {
+        let Some(lasso) = self.desk.lasso.as_mut().filter(|l| l.win == win) else {
             return false;
         };
         lasso.at = p;
@@ -157,9 +158,9 @@ impl App {
         let area = lasso.area();
         let base = lasso.base.clone();
         let hits = self.lasso_hits(win, area);
-        self.picked = selection::lasso(Some(&base), hits.iter().copied());
-        self.pick_anchor = hits.first().copied();
-        self.selected = hits
+        self.desk.picked = selection::lasso(Some(&base), hits.iter().copied());
+        self.desk.anchor = hits.first().copied();
+        self.desk.selected = hits
             .last()
             .copied()
             .or_else(|| self.grid_order(win).into_iter().find(|i| base.contains(i)))
@@ -170,7 +171,7 @@ impl App {
     /// Relâchement : un lasso qui n'a pas bougé est un clic sur le fond, qui
     /// vide la sélection. `true` si un lasso était en cours.
     pub(in crate::ui) fn desk_lasso_release(&mut self) -> bool {
-        let Some(lasso) = self.desk_lasso.take() else {
+        let Some(lasso) = self.desk.lasso.take() else {
             return false;
         };
         if !lasso.active {
@@ -206,7 +207,8 @@ impl App {
     /// zone réservée).
     pub(in crate::ui) fn view_desk_lasso(&self, win: Id) -> Option<Element<'_, Msg>> {
         let lasso = self
-            .desk_lasso
+            .desk
+            .lasso
             .as_ref()
             .filter(|l| l.win == win && l.active)?;
         let area = lasso.area();
@@ -241,6 +243,7 @@ pub(in crate::ui) mod tests {
 
     use crate::config::{Config, IconDef, IconKind, Origin, Selector};
     use crate::hypr::Monitor;
+    use crate::ui::desktop::DMsg;
     use crate::ui::{App, DesktopMode, Msg};
 
     /// Bureau relevé de 1280×720, sans zone réservée, et ses icônes aux
@@ -331,7 +334,7 @@ pub(in crate::ui) mod tests {
         let (mut app, win) = desk(&[(0, 0), (0, 1), (0, 2)]);
         app.pick_all(win);
         app.cursor.insert(win, center(0, 1));
-        let _ = app.update_inner(Msg::IconPress(win, 1));
+        let _ = app.update_inner(Msg::Desk(DMsg::IconPress(win, 1)));
         assert_eq!(picked(&app, win), vec![0, 1, 2], "gardée pour un glisser");
         let _ = app.update_inner(Msg::Released);
         assert_eq!(picked(&app, win), vec![1], "relâchée sans glisser");
@@ -342,7 +345,7 @@ pub(in crate::ui) mod tests {
         let (mut app, win) = desk(&[(0, 0), (0, 1), (2, 2)]);
         app.cursor.insert(win, Point::new(10.0, 10.0));
         assert!(!app.tracks_pointer());
-        let _ = app.update_inner(Msg::DeskPress(win));
+        let _ = app.update_inner(Msg::Desk(DMsg::Press(win)));
         // Sans suivi, l'abonnement écarterait les mouvements du pointeur.
         assert!(app.tracks_pointer(), "le lasso suit le pointeur");
         let _ = app.update_inner(Msg::Cursor(win, center(0, 1)));
@@ -352,7 +355,7 @@ pub(in crate::ui) mod tests {
         assert!(!app.tracks_pointer(), "plus de suivi après le relâchement");
         // Un simple clic sur le fond vide la sélection.
         app.cursor.insert(win, Point::new(1200.0, 700.0));
-        let _ = app.update_inner(Msg::DeskPress(win));
+        let _ = app.update_inner(Msg::Desk(DMsg::Press(win)));
         let _ = app.update_inner(Msg::Released);
         assert!(picked(&app, win).is_empty());
     }
@@ -363,20 +366,20 @@ pub(in crate::ui) mod tests {
         app.pick(win, 2, false, false);
         app.mods = iced::keyboard::Modifiers::CTRL;
         app.cursor.insert(win, Point::new(10.0, 10.0));
-        let _ = app.update_inner(Msg::DeskPress(win));
+        let _ = app.update_inner(Msg::Desk(DMsg::Press(win)));
         let _ = app.update_inner(Msg::Cursor(win, center(0, 0)));
         assert_eq!(picked(&app, win), vec![0, 2]);
     }
 
     /// Réponse de Hyprland après un lâcher : aucune fenêtre sous le pointeur.
     fn lacher(app: &mut App, win: Id, at: Point) {
-        let _ = app.update_inner(Msg::IconDropAt {
+        let _ = app.update_inner(Msg::Desk(DMsg::IconDropAt {
             win,
             icon: 0,
             at,
             window: None,
             keys: Default::default(),
-        });
+        }));
     }
 
     #[test]
@@ -386,7 +389,7 @@ pub(in crate::ui) mod tests {
         app.pick(win, 0, false, false);
         app.pick(win, 1, false, true);
         app.cursor.insert(win, center(0, 0));
-        let _ = app.update_inner(Msg::IconPress(win, 0));
+        let _ = app.update_inner(Msg::Desk(DMsg::IconPress(win, 0)));
         let _ = app.update_inner(Msg::Cursor(win, center(3, 0)));
         let _ = app.update_inner(Msg::Released);
         // Icônes de fichiers : Hyprland est d'abord interrogé (une fenêtre
@@ -404,7 +407,7 @@ pub(in crate::ui) mod tests {
         );
         // Sans obstacle, l'écart est gardé.
         app.cursor.insert(win, center(3, 0));
-        let _ = app.update_inner(Msg::IconPress(win, 0));
+        let _ = app.update_inner(Msg::Desk(DMsg::IconPress(win, 0)));
         let _ = app.update_inner(Msg::Cursor(win, center(5, 3)));
         let _ = app.update_inner(Msg::Released);
         lacher(&mut app, win, center(5, 3));

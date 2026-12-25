@@ -1173,6 +1173,7 @@ impl App {
     fn icon_menu_title(&self, m: &IconMenu) -> String {
         let name = match &m.target {
             MenuTarget::Icon => self
+                .desk
                 .icons
                 .get(m.icon)
                 .map(|r| r.label.clone())
@@ -1631,6 +1632,7 @@ impl App {
             CMsg::Rename => {
                 // Fichier : son nom ; autre icône : son libellé affiché.
                 let label = self
+                    .desk
                     .icons
                     .get(idx)
                     .map(|r| r.label.clone())
@@ -1837,6 +1839,7 @@ impl App {
                         // Le nom affiché sous l'icône (application résolue
                         // comprise), sinon celui des réglages.
                         let name = self
+                            .desk
                             .icons
                             .get(idx)
                             .map(|r| r.label.clone())
@@ -2245,7 +2248,7 @@ impl App {
                     };
                     v.push((tr("Fond d'écran"), wall));
                     v.push((tr("Thème"), self.cfg.general.theme.name.clone()));
-                    v.push((tr("Icônes"), self.icons.len().to_string()));
+                    v.push((tr("Icônes"), self.desk.icons.len().to_string()));
                     v.push((tr("Widgets"), d.widgets.len().to_string()));
                 }
                 if let Some(dir) = dirs_desktop() {

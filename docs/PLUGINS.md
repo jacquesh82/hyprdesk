@@ -12,14 +12,15 @@ widget, et la place du lanceur.
 | **Paquet de réglages** | `src/ui/plugins/<id>.rs` | une entrée de l'écran Réglages : manifeste, messages, état, vue, mise à jour, clés CLI |
 | **Widget** | `src/widgets/`, `src/ui/widget_view.rs` | un élément posé sur le bureau ou dans la barre, alimenté par une source de données |
 | **Plugin de widget** | `~/.config/hypr/hyprdesk/widgets/<nom>.lua` | un widget écrit en Lua, détecté sans recompiler |
-| **Bureau** | `src/ui/plugins/desktop.rs`, `desktop/` | le bureau de chaque écran (fond, icônes, widgets), du cœur |
+| **Bureau** | `src/ui/desktop/` | le bureau de chaque écran (fond, icônes, widgets), du cœur |
 | **Dock** | `src/ui/plugins/dock.rs`, `dock/` | le dock du bureau : widget autonome, seul contrôle du mode `launcher-only` |
 | **Lanceur** | `src/ui/plugins/launcher.rs`, `launcher/` | le lanceur d'applications (grande feuille ou carte centrée), du cœur |
 
 ### Plugins à surface : Bureau, Barre, Dock, Lanceur, Panorama
 
 Cinq paquets posent une surface à l'écran en plus de leur page de Réglages.
-Chacun tient dans son dossier, rangé de la même façon :
+Chacun tient dans son dossier, rangé de la même façon — sauf la surface du
+bureau, un composant du cœur dans `src/ui/desktop/` :
 
 | Chemin | Rôle |
 |---|---|
@@ -28,9 +29,17 @@ Chacun tient dans son dossier, rangé de la même façon :
 | `src/ui/plugins/<id>/…` | ses autres pièces : modules, styles, menus, mouvement |
 | `src/<id>/` | logique sans interface servant aussi hors de l'UI (CLI, LYRA, verrou) — aujourd'hui `src/panorama/` |
 
-- **Bureau** : `surface.rs` (le bureau d'un écran : fond, voile du mode
-  verre, icônes et widgets, à côté du tiroir des Réglages), `layout.rs`
-  (disposition des widgets sans chevauchement), `corners.rs` (coins actifs :
+- **Bureau** : sa surface est le composant `src/ui/desktop/`. Tout son état
+  est dans `desktop::State` (`App::desk`), ses messages dans `DMsg`
+  (`Msg::Desk`), traités par `App::desk_update`. Ses pièces : `surface.rs`
+  (le bureau d'un écran : fond, voile du mode verre, icônes et widgets, à
+  côté du tiroir des Réglages), `view.rs` (dessin des icônes), `grid.rs`
+  (cases, clavier), `selection.rs` (sélection, lasso), `drop.rs` (dépôts),
+  `bridge.rs` (glissés de et vers HyprFiles), `ghost.rs` (ce qu'on glisse,
+  au-dessus des fenêtres), `layout.rs` (disposition des widgets sans
+  chevauchement). Le plugin, lui, tient la page de Réglages,
+  `snap_preview.rs` (la zone où se posera une fenêtre glissée) et
+  `corners.rs` (coins actifs :
   un carré de 2 px au calque `Overlay` par coin réglé et par écran, aucun sur
   un écran en plein écran ni au coin touché par un écran voisin ; l'action
   part après `corners.delay`, le coin s'allume puis attend que le pointeur

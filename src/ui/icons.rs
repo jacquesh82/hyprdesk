@@ -1232,7 +1232,7 @@ mod tests {
     fn icone_de_replacement_partagee() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         for f in [
-            "src/ui/mod.rs",
+            "src/ui/desktop/view.rs",
             "src/ui/plugins/dock/surface.rs",
             "src/ui/plugins/launcher/grid.rs",
         ] {

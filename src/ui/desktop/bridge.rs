@@ -20,6 +20,7 @@ use serde_json::Value;
 use hyprdesk_files::bridge::{self, DeskTarget};
 use hyprdesk_files::transfer::Keys;
 
+use super::DMsg;
 use crate::config::IconKind;
 use crate::layout;
 use crate::ui::{App, DesktopMode, DropEvent, Msg};
@@ -93,11 +94,11 @@ impl App {
         // Les touches comptent pour HyprFiles, qui fait le transfert.
         let _ = keys;
         Task::perform(pointer_and_clients(), move |(at, clients)| {
-            Msg::DeskDropAt {
+            Msg::Desk(DMsg::DropAt {
                 paths,
                 at,
                 clients: std::sync::Arc::new(clients),
-            }
+            })
         })
     }
 
@@ -245,12 +246,14 @@ impl App {
                 .await
                 .unwrap_or((None, p))
             },
-            move |(window, at)| Msg::IconDropAt {
-                win,
-                icon,
-                at,
-                window,
-                keys,
+            move |(window, at)| {
+                Msg::Desk(DMsg::IconDropAt {
+                    win,
+                    icon,
+                    at,
+                    window,
+                    keys,
+                })
             },
         )
     }
@@ -334,7 +337,7 @@ impl App {
 mod tests {
     use super::window_at;
     use crate::config::{IconDef, IconKind};
-    use crate::ui::plugins::desktop::selection::tests::{center, desk};
+    use crate::ui::desktop::selection::tests::{center, desk};
     use hyprdesk_files::bridge::DeskTarget;
     use serde_json::json;
     use std::sync::Arc;
