@@ -982,7 +982,58 @@ impl App {
             }));
         }
         tasks.push(self.panorama_want_icons());
+        // Rôle tout juste donné, écran rebranché : ses fenêtres partent.
+        tasks.push(self.panorama_degage());
         Task::batch(tasks)
+    }
+
+    /// Aucune fenêtre sur un écran Panorama : celles qui y arrivent rejoignent
+    /// l'écran principal (MLG-786). Même Panorama masqué (poignée) : il
+    /// recouvrirait la fenêtre en revenant.
+    pub(in crate::ui) fn panorama_degage(&self) -> Task<Msg> {
+        use crate::panorama::degage;
+        if self.preview {
+            return Task::none();
+        }
+        let screens: Vec<String> = self
+            .panorama_monitors()
+            .into_iter()
+            .filter(|m| self.is_panorama(m))
+            .collect();
+        if screens.is_empty() {
+            return Task::none();
+        }
+        let connected: Vec<String> = self.monitors.iter().map(|m| m.name.clone()).collect();
+        let Some(refuge) = degage::refuge(self.primary_monitor().as_deref(), &connected, &screens)
+        else {
+            return Task::none();
+        };
+        let opening = self
+            .panorama
+            .video
+            .as_ref()
+            .filter(|v| v.address.is_none() && v.error.is_none())
+            .map(|v| degage::Opening {
+                prefix: v.prefix.clone(),
+                url: v.url.clone(),
+                known: v.known.clone(),
+            });
+        let all = self.mode() == crate::ui::DesktopMode::FullDesktop;
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    degage::clear(&screens, &refuge, opening.as_ref(), all)
+                })
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()))
+                .unwrap_or_else(|e| {
+                    tracing::warn!("Panorama : {e}");
+                    Vec::new()
+                })
+            },
+            |l| l,
+        )
+        .then(|l| Task::batch(l.into_iter().map(|a| Task::done(Msg::FocusWindow(a)))))
     }
 
     /// Résout les icônes du bandeau s'il est affiché (surface ou aperçu).
