@@ -665,10 +665,16 @@ fn grid_handles_stale_offsets_when_switching_to_a_short_folder() {
 fn search_plugins_keep_overrides_and_network_protocols_independent() {
     use crate::plugins::{Plugins, Protocol, SearchBackend};
     let plugins = Plugins::default();
+    // L'index d'abord ; un ancien réglage « search: direct » n'était qu'un
+    // défaut écrit d'office.
     assert_eq!(
         plugins.backend("invoice"),
-        (SearchBackend::Direct, "invoice")
+        (SearchBackend::Indexed, "invoice")
     );
+    let old: Plugins = serde_json::from_str(r#"{"search":"direct"}"#).unwrap();
+    assert_eq!(old.engine(), SearchBackend::Indexed);
+    let chosen: Plugins = serde_json::from_str(r#"{"search_engine":"direct"}"#).unwrap();
+    assert_eq!(chosen.engine(), SearchBackend::Direct);
     assert_eq!(
         plugins.backend(":f invoice"),
         (SearchBackend::Indexed, "invoice")
@@ -679,7 +685,7 @@ fn search_plugins_keep_overrides_and_network_protocols_independent() {
     );
     assert_eq!(
         plugins.backend(":folder"),
-        (SearchBackend::Direct, ":folder")
+        (SearchBackend::Indexed, ":folder")
     );
     let plugins = Plugins {
         search: SearchBackend::Indexed,
@@ -869,9 +875,10 @@ async fn query_index_uses_reply_metadata_and_filters_to_the_current_folder() {
     let result = crate::plugins::query_index("match", Some(&socket), &current)
         .await
         .unwrap();
-    let listing = scout_fs::filter_index(
+    let (listing, _) = scout_fs::split_index(
         result,
         &current,
+        None,
         false,
         Sort::Name,
         false,
@@ -1979,4 +1986,173 @@ fn the_default_app_is_shared_by_every_selected_type() {
     assert_eq!(default(&["audio/flac"]).as_deref(), Some("vlc"));
     assert_eq!(default(&["video/mp4", "audio/flac"]), None);
     assert_eq!(default(&[]), None);
+}
+
+// Recherche : l'index, puis le disque depuis l'ancien chemin.
+
+fn found_names(listing: &scout_fs::Listing) -> Vec<String> {
+    let mut names: Vec<_> = listing
+        .entries
+        .iter()
+        .map(|entry| entry.path.to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn live_search_climbs_from_the_old_path_and_stops_at_the_nearest_match() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    for dir in ["work/old", "work/new/madison-images", "far/madison-images"] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    let search = |stale: &[PathBuf], known: Vec<crate::model::Entry>| {
+        scout_fs::search_from(
+            &root,
+            "madison-images",
+            stale,
+            known,
+            false,
+            &Cancel::default(),
+        )
+        .unwrap()
+    };
+    let near = root.join("work/new/madison-images");
+    let far = root.join("far/madison-images");
+    // `gone` n'existe plus : départ de `work/old`, trouvé un niveau plus haut.
+    let stale = [root.join("work/old/gone/madison-images")];
+    let listing = search(&stale, Vec::new());
+    assert_eq!(found_names(&listing), [near.to_str().unwrap()]);
+    assert!(listing.live && !listing.partial);
+    // Le voisin déjà connu ne compte pas : la remontée va jusqu'à la racine.
+    let known = vec![scout_fs::entry(near.clone()).unwrap()];
+    let listing = search(&stale, known);
+    assert_eq!(
+        found_names(&listing),
+        [far.to_str().unwrap(), near.to_str().unwrap()]
+    );
+    // Sans ancien chemin, ou hors de la racine : toute la racine, sans doublon.
+    for stale in [&[][..], &[PathBuf::from("/nowhere/x")][..]] {
+        assert_eq!(search(stale, Vec::new()).entries.len(), 2);
+    }
+}
+
+#[tokio::test]
+async fn search_shows_the_index_then_completes_it_from_the_disk() {
+    use iced::futures::StreamExt;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("home").canonicalize().unwrap_or_else(|_| {
+        fs::create_dir_all(temp.path().join("home")).unwrap();
+        temp.path().join("home").canonicalize().unwrap()
+    });
+    for dir in ["a", "b/moved"] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    fs::write(root.join("a/report.txt"), "").unwrap();
+    fs::write(root.join("b/moved/report-2.txt"), "").unwrap();
+    let kept = root.join("a/report.txt");
+    let moved = root.join("b/moved/report-2.txt");
+    let ask = |hits: Option<Vec<PathBuf>>, query: &'static str| {
+        let root = root.clone();
+        let socket = temp.path().join("index.sock");
+        async move {
+            let _ = fs::remove_file(&socket);
+            let server = hits.map(|hits| {
+                let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+                tokio::spawn(async move {
+                    let (stream, _) = listener.accept().await.unwrap();
+                    let mut stream = BufReader::new(stream);
+                    let mut line = String::new();
+                    stream.read_line(&mut line).await.unwrap();
+                    let hits: Vec<_> = hits
+                        .iter()
+                        .map(|path| serde_json::json!({ "path": path }))
+                        .collect();
+                    let reply = serde_json::json!({"rep": "Hits", "data": {"hits": hits, "scanning": null}});
+                    stream
+                        .write_all(format!("{reply}\n").as_bytes())
+                        .await
+                        .unwrap();
+                })
+            });
+            let request = crate::finder::Request {
+                place: Place::Search {
+                    root,
+                    query: query.into(),
+                    backend: crate::plugins::SearchBackend::Indexed,
+                },
+                hidden: false,
+                sort: Sort::Name,
+                descending: false,
+                cancel: Cancel::default(),
+                tags: None,
+                index: true,
+                socket: Some(socket),
+            };
+            let pool = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
+            let answers: Vec<_> = crate::finder::load(pool, request)
+                .map(Result::unwrap)
+                .collect()
+                .await;
+            if let Some(server) = server {
+                server.await.unwrap();
+            }
+            answers
+        }
+    };
+    // Index à jour : une réponse, sans toucher au disque.
+    let answers = ask(Some(vec![kept.clone()]), "report").await;
+    assert_eq!(answers.len(), 1);
+    assert!(!answers[0].live && !answers[0].more);
+    assert_eq!(answers[0].entries.len(), 1);
+    // Un chemin disparu : l'index aussitôt, puis l'élément déplacé.
+    let stale = root.join("b/report-2.txt");
+    let answers = ask(Some(vec![kept.clone(), stale]), "report").await;
+    assert_eq!(answers.len(), 2);
+    assert!(answers[0].more && answers[0].entries.len() == 1);
+    assert!(answers[1].live && !answers[1].more);
+    assert_eq!(
+        found_names(&answers[1]),
+        [kept.to_str().unwrap(), moved.to_str().unwrap()]
+    );
+    // Rien dans l'index, pas d'index, ou une recherche qu'il ne sait pas
+    // faire : le disque.
+    for (hits, query) in [
+        (Some(Vec::new()), "report"),
+        (None, "report"),
+        (None, "ext:txt"),
+    ] {
+        let answers = ask(hits, query).await;
+        assert_eq!(answers.len(), 1, "{query}");
+        assert!(answers[0].live);
+        assert_eq!(answers[0].entries.len(), 2, "{query}");
+    }
+}
+
+/// Mesure locale : `SCOUT_FIND=<nom> cargo test -- --ignored live_search_bench --nocapture`.
+#[test]
+#[ignore]
+fn live_search_bench() {
+    let (Some(name), Some(home)) = (std::env::var_os("SCOUT_FIND"), std::env::var_os("HOME"))
+    else {
+        return;
+    };
+    let start = std::time::Instant::now();
+    let listing = scout_fs::search_from(
+        Path::new(&home),
+        name.to_str().unwrap(),
+        &[],
+        Vec::new(),
+        false,
+        &Cancel::default(),
+    )
+    .unwrap();
+    eprintln!(
+        "{:?}, {} found, partial {}",
+        start.elapsed(),
+        listing.entries.len(),
+        listing.partial
+    );
 }

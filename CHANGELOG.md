@@ -17,6 +17,10 @@ and this project adheres to
   you drag past its edge). Copy with Ctrl + C, a right click, or **Copy
   selection** above the input. A reply being written keeps the selection. This
   replaces the **Select** button, which turned one reply into plain text.
+- **Panorama: no window on its screen** — a window that opens on a Panorama
+  screen, is dragged there or was already there moves to the main screen, on
+  the workspace it shows, and keeps the focus. Windows the Panorama hosts
+  itself (video player, picture-in-picture, guest window) stay (MLG-786).
 - **Panorama: Quick Look module** — previews every file selected in HyprFiles
   or on the desktop, in the free zone of the side-by-side view, in the modules
   band or as a widget of a layout. A single file is shown large, several as a
@@ -43,6 +47,11 @@ and this project adheres to
 - **HyprNote: outline** — an Outline tab in the side pane lists the headings of
   a Markdown note. A click goes there in the editor and in the preview, and the
   current section stays marked (MLG-742).
+- **HyprTerm: tint a terminal** — right-click a tab and pick one of eight
+  colors: the terminal background takes the tint and the tab is marked, so a
+  server or a project is recognized at a glance. The tint applies to every
+  pane of the tab, follows the terminal when it moves to another tab or
+  window, and holds when the theme changes (MLG-767).
 
 - **Settings → Backup: an overview of your data** — the page now opens on a
   dashboard: one sentence says whether your data is safe, then what is left to
@@ -53,6 +62,12 @@ and this project adheres to
   is not the active one, and from backups made by another restic tool; next to
   the original or in a folder of your choice, up to the whole backup, with its
   progress. When a repository cannot be read, the page says why (MLG-781).
+
+- **HyprFiles: every folder remembers its view** — icons, list, columns or
+  gallery, sort order and icon size come back as you left them in the folder,
+  after a restart too, and follow a folder renamed or moved in HyprFiles.
+  Folders you never set use the default view. *Sort and filter* resets the view
+  of the folder; Settings forgets them all or turns this off (MLG-783).
 
 ### Changed
 
@@ -81,6 +96,14 @@ and this project adheres to
 
 - **HyprNote: code blocks of the preview use a monospace font** — they were
   shown in the text font.
+- **HyprFiles: search finds deep folders** — a search now asks the hyprdesk index
+  first. When the index finds nothing, does not answer, or gives a path that no
+  longer exists, HyprFiles looks on the disk: from the old location, going up
+  one folder at a time without reading any folder twice. The disk search goes
+  level by level and up to 5 million items (500,000 before, which a large home
+  folder exceeds), and an incomplete search says so instead of "No results".
+  While it runs, a magnifier glides over small cards.
+  Direct search, the former default, can be chosen again in Settings → Plugins.
 - **HyprTerm: a silent graphics card no longer freezes every window** — after
   a suspend, the NVIDIA driver may never finish the work it was given, and
   HyprTerm waited for it without a limit, with all its windows, the keyboard

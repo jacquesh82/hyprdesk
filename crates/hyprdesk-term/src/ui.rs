@@ -7,6 +7,7 @@ use crate::complete::Kind;
 use crate::config::CursorShape;
 use crate::dock::{self, Drop};
 use crate::shortcuts::{Action, Bound};
+use crate::tint::Tint;
 use hyprdesk_i18n::tr;
 use hyprterm_view::TerminalView;
 use hyprterm_vt::screen::CursorShape as Shape;
@@ -26,6 +27,11 @@ pub const MENU_WIDTH: f32 = 300.0;
 const BUTTON: f32 = 36.0;
 
 const ITEM_HEIGHT: f32 = 30.0;
+
+/// Rangée des teintes dans le menu d'un onglet : son titre, puis une case
+/// par pastille (« aucune » comprise, elles se partagent la largeur).
+const TINT_TITLE: f32 = 24.0;
+const TINT_DOT: f32 = 16.0;
 
 /// Liste de complétion (MLG-573) : largeur, hauteur d'une proposition,
 /// nombre de propositions montrées à la fois, hauteur de la ligne d'aide.
@@ -205,6 +211,7 @@ fn tab_bar<'a>(app: &'a App, id: window::Id, win: &'a Win) -> Element<'a, Messag
         // Onglet visé par un onglet tiré : relâché, celui-ci s'y joint.
         let target = win.drag.is_some_and(|d| !d.out && d.onto == Some(i));
         let label = tab_label(app, tab);
+        let tint = app.tab_tint(tab);
         let panes = tab.panes.len();
         let mark: Element<'_, Message> = if tab.bell {
             text("●").size(10).color(c.danger).into()
@@ -239,6 +246,29 @@ fn tab_bar<'a>(app: &'a App, id: window::Id, win: &'a Win) -> Element<'a, Messag
         .spacing(6)
         .align_y(Alignment::Center)
         .padding(Padding::from([0, 8]).left(12));
+        // Teinte : un trait de la couleur franche en haut de l'onglet.
+        let inner: Element<'_, Message> = match tint {
+            Some(t) => stack![
+                container(inner)
+                    .height(Length::Fill)
+                    .align_y(Alignment::Center),
+                container(
+                    container(Space::new().width(Length::Fill).height(3)).style(move |_| {
+                        container::Style {
+                            background: Some(tint_color(t).into()),
+                            border: Border {
+                                radius: 2.0.into(),
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        }
+                    }),
+                )
+                .padding(Padding::from([0, 8])),
+            ]
+            .into(),
+            None => inner.into(),
+        };
         let cell = container(inner)
             .width(w)
             .height(Length::Fill)
@@ -247,14 +277,20 @@ fn tab_bar<'a>(app: &'a App, id: window::Id, win: &'a Win) -> Element<'a, Messag
                 background: if target {
                     Some(Background::from(Color { a: 0.3, ..c.accent }))
                 } else if active {
-                    Some(Background::from(c.tab_active))
+                    // Du ton du terminal teinté, juste dessous.
+                    Some(Background::from(tinted(c.tab_active, tint)))
                 } else if pointed {
                     Some(Background::from(Color {
                         a: c.tab_active.a * 0.5,
                         ..c.tab_active
                     }))
                 } else {
-                    None
+                    tint.map(|t| {
+                        Background::from(Color {
+                            a: 0.14,
+                            ..tint_color(t)
+                        })
+                    })
                 },
                 border: Border {
                     color: if target {
@@ -672,6 +708,9 @@ enum Item {
     Plugin(String, Option<String>, Message),
     /// Texte libre (nom d'une autre fenêtre).
     Owned(String, Option<Message>),
+    /// Pastilles de teinte de l'onglet de ce rang ; celle de tous ses
+    /// panneaux est cerclée (`None` : ils n'ont pas la même).
+    Tints(usize, Option<Option<Tint>>),
     Sep,
 }
 
@@ -832,6 +871,16 @@ fn menu<'a>(app: &'a App, id: window::Id, win: &'a Win, m: &Menu) -> Element<'a,
                 let title = tr!("Déplacer vers « {t} »", t = shorten(&app.title(*other)));
                 v.push(Item::Owned(title, Some(Message::MoveTabTo(id, i, *other))));
             }
+            let mut tints = win
+                .tabs
+                .get(i)
+                .into_iter()
+                .flat_map(|t| t.panes.iter())
+                .filter_map(|(_, id)| app.terms.get(id).map(|t| t.tint));
+            let first = tints.next();
+            let same = tints.all(|t| Some(t) == first);
+            v.push(Item::Sep);
+            v.push(Item::Tints(i, first.filter(|_| same)));
             v.push(Item::Sep);
             v.push(Item::Act(
                 "Fermer l'onglet",
@@ -889,6 +938,7 @@ fn menu<'a>(app: &'a App, id: window::Id, win: &'a Win, m: &Menu) -> Element<'a,
         .iter()
         .map(|i| match i {
             Item::Sep => 9.0,
+            Item::Tints(..) => TINT_TITLE + ITEM_HEIGHT,
             _ => ITEM_HEIGHT,
         })
         .sum::<f32>()
@@ -911,6 +961,7 @@ fn menu<'a>(app: &'a App, id: window::Id, win: &'a Win, m: &Menu) -> Element<'a,
             Item::Act(label, short, msg) => item(c, id, tr(label).to_owned(), short, Some(msg)),
             Item::Plugin(label, short, msg) => item(c, id, label, short, Some(msg)),
             Item::Owned(label, msg) => item(c, id, label, None, msg),
+            Item::Tints(i, current) => tints(c, id, i, current),
         });
     }
     let body_h = win.body().height;
@@ -945,6 +996,108 @@ fn menu<'a>(app: &'a App, id: window::Id, win: &'a Win, m: &Menu) -> Element<'a,
         at.x.clamp(0.0, (win.size.width - MENU_WIDTH - 4.0).max(0.0));
     let y = (at.y - BAR_HEIGHT).clamp(0.0, (body_h - height - 4.0).max(0.0));
     pin(card).x(x).y(y).into()
+}
+
+fn tint_color(t: Tint) -> Color {
+    let v = t.rgb();
+    Color::from_rgb8((v >> 16) as u8, (v >> 8) as u8, v as u8)
+}
+
+/// Une couleur de l'interface, mêlée à la teinte comme le fond du terminal.
+fn tinted(base: Color, tint: Option<Tint>) -> Color {
+    let Some(t) = tint else {
+        return base;
+    };
+    let [r, g, b, _] = base.into_rgba8();
+    let v = t.over((r as u32) << 16 | (g as u32) << 8 | b as u32);
+    Color {
+        a: base.a,
+        ..Color::from_rgb8((v >> 16) as u8, (v >> 8) as u8, v as u8)
+    }
+}
+
+/// Teintes de l'onglet `i` : « aucune », puis une pastille par couleur.
+fn tints<'a>(
+    c: Chrome,
+    id: window::Id,
+    i: usize,
+    current: Option<Option<Tint>>,
+) -> Element<'a, Message> {
+    let choices = std::iter::once(None).chain(Tint::ALL.into_iter().map(Some));
+    let mut dots = row![].width(Length::Fill);
+    for tint in choices {
+        let chosen = current == Some(tint);
+        let dot = container(
+            text(if tint.is_none() { "×" } else { "" })
+                .size(13)
+                .line_height(1.0)
+                .color(c.muted),
+        )
+        .center_x(TINT_DOT)
+        .center_y(TINT_DOT)
+        .style(move |_| container::Style {
+            background: tint.map(|t| tint_color(t).into()),
+            border: Border {
+                color: if tint.is_some() {
+                    Color::TRANSPARENT
+                } else {
+                    c.muted
+                },
+                width: if tint.is_some() { 0.0 } else { 1.0 },
+                radius: (TINT_DOT / 2.0).into(),
+            },
+            ..Default::default()
+        });
+        let msg = Message::Pick(id, Box::new(Message::TintTab(id, i, tint)));
+        let cell = button(container(dot).center(Length::Fill))
+            .width(TINT_DOT + 10.0)
+            .height(TINT_DOT + 10.0)
+            .padding(0)
+            .on_press(msg)
+            .style(move |_, s| {
+                let hover = matches!(s, button::Status::Hovered | button::Status::Pressed);
+                button::Style {
+                    background: hover.then(|| c.hover.into()),
+                    border: Border {
+                        color: if chosen {
+                            c.fg
+                        } else if hover {
+                            c.muted
+                        } else {
+                            Color::TRANSPARENT
+                        },
+                        width: if chosen { 2.0 } else { 1.0 },
+                        radius: (TINT_DOT / 2.0 + 5.0).into(),
+                    },
+                    ..Default::default()
+                }
+            });
+        let name = container(text(tint.map_or(tr("Aucune teinte"), Tint::label)).size(12))
+            .padding(Padding::from([4, 8]))
+            .style(move |_| container::Style {
+                background: Some(c.bar.into()),
+                text_color: Some(c.fg),
+                border: Border {
+                    color: c.border,
+                    width: 1.0,
+                    radius: 5.0.into(),
+                },
+                ..Default::default()
+            });
+        dots = dots.push(
+            container(tooltip(cell, name, tooltip::Position::Bottom))
+                .center_x(Length::Fill)
+                .center_y(ITEM_HEIGHT),
+        );
+    }
+    column![
+        container(text(tr("Teinte")).size(12).color(c.muted))
+            .height(TINT_TITLE)
+            .padding(Padding::from([0, 10]))
+            .align_y(Alignment::Center),
+        dots
+    ]
+    .into()
 }
 
 fn item<'a>(

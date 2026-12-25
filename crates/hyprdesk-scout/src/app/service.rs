@@ -138,7 +138,8 @@ impl App {
             }
             ServiceAction::SearchBackend(backend) => {
                 self.settings.plugins.search = backend;
-                browser.search_input = search_input(browser.tab().place(), backend);
+                browser.search_input =
+                    search_input(browser.tab().place(), self.settings.plugins.engine());
                 return self.save_settings(id);
             }
         }

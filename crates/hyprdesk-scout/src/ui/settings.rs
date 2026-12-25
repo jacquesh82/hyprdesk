@@ -110,6 +110,7 @@ impl<'a> Ui<'a> {
             );
         }
         let edited = settings.behavior_edited(settings.behavior);
+        let kept = self.app.views.len();
         let mut modes = row![].spacing(5);
         for mode in Mode::ALL {
             modes = modes.push(self.button(
@@ -185,6 +186,29 @@ impl<'a> Ui<'a> {
             .wrapping(text::Wrapping::WordOrGlyph),
             self.caption(self.tr_label("Default view")),
             modes.wrap(),
+            toggler(settings.remember_views)
+                .label(self.tr_label("Remember the view of each folder"))
+                .on_toggle(move |value| self.act(Action::Pref(PrefAction::RememberViews(value))))
+                .text_size(self.size()),
+            row![
+                self.caption(self.tr_label(
+                    "Icons or list, sort order and icon size, as you last set them in the folder. Other folders use the default view."
+                ))
+                .wrapping(text::Wrapping::WordOrGlyph)
+                .width(Fill),
+                self.button(
+                    self.caption(format!("{} ({kept})", self.tr_label("Forget views")))
+                        .color(if kept > 0 {
+                            self.design.ink
+                        } else {
+                            self.design.muted
+                        }),
+                    (kept > 0).then_some(Action::Pref(PrefAction::ForgetViews)),
+                    false
+                ),
+            ]
+            .spacing(7)
+            .align_y(Alignment::Center),
             self.caption(self.tr_label("Keyboard shortcuts")),
             keymaps.wrap(),
             self.caption(summary).wrapping(text::Wrapping::WordOrGlyph),

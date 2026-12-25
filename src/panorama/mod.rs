@@ -16,6 +16,7 @@ pub mod capture;
 pub mod cast;
 pub mod cinema;
 pub mod config;
+pub mod degage;
 pub mod design;
 pub mod detect;
 pub mod guest;

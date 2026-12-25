@@ -960,7 +960,7 @@ fn a_behavior_profile_changes_view_shortcuts_and_layout_at_once() {
     let mut bench = Bench::new();
     bench.app.settings = crate::config::Settings::default();
     bench.act(Action::Pref(PrefAction::Keymap(Keymap::Nautilus)));
-    bench.act(Action::Tab(TabAction::Mode(Mode::Icons)));
+    bench.tab_mut().mode = Mode::Icons;
     bench.act(Action::Panel(PanelAction::Settings));
 
     bench.act(Action::Pref(PrefAction::Behavior(Profile::Windows)));
@@ -994,7 +994,7 @@ fn the_window_follows_the_profile_of_the_desktop() {
     }
     let mut bench = Bench::new();
     bench.app.settings = crate::config::Settings::default();
-    bench.act(Action::Tab(TabAction::Mode(Mode::Icons)));
+    bench.tab_mut().mode = Mode::Icons;
     bench.act(Action::Panel(PanelAction::Settings));
     publish(&mut bench, "windows");
     assert_eq!(bench.app.settings.behavior, Profile::Windows);
@@ -1082,14 +1082,11 @@ impl Bench {
         let tab = self.browser().tab();
         let view = &tab.slot().scroll;
         let text = self.app.design.typography.body_size;
-        let settings = &self.app.settings;
+        let (icon, row) = self.app.sizes(tab);
         let (columns, pitch) = if tab.mode == Mode::Icons {
-            (
-                grid_columns(view.width, settings.icon_size),
-                grid_pitch(settings.icon_size, text),
-            )
+            (grid_columns(view.width, icon), grid_pitch(icon, text))
         } else {
-            (1, list_pitch(settings.row_size, text))
+            (1, list_pitch(row, text))
         };
         (index / columns) as f32 * pitch - view.offset
     }
@@ -1099,17 +1096,17 @@ impl Bench {
 fn zoom_keys_resize_the_active_view_only() {
     let mut bench = Bench::long(Mode::Icons, 40, 0.);
     bench.key("+", Modifiers::CTRL);
-    assert_eq!(bench.app.settings.icon_size, 64.);
-    assert_eq!(bench.app.settings.row_size, 21.);
+    assert_eq!(bench.sizes(), (64., 21.));
     bench.key("-", Modifiers::CTRL);
     bench.key("-", Modifiers::CTRL);
-    assert_eq!(bench.app.settings.icon_size, 48.);
+    assert_eq!(bench.sizes().0, 48.);
     bench.key("0", Modifiers::CTRL);
-    assert_eq!(bench.app.settings.icon_size, 56.);
+    assert_eq!(bench.sizes().0, 56.);
     bench.act(Action::Tab(TabAction::Mode(Mode::List)));
     bench.key("=", Modifiers::CTRL);
-    assert_eq!(bench.app.settings.icon_size, 56.);
-    assert_eq!(bench.app.settings.row_size, 26.);
+    assert_eq!(bench.sizes(), (56., 26.));
+    // Les Réglages ne bougent pas : c'est la taille de ce dossier.
+    assert_eq!(bench.app.settings.row_size, 21.);
 }
 
 #[test]
@@ -1163,7 +1160,7 @@ fn zoom_of_the_gallery_needs_a_picture() {
     bench.key("+", Modifiers::CTRL);
     assert_eq!(bench.browser().tab().magnifier.zoom, 1.25);
     // Ni la grille ni la liste n'ont bougé ; un autre fichier repart ajusté.
-    assert_eq!(bench.app.settings.icon_size, 56.);
+    assert_eq!(bench.sizes(), (56., 21.));
     bench.click("b.txt");
     assert_eq!(bench.browser().tab().magnifier.zoom, 1.);
 }
@@ -1310,4 +1307,177 @@ fn the_other_files_filter_also_takes_special_files() {
     assert!(Kind::File.admits(Kind::File));
     assert!(!Kind::Image.admits(Kind::File));
     assert!(!Kind::File.admits(Kind::Directory));
+}
+
+// ── Vue de chaque dossier ────────────────────────────────────────────────
+
+impl Bench {
+    fn tab_mut(&mut self) -> &mut Tab {
+        self.app.browsers.get_mut(&self.id).unwrap().tab_mut()
+    }
+
+    fn sizes(&self) -> (f32, f32) {
+        self.app.sizes(self.browser().tab())
+    }
+
+    fn go(&mut self, path: &Path) {
+        let route = crate::browser::Route::Local(path.to_owned());
+        self.act(Action::Nav(NavAction::Navigate(route)));
+    }
+
+    /// Mode, tri et sens de l'onglet actif.
+    fn look(&self) -> (Mode, Sort, bool) {
+        let tab = self.browser().tab();
+        (tab.mode, tab.sort, tab.descending)
+    }
+}
+
+const PLAIN: (Mode, Sort, bool) = (Mode::Icons, Sort::Name, false);
+
+#[test]
+fn each_folder_comes_back_as_it_was_left() {
+    use crate::zoom::Zoom;
+    let mut bench = Bench::new();
+    let (work, sub) = (bench.folder.clone(), bench.folder.join("sub"));
+    bench.act(Action::Tab(TabAction::Mode(Mode::Gallery)));
+    bench.act(Action::Tab(TabAction::Mode(Mode::List)));
+    bench.act(Action::Tab(TabAction::Sort(Sort::Modified)));
+    bench.act(Action::Tab(TabAction::Sort(Sort::Modified)));
+    bench.act(Action::Tab(TabAction::Zoom(None, Zoom::Set(40.))));
+    let left = (Mode::List, Sort::Modified, true);
+    assert_eq!(bench.look(), left);
+
+    bench.go(&sub);
+    assert_eq!(bench.look(), PLAIN, "jamais réglé : la vue par défaut");
+    assert_eq!(bench.sizes(), (56., 21.));
+    bench.act(Action::Tab(TabAction::Sort(Sort::Size)));
+
+    bench.act(Action::Nav(NavAction::Back));
+    assert_eq!(bench.look(), left);
+    assert_eq!(bench.sizes(), (56., 40.));
+    bench.act(Action::Nav(NavAction::Forward));
+    assert_eq!(bench.look(), (Mode::Icons, Sort::Size, false));
+
+    // Un onglet neuf aussi, et le tri seul n'a pas figé la vue de `sub`.
+    bench.app.settings.default_mode = Mode::List;
+    bench.act(Action::Tab(TabAction::NewTab));
+    bench.go(&sub);
+    assert_eq!(bench.look(), (Mode::List, Sort::Size, false));
+    bench.go(&work);
+    bench.act(Action::Tab(TabAction::DuplicateTab));
+    assert_eq!(bench.look(), left);
+}
+
+#[test]
+fn columns_stay_while_browsing_what_they_show() {
+    let mut bench = Bench::new();
+    let (work, sub) = (bench.folder.clone(), bench.folder.join("sub"));
+    bench.act(Action::Tab(TabAction::Mode(Mode::Columns)));
+    // Choisir un dossier ouvre sa colonne ; trier vaut pour celui de départ.
+    bench.click("sub");
+    assert_eq!(bench.browser().tab().slots.len(), 2);
+    bench.act(Action::Tab(TabAction::Sort(Sort::Size)));
+    bench.act(Action::Nav(NavAction::Parent));
+    assert_eq!(bench.look(), (Mode::Columns, Sort::Size, false));
+    assert!(bench.app.views.get(&work).is_some());
+    assert!(bench.app.views.get(&sub).is_none());
+    bench.go(&sub);
+    assert_eq!(bench.look(), (Mode::Columns, Sort::Size, false));
+    // Ailleurs, la vue par défaut.
+    let home = bench.app.roots.home.clone();
+    bench.go(&home);
+    assert_eq!(bench.look(), PLAIN);
+}
+
+#[test]
+fn a_search_keeps_the_view_of_its_folder_and_records_nothing() {
+    let mut bench = Bench::new();
+    bench.act(Action::Tab(TabAction::Sort(Sort::Type)));
+    bench.act(Action::Nav(NavAction::Navigate(
+        crate::browser::Route::Search(
+            bench.folder.clone(),
+            "a".into(),
+            crate::plugins::SearchBackend::Direct,
+        ),
+    )));
+    assert_eq!(bench.look(), (Mode::List, Sort::Type, false));
+    bench.act(Action::Tab(TabAction::Mode(Mode::Gallery)));
+    assert_eq!(bench.app.views.len(), 1);
+    assert_eq!(bench.app.views.get(&bench.folder).unwrap().mode, None);
+}
+
+#[test]
+fn the_view_of_a_folder_can_be_reset_forgotten_or_not_kept_at_all() {
+    use crate::zoom::Zoom;
+    let mut bench = Bench::new();
+    let (work, sub) = (bench.folder.clone(), bench.folder.join("sub"));
+    bench.act(Action::Tab(TabAction::Mode(Mode::Gallery)));
+    bench.act(Action::Tab(TabAction::Sort(Sort::Size)));
+    assert!(bench.app.view_kept(bench.browser().tab()));
+    bench.act(Action::Tab(TabAction::ForgetView));
+    assert_eq!(bench.look(), PLAIN);
+    assert_eq!(bench.app.views.len(), 0);
+
+    bench.act(Action::Tab(TabAction::Mode(Mode::List)));
+    bench.act(Action::Tab(TabAction::Zoom(None, Zoom::Set(40.))));
+    bench.act(Action::Pref(PrefAction::ForgetViews));
+    assert_eq!(bench.app.views.len(), 0);
+    assert_eq!(bench.sizes(), (56., 21.));
+
+    // Sans mémoire : l'onglet garde sa vue d'un dossier à l'autre, et le
+    // zoom vaut partout, comme avant.
+    bench.act(Action::Pref(PrefAction::RememberViews(false)));
+    bench.act(Action::Tab(TabAction::Mode(Mode::Gallery)));
+    bench.act(Action::Tab(TabAction::Mode(Mode::List)));
+    bench.act(Action::Tab(TabAction::Zoom(None, Zoom::Set(32.))));
+    bench.go(&sub);
+    assert_eq!(bench.look().0, Mode::List);
+    assert_eq!(bench.app.settings.row_size, 32.);
+    bench.go(&work);
+    assert_eq!(bench.app.views.len(), 0);
+}
+
+#[test]
+fn a_file_dialog_neither_records_nor_changes_the_view() {
+    use crate::chooser::Chooser;
+    let mut bench = Bench::new();
+    let sub = bench.folder.join("sub");
+    let chooser = Chooser::new(hyprdesk_files::chooser::Ask::default(), None);
+    let id = bench.id;
+    bench.app.browsers.get_mut(&id).unwrap().chooser = Some(Box::new(chooser));
+    bench.act(Action::Tab(TabAction::Mode(Mode::Icons)));
+    bench.act(Action::Tab(TabAction::Mode(Mode::List)));
+    bench.act(Action::Tab(TabAction::Sort(Sort::Modified)));
+    bench.go(&sub);
+    assert_eq!(bench.look(), (Mode::List, Sort::Modified, false));
+    assert_eq!(bench.app.views.len(), 0);
+}
+
+#[test]
+fn a_chosen_view_outlives_a_change_of_profile() {
+    use crate::behavior::Profile;
+    let mut bench = Bench::new();
+    bench.app.settings = crate::config::Settings::default();
+    bench.act(Action::Tab(TabAction::Mode(Mode::Icons)));
+    bench.act(Action::Pref(PrefAction::Behavior(Profile::Windows)));
+    assert_eq!(bench.app.settings.default_mode, Mode::List);
+    assert_eq!(bench.look().0, Mode::Icons);
+}
+
+#[test]
+fn a_renamed_folder_keeps_its_view() {
+    let mut bench = Bench::new();
+    let (sub, next) = (bench.folder.join("sub"), bench.folder.join("next"));
+    bench.go(&sub);
+    bench.act(Action::Tab(TabAction::Sort(Sort::Size)));
+    std::fs::rename(&sub, &next).unwrap();
+    let step = crate::operations::Step::capture(next.clone(), Some(sub.clone())).unwrap();
+    let outcome = crate::operations::Outcome {
+        undo: vec![step],
+        ..Default::default()
+    };
+    let _ = bench.app.update(Message::JobDone(1, outcome));
+    assert!(bench.app.views.get(&sub).is_none());
+    bench.go(&next);
+    assert_eq!(bench.look(), (Mode::Icons, Sort::Size, false));
 }

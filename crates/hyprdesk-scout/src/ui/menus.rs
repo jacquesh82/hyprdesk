@@ -168,7 +168,16 @@ impl<'a> Ui<'a> {
                         Action::Tab(TabAction::Filter(Some(kind))),
                     )
                 }));
-                vec![sorting, kinds]
+                // Une vue retenue pour ce dossier se voit, et s'oublie, ici.
+                let mut kept = Vec::new();
+                if self.app.view_kept(tab) {
+                    kept.push(item(
+                        "Reset this folder’s view",
+                        None,
+                        Action::Tab(TabAction::ForgetView),
+                    ));
+                }
+                vec![sorting, kinds, kept]
             }
             // Le bouton ⋯ (MLG-583) : ce que propose le clic droit sur la
             // sélection et sur le dossier, puis la fenêtre, la vue et
