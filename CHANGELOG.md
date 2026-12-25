@@ -44,6 +44,12 @@ and this project adheres to
   the original or in a folder of your choice, up to the whole backup, with its
   progress. When a repository cannot be read, the page says why (MLG-781).
 
+- **HyprFiles: every folder remembers its view** — icons, list, columns or
+  gallery, sort order and icon size come back as you left them in the folder,
+  after a restart too, and follow a folder renamed or moved in HyprFiles.
+  Folders you never set use the default view. *Sort and filter* resets the view
+  of the folder; Settings forgets them all or turns this off (MLG-783).
+
 ### Changed
 
 - **Settings → Backup** is now split in four tabs: Overview, Restore,
@@ -69,6 +75,14 @@ and this project adheres to
 
 ### Fixed
 
+- **HyprFiles: search finds deep folders** — a search now asks the hyprdesk index
+  first. When the index finds nothing, does not answer, or gives a path that no
+  longer exists, HyprFiles looks on the disk: from the old location, going up
+  one folder at a time without reading any folder twice. The disk search goes
+  level by level and up to 5 million items (500,000 before, which a large home
+  folder exceeds), and an incomplete search says so instead of "No results".
+  While it runs, a magnifier glides over small cards.
+  Direct search, the former default, can be chosen again in Settings → Plugins.
 - **HyprTerm: a silent graphics card no longer freezes every window** — after
   a suspend, the NVIDIA driver may never finish the work it was given, and
   HyprTerm waited for it without a limit, with all its windows, the keyboard

@@ -143,6 +143,21 @@ impl Query {
         })
     }
 
+    /// Mots que tout nom trouvé contient à coup sûr : ceux d'une recherche
+    /// sans `OR`, non niés. Vide : aucun nom n'est écarté d'avance.
+    pub fn names(&self) -> Vec<&str> {
+        let [group] = self.0.as_slice() else {
+            return Vec::new();
+        };
+        group
+            .iter()
+            .filter_map(|(negate, rule)| match rule {
+                Criterion::Name(needle) if !negate && !needle.is_empty() => Some(needle.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Textes cherchés dans le contenu (`content:`), non niés : pour
     /// montrer les lignes trouvées.
     pub fn contents(&self) -> Vec<&str> {

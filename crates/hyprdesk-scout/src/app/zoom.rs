@@ -24,8 +24,10 @@ impl App {
         let pane = pane
             .filter(|pane| *pane < browser.panes.len())
             .unwrap_or(browser.active);
+        let remembers = self.remembers(browser);
         let tab = browser.panes[pane].tab_mut();
-        let (mut icon, mut row) = (self.settings.icon_size, self.settings.row_size);
+        let before = self.sizes(tab);
+        let (mut icon, mut row) = before;
         let scale = Scale::of(tab.mode);
         match scale {
             Scale::Picture => {
@@ -37,7 +39,22 @@ impl App {
             Scale::Icon => icon = scale.apply(icon, zoom, &mut browser.wheel),
             Scale::Row => row = scale.apply(row, zoom, &mut browser.wheel),
         }
-        self.resize_views(id, browser, icon, row)
+        if !remembers {
+            return self.resize_views(id, browser, icon, row);
+        }
+        // La taille d'origine rend le dossier aux Réglages.
+        let own = |value: f32| (zoom != Zoom::Reset).then_some(value);
+        if scale == Scale::Icon {
+            tab.icon_size = own(icon);
+        } else {
+            tab.row_size = own(row);
+        }
+        let (icon, row) = (tab.icon_size, tab.row_size);
+        let resize = self.resize_tab(id, tab, before);
+        let keep = self.keep_tab_view(id, true, browser.panes[pane].tab(), |view| {
+            (view.icon_size, view.row_size) = (icon, row);
+        });
+        Task::batch([resize, keep])
     }
 
     /// Nouvelle taille des icônes (grille) et des lignes (liste), dans toutes
@@ -71,16 +88,27 @@ impl App {
         browser: &mut Browser,
         before: (f32, f32),
     ) -> Task<Message> {
-        let after = (self.settings.icon_size, self.settings.row_size);
         let mut tasks = Vec::new();
         for pane in &mut browser.panes {
             let tab = pane.tab_mut();
-            for kept in self.kept(tab, before) {
-                tasks.push(self.put_back(tab, &kept, after));
-            }
-            tab.thumbnail_range = 0..0;
-            tasks.push(self.update_thumbnails(id, tab));
+            let before = tab.sizes(before);
+            tasks.push(self.resize_tab(id, tab, before));
         }
+        Task::batch(tasks)
+    }
+
+    /// Les tailles de l'onglet ont changé depuis `before`.
+    fn resize_tab(&mut self, id: window::Id, tab: &mut Tab, before: (f32, f32)) -> Task<Message> {
+        let after = self.sizes(tab);
+        if after == before {
+            return Task::none();
+        }
+        let mut tasks = Vec::new();
+        for kept in self.kept(tab, before) {
+            tasks.push(self.put_back(tab, &kept, after));
+        }
+        tab.thumbnail_range = 0..0;
+        tasks.push(self.update_thumbnails(id, tab));
         Task::batch(tasks)
     }
 
