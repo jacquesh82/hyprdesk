@@ -10,6 +10,8 @@ publish = false
 [dependencies]
 chrono = "0.4"
 hyprdesk-theme-client = { path = "../hyprdesk-theme-client" }
+# Disques, formatage et partitions, communs avec HyprDisk (MLG-787).
+hyprdesk-partitions = { path = "../hyprdesk-partitions" }
 # Règles des objets fichiers communes avec le bureau hyprdesk (MLG-509).
 hyprdesk-files = { path = "../hyprdesk-files", features = ["theme"] }
 # Mots de passe des connexions réseau, dans le trousseau (MLG-447).

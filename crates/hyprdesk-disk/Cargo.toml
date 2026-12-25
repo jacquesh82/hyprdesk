@@ -25,6 +25,7 @@ default = ["ui"]
 graphe = ["dep:iced"]
 ui = [
     "graphe",
+    "hyprdesk-partitions/ui",
     "dep:tokio",
     "dep:trash",
     "dep:zbus",
@@ -38,6 +39,8 @@ ui = [
 # Réglages et HyprFiles.
 hyprdesk-preview = { path = "../hyprdesk-preview" }
 hyprdesk-i18n = { path = "../hyprdesk-i18n" }
+# Disques, formatage et partitions, communs avec HyprFiles (MLG-787).
+hyprdesk-partitions = { path = "../hyprdesk-partitions", default-features = false }
 hyprdesk-theme-client = { path = "../hyprdesk-theme-client", optional = true }
 libc = "0.2"
 iced = { version = "0.14", features = ["canvas", "tokio"], optional = true }

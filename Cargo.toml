@@ -67,6 +67,7 @@ members = [
     "crates/hyprdesk-perfmon",
     "crates/hyprdesk-store",
     "crates/hyprdesk-calc",
+    "crates/hyprdesk-partitions",
     "crates/hyprdesk-disk",
     "crates/hyprdesk-note",
     "crates/hyprnote-plugin",

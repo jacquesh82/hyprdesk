@@ -1,6 +1,7 @@
 //! Barre latérale : emplacements, volumes, réseau.
 
 use super::*;
+use crate::browser::{DiskAction, VolumeMenu};
 use iced::widget::column;
 
 impl<'a> Ui<'a> {
@@ -141,12 +142,10 @@ impl<'a> Ui<'a> {
                     groups = groups.push(self.group("Locations", 1, browser.sidebar_sections[1]));
                     if browser.sidebar_sections[1] {
                         groups = groups
-                            .push(self.location(
+                            .push(self.mount(
                                 self.tr_label("File system").into(),
-                                "disk",
-                                Route::Local(PathBuf::from("/")),
+                                Path::new("/"),
                                 tab,
-                                None,
                             ))
                             .push(self.location(
                                 self.tr_label("Trash").into(),
@@ -174,13 +173,7 @@ impl<'a> Ui<'a> {
                             {
                                 continue;
                             }
-                            groups = groups.push(self.location(
-                                display_name(path),
-                                "disk",
-                                Route::Local(path.clone()),
-                                tab,
-                                None,
-                            ));
+                            groups = groups.push(self.mount(display_name(path), path, tab));
                         }
                     }
                 }
@@ -361,9 +354,28 @@ impl<'a> Ui<'a> {
             self.button(self.caption(self.tr_label("Mount")), open, false)
                 .into()
         };
-        row![item, action]
-            .spacing(3)
-            .align_y(Alignment::Center)
+        self.with_volume_menu(
+            row![item, action]
+                .spacing(3)
+                .align_y(Alignment::Center)
+                .into(),
+            VolumeMenu::volume(volume),
+        )
+    }
+
+    /// Un point de montage qu’UDisks2 ne gère pas : le système, un partage.
+    fn mount(self, label: String, path: &Path, tab: &Tab) -> El<'a> {
+        let target = VolumeMenu::mount(label.clone(), path.to_path_buf());
+        self.with_volume_menu(
+            self.location(label, "disk", Route::Local(path.to_path_buf()), tab, None),
+            target,
+        )
+    }
+
+    /// Clic droit : capacité, montage, formatage et partitions (MLG-787).
+    fn with_volume_menu(self, item: El<'a>, target: VolumeMenu) -> El<'a> {
+        mouse_area(item)
+            .on_right_press(self.act(Action::Disk(DiskAction::Menu(target))))
             .into()
     }
 

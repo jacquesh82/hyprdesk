@@ -2,7 +2,7 @@
 //! `/proc/self/mountinfo` : sans programme externe.
 
 use std::collections::HashMap;
-use std::ffi::{CString, OsString};
+use std::ffi::OsString;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
@@ -16,40 +16,7 @@ pub struct Lieu {
     pub espace: Option<Espace>,
 }
 
-/// L'espace d'un système de fichiers, comme `df`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Espace {
-    pub total: u64,
-    pub occupe: u64,
-    /// Disponible pour l'utilisateur (sans la réserve de root).
-    pub libre: u64,
-}
-
-impl Espace {
-    pub fn de(chemin: &Path) -> Option<Self> {
-        let c = CString::new(chemin.as_os_str().as_bytes()).ok()?;
-        // SAFETY : `statvfs` n'a que des champs entiers, zéro est valide.
-        let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
-        // SAFETY : `c` est une chaîne C valide, `s` une structure à remplir.
-        if unsafe { libc::statvfs(c.as_ptr(), &mut s) } != 0 {
-            return None;
-        }
-        let bloc = s.f_frsize;
-        Some(Self {
-            total: s.f_blocks * bloc,
-            occupe: s.f_blocks.saturating_sub(s.f_bfree) * bloc,
-            libre: s.f_bavail * bloc,
-        })
-    }
-
-    /// Part occupée, de 0 à 1, comme `df`.
-    pub fn part(&self) -> f32 {
-        match self.occupe + self.libre {
-            0 => 0.0,
-            d => self.occupe as f32 / d as f32,
-        }
-    }
-}
+pub use hyprdesk_partitions::espace::Espace;
 
 /// Le dossier personnel, puis un lieu par volume monté, le système d'abord.
 pub fn lire(maison: &Path) -> Vec<Lieu> {
@@ -201,13 +168,5 @@ mod tests {
     fn echappements() {
         assert_eq!(hexa(br"T7\x20Shield"), "T7 Shield");
         assert_eq!(octal(br"a\040b\q"), PathBuf::from(r"a b\q"));
-    }
-
-    #[test]
-    fn espace_de_la_racine() {
-        let e = Espace::de(Path::new("/")).unwrap();
-        assert!(e.total > 0 && (0.0..=1.0).contains(&e.part()));
-        assert_eq!(Espace::de(Path::new("/absent")), None);
-        assert_eq!(Espace::default().part(), 0.0);
     }
 }

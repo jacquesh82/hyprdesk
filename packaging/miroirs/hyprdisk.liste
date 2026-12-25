@@ -6,6 +6,8 @@ depot   jacquesh82/hyprdisk
 paquet  hyprdesk-disk
 membre  crates/hyprdesk-disk
 membre  crates/hyprdesk-theme-client
+# Disques et partitions, communs à HyprFiles et HyprDisk (MLG-787).
+membre  crates/hyprdesk-partitions
 membre  crates/hyprdesk-preview
 membre  crates/hyprdesk-i18n
 patch   iced_wgpu
