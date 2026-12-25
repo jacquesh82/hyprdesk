@@ -1,24 +1,18 @@
-//! Plugin « Bureau » : la surface du bureau de chaque écran et sa page de
-//! réglages — où et comment le bureau s'affiche, modes imposés, session.
+//! Plugin « Bureau » : la page de réglages du bureau — où et comment il
+//! s'affiche, modes imposés, session — et ce qui l'entoure à l'écran.
 //! Un plugin du cœur (`CORE_PLUGINS`) : le shell n'existe pas sans lui.
 //!
-//! - `surface` : le bureau d'un écran — fond, voile du mode verre, icônes
-//!   et widgets ;
-//! - `layout` : la disposition des widgets, sans chevauchement ;
+//! - `corners` : les coins actifs ;
+//! - `snap_preview` : la zone où se posera une fenêtre glissée ;
 //! - ce fichier : manifeste et page de Réglages.
+//!
+//! La surface du bureau (fond, icônes, widgets) est dans `ui/desktop/`.
 //!
 //! Contrat d'un paquet de réglages : voir `docs/PLUGINS.md`.
 
-mod bridge;
 pub(in crate::ui) mod corners;
-mod ghost;
-pub(in crate::ui) mod layout;
-mod selection;
 mod snap_preview;
-mod surface;
 
-pub(in crate::ui) use ghost::{FILES_GHOST_TICK, FilesGhost, Ghost};
-pub(in crate::ui) use selection::DeskLasso;
 pub(in crate::ui) use snap_preview::SnapDrag;
 
 use crate::i18n::text;

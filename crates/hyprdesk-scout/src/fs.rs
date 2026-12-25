@@ -1,7 +1,7 @@
 use crate::model::{Entry, Kind, Place, Sort, display_name, sort};
 use hyprdesk_files::search::{Criterion, Query, sensitive};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashSet, VecDeque},
     ffi::{OsStr, OsString},
     fs, io,
     os::unix::{
@@ -68,10 +68,15 @@ pub fn entry(path: PathBuf) -> io::Result<Entry> {
     })
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Listing {
     pub entries: Vec<Entry>,
     pub partial: bool,
+    /// Première réponse (l'index) : le parcours du disque continue, une
+    /// autre liste suivra.
+    pub more: bool,
+    /// Le disque a été parcouru.
+    pub live: bool,
 }
 
 pub struct TagSearch {
@@ -105,7 +110,11 @@ pub fn list(
                     _ => {}
                 }
             }
-            Listing { entries, partial }
+            Listing {
+                entries,
+                partial,
+                ..Default::default()
+            }
         }
         Place::Trash => list_trash()?,
         Place::Recent => list_recent(cancel)?,
@@ -160,6 +169,7 @@ fn list_recent(cancel: &AtomicBool) -> Result<Listing, String> {
         return Ok(Listing {
             entries: Vec::new(),
             partial: false,
+            ..Default::default()
         });
     };
     let mut entries = Vec::new();
@@ -172,6 +182,7 @@ fn list_recent(cancel: &AtomicBool) -> Result<Listing, String> {
     Ok(Listing {
         entries,
         partial: false,
+        ..Default::default()
     })
 }
 
@@ -313,6 +324,7 @@ pub fn find_path(
             return Ok(Listing {
                 entries,
                 partial: false,
+                ..Default::default()
             });
         }
     }
@@ -320,6 +332,7 @@ pub fn find_path(
         return Ok(Listing {
             entries,
             partial: false,
+            ..Default::default()
         });
     };
     let first = first.to_lowercase();
@@ -384,18 +397,41 @@ pub fn find_path(
             }
         }
     }
-    Ok(Listing { entries, partial })
+    Ok(Listing {
+        entries,
+        partial,
+        ..Default::default()
+    })
 }
 
-pub fn filter_index(
+/// Mot à demander à l'index pour `query` : le plus long de ses noms. `None`
+/// si l'index ne peut pas répondre (`OR`, tags, recherche sans nom).
+pub fn index_needle(query: &str) -> Option<String> {
+    let query = Query::parse(query).ok()?;
+    if query.needs_tags() {
+        return None;
+    }
+    query
+        .names()
+        .into_iter()
+        .max_by_key(|name| name.len())
+        .map(str::to_owned)
+}
+
+/// Trie les réponses de l'index : celles qui existent et répondent à la
+/// recherche, et les chemins qui n'existent plus (déplacés, renommés).
+pub fn split_index(
     answer: crate::plugins::IndexHits,
     root: &Path,
+    query: Option<&str>,
     hidden: bool,
     order: Sort,
     descending: bool,
     cancel: &AtomicBool,
-) -> Result<Listing, String> {
+) -> Result<(Listing, Vec<PathBuf>), String> {
+    let query = query.map(Query::parse).transpose()?;
     let mut entries = Vec::new();
+    let mut stale = Vec::new();
     let mut paths = BTreeSet::new();
     // Use the canonical search root so a folder opened through a symbolic link can match the index.
     let root = root.canonicalize().map_err(|e| e.to_string())?;
@@ -415,15 +451,35 @@ pub fn filter_index(
         {
             continue;
         }
-        if let Ok(value) = entry(path) {
-            entries.push(value);
+        match entry(path.clone()) {
+            Ok(item) => {
+                if query
+                    .as_ref()
+                    .is_none_or(|query| query_matches(query, &item, &[], &[]))
+                {
+                    entries.push(item);
+                }
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                stale.push(path);
+            }
+            Err(_) => {}
         }
     }
     sort(&mut entries, order, descending);
-    Ok(Listing {
-        entries,
-        partial: answer.partial,
-    })
+    Ok((
+        Listing {
+            entries,
+            partial: answer.partial,
+            ..Default::default()
+        },
+        stale,
+    ))
 }
 
 fn is_hidden(name: &OsStr) -> bool {
@@ -457,7 +513,11 @@ fn list_trash() -> Result<Listing, String> {
             Some(value)
         })
         .collect();
-    Ok(Listing { entries, partial })
+    Ok(Listing {
+        entries,
+        partial,
+        ..Default::default()
+    })
 }
 
 /// Un élément répond-il à la recherche (langage partagé avec HyprNote,
@@ -530,22 +590,14 @@ fn search(
         .map(|tags| crate::metadata::Store::open(&tags.db, false))
         .transpose()?;
     let definitions = tags.map(|tags| tags.tags.as_slice()).unwrap_or_default();
-    let root = fs::canonicalize(root).map_err(|e| e.to_string())?;
-    if ["/proc", "/sys", "/dev", "/run"]
-        .iter()
-        .any(|p| root.starts_with(p))
-    {
-        return Err(
-            "Search unavailable on system volumes / Recherche indisponible sur les volumes système"
-                .into(),
-        );
-    }
+    let root = searchable(root)?;
     if query.requires_tag() {
         let Some(store) = store.as_ref().filter(|store| store.is_open()) else {
             // Pas de base : rien n'a jamais été étiqueté.
             return Ok(Listing {
                 entries: Vec::new(),
                 partial: false,
+                ..Default::default()
             });
         };
         if let Some(paths) = store.tagged_under(&root) {
@@ -581,68 +633,228 @@ fn search(
             return Ok(Listing {
                 entries,
                 partial: false,
+                ..Default::default()
             });
         }
     }
-    // Le parcours qui remplit le registre des tags (une fois par racine)
-    // va jusqu'au bout : un tag manqué ici ne serait plus jamais trouvé.
-    let limit = if store.is_some() { 5_000_000 } else { 500_000 };
-    let device = fs::metadata(&root).map_err(|e| e.to_string())?.dev();
-    let mut stack = vec![fs::read_dir(&root).map_err(|e| e.to_string())?];
-    let mut entries = Vec::new();
-    let mut partial = false;
-    let mut scanned = 0;
-    while let Some(children) = stack.last_mut() {
-        cancelled(cancel).map_err(|e| e.to_string())?;
-        let Some(child) = children.next() else {
-            stack.pop();
-            continue;
-        };
-        scanned += 1;
-        if scanned > limit || entries.len() == 10_000 {
-            partial = true;
+    let mut walk = Walk::new(&root, &query, hidden, cancel)?;
+    walk.store = store.as_ref();
+    walk.definitions = definitions;
+    walk.tree(&root)?;
+    // Parcours mené jusqu'au bout : les recherches par tag sous cette
+    // racine liront désormais le registre.
+    if !walk.stopped
+        && let Some(store) = &store
+    {
+        store.mark_scanned(&root);
+    }
+    Ok(walk.listing())
+}
+
+/// Cherche sur le disque ce que l'index a perdu : depuis le plus proche
+/// dossier encore présent de chaque ancien chemin (`stale`), puis en
+/// remontant d'un niveau à la fois jusqu'à `root`, sans relire un dossier
+/// déjà vu. S'arrête au premier niveau qui trouve quelque chose de nouveau
+/// (`known` : déjà donné par l'index). Sans ancien chemin, `root` entier.
+pub fn search_from(
+    root: &Path,
+    query: &str,
+    stale: &[PathBuf],
+    known: Vec<Entry>,
+    hidden: bool,
+    cancel: &AtomicBool,
+) -> Result<Listing, String> {
+    let query = Query::parse(query)?;
+    let root = searchable(root)?;
+    let mut walk = Walk::new(&root, &query, hidden, cancel)?;
+    walk.known = known.iter().map(|item| item.path.clone()).collect();
+    let mut level: BTreeSet<PathBuf> = stale
+        .iter()
+        .filter_map(|path| {
+            path.ancestors()
+                .skip(1)
+                .take_while(|dir| dir.starts_with(&root))
+                .find(|dir| fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()))
+        })
+        .map(Path::to_path_buf)
+        .collect();
+    if level.is_empty() {
+        level.insert(root.clone());
+    }
+    while !level.is_empty() {
+        for dir in &level {
+            walk.tree(dir)?;
+        }
+        if walk.stopped || !walk.entries.is_empty() {
             break;
         }
-        let Ok(child) = child else {
-            partial = true;
-            continue;
-        };
-        if (!hidden && is_hidden(&child.file_name())) || sensitive(&child.file_name()) {
-            continue;
+        level = level
+            .iter()
+            .filter(|dir| **dir != root)
+            .filter_map(|dir| dir.parent())
+            .map(Path::to_path_buf)
+            .collect();
+    }
+    let mut listing = walk.listing();
+    listing.entries.extend(known);
+    Ok(listing)
+}
+
+/// La racine d'une recherche sur le disque, refusée dans les volumes système.
+fn searchable(root: &Path) -> Result<PathBuf, String> {
+    let root = fs::canonicalize(root).map_err(|e| e.to_string())?;
+    if ["/proc", "/sys", "/dev", "/run"]
+        .iter()
+        .any(|p| root.starts_with(p))
+        && !root.starts_with("/run/media")
+    {
+        return Err(
+            "Search unavailable on system volumes / Recherche indisponible sur les volumes système"
+                .into(),
+        );
+    }
+    Ok(root)
+}
+
+/// Éléments lus au plus par une recherche sur le disque.
+const WALK_LIMIT: usize = 5_000_000;
+const WALK_FOUND: usize = 10_000;
+
+/// Parcours du disque en largeur : les éléments les moins profonds d'abord,
+/// un immense dossier n'épuise plus la limite avant ses voisins. Chaque
+/// dossier n'est lu qu'une fois, même entre plusieurs [`Walk::tree`].
+struct Walk<'a> {
+    query: &'a Query,
+    names: Vec<&'a str>,
+    hidden: bool,
+    cancel: &'a AtomicBool,
+    store: Option<&'a crate::metadata::Store>,
+    definitions: &'a [crate::metadata::Tag],
+    /// Volume de la racine ; les autres ne sont pas parcourus.
+    device: u64,
+    limit: usize,
+    /// Dossiers déjà lus (volume, inode).
+    visited: HashSet<(u64, u64)>,
+    known: HashSet<PathBuf>,
+    scanned: usize,
+    entries: Vec<Entry>,
+    partial: bool,
+    /// Arrêté par une limite avant la fin.
+    stopped: bool,
+}
+
+impl<'a> Walk<'a> {
+    fn new(
+        root: &Path,
+        query: &'a Query,
+        hidden: bool,
+        cancel: &'a AtomicBool,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            query,
+            names: query.names(),
+            hidden,
+            cancel,
+            store: None,
+            definitions: &[],
+            device: fs::metadata(root).map_err(|e| e.to_string())?.dev(),
+            limit: WALK_LIMIT,
+            visited: HashSet::new(),
+            known: HashSet::new(),
+            scanned: 0,
+            entries: Vec::new(),
+            partial: false,
+            stopped: false,
+        })
+    }
+
+    fn listing(self) -> Listing {
+        Listing {
+            entries: self.entries,
+            partial: self.partial,
+            live: true,
+            ..Default::default()
         }
-        let Ok(item) = entry(child.path()) else {
-            partial = true;
-            continue;
-        };
-        if item.is_dir()
-            && !item.link
-            && stack.len() < 64
-            && fs::symlink_metadata(&item.path).is_ok_and(|m| m.dev() == device)
-        {
-            match fs::read_dir(&item.path) {
-                Ok(children) => stack.push(children),
-                Err(_) => partial = true,
+    }
+
+    /// Lit `start` et tout ce qu'il contient, sauf les dossiers déjà lus.
+    fn tree(&mut self, start: &Path) -> Result<(), String> {
+        // Le départ peut être sur un autre volume que la racine (l'ancien
+        // chemin d'un disque monté dessous).
+        let device = fs::metadata(start).map_or(self.device, |m| m.dev());
+        let mut queue = VecDeque::from([start.to_path_buf()]);
+        while let Some(dir) = queue.pop_front() {
+            cancelled(self.cancel).map_err(|e| e.to_string())?;
+            if self.stopped {
+                return Ok(());
+            }
+            let Ok(metadata) = fs::symlink_metadata(&dir) else {
+                continue;
+            };
+            if ![self.device, device].contains(&metadata.dev())
+                || !self.visited.insert((metadata.dev(), metadata.ino()))
+            {
+                continue;
+            }
+            let Ok(children) = fs::read_dir(&dir) else {
+                self.partial = true;
+                continue;
+            };
+            for child in children {
+                cancelled(self.cancel).map_err(|e| e.to_string())?;
+                self.scanned += 1;
+                if self.scanned > self.limit || self.entries.len() >= WALK_FOUND {
+                    self.partial = true;
+                    self.stopped = true;
+                    return Ok(());
+                }
+                let Ok(child) = child else {
+                    self.partial = true;
+                    continue;
+                };
+                let name = child.file_name();
+                if (!self.hidden && is_hidden(&name)) || sensitive(&name) {
+                    continue;
+                }
+                // Un lien vers un dossier n'est pas suivi.
+                if child.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    queue.push_back(child.path());
+                }
+                self.judge(&name, child.path());
             }
         }
-        let ids = store
-            .as_ref()
+        Ok(())
+    }
+
+    fn judge(&mut self, name: &OsStr, path: PathBuf) {
+        // Le nom suffit à écarter presque tout, sans lire l'élément. Le
+        // registre des tags, lui, veut voir chaque élément.
+        if self.store.is_none() && !self.names.is_empty() {
+            let name = name.to_string_lossy().to_lowercase();
+            if !self.names.iter().all(|needle| name.contains(needle)) {
+                return;
+            }
+        }
+        if self.known.contains(&path) {
+            return;
+        }
+        let Ok(item) = entry(path) else {
+            self.partial = true;
+            return;
+        };
+        let ids = self
+            .store
             .and_then(|store| store.get(&item.path).ok())
             .unwrap_or_default();
         if !ids.is_empty()
-            && let Some(store) = &store
+            && let Some(store) = self.store
         {
             store.remember(&item.path);
         }
-        if query_matches(&query, &item, &ids, definitions) {
-            entries.push(item);
+        if query_matches(self.query, &item, &ids, self.definitions) {
+            self.entries.push(item);
         }
     }
-    // Parcours mené jusqu'au bout : les recherches par tag sous cette
-    // racine liront désormais le registre.
-    if let Some(store) = &store {
-        store.mark_scanned(&root);
-    }
-    Ok(Listing { entries, partial })
 }
 
 pub fn mounts() -> Vec<PathBuf> {

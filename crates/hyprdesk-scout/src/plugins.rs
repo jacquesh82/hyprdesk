@@ -57,8 +57,10 @@ impl Protocol {
 #[derive(Debug, Clone, Copy, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SearchBackend {
+    /// Le disque seul.
     #[default]
     Direct,
+    /// L'index, puis le disque s'il ne trouve rien ou n'est plus à jour.
     Indexed,
 }
 
@@ -73,6 +75,9 @@ pub struct Plugins {
     pub archive: bool,
     /// « Ouvrir dans un terminal », avec HyprTerm ou un autre (MLG-593).
     pub terminal: bool,
+    /// Clé `search` avant : la recherche directe y était écrite d'office,
+    /// sans que personne l'ait choisie.
+    #[serde(rename = "search_engine")]
     pub search: SearchBackend,
     pub network: Vec<Protocol>,
     pub connections: Vec<crate::network::SavedConnection>,
@@ -86,7 +91,7 @@ impl Default for Plugins {
             checksum: true,
             archive: true,
             terminal: true,
-            search: SearchBackend::Direct,
+            search: SearchBackend::Indexed,
             network: Vec::new(),
             connections: Vec::new(),
         }
@@ -114,14 +119,16 @@ impl Plugins {
         if let Some(word) = prefix(query, ":local") {
             return (SearchBackend::Direct, word);
         }
-        (
-            if self.index {
-                self.search
-            } else {
-                SearchBackend::Direct
-            },
-            query,
-        )
+        (self.engine(), query)
+    }
+
+    /// Le moteur d'une recherche sans préfixe.
+    pub fn engine(&self) -> SearchBackend {
+        if self.index {
+            self.search
+        } else {
+            SearchBackend::Direct
+        }
     }
 }
 

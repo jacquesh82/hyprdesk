@@ -948,7 +948,7 @@ impl App {
             start: std::time::Instant::now(),
             dur: self.motion_duration(),
         });
-        self.selected = None;
+        self.desk.selected = None;
         let themes = Task::perform(
             async {
                 tokio::task::spawn_blocking(launch::icon_themes)

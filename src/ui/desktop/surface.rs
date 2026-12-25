@@ -7,6 +7,7 @@ use iced::widget::{Space, Stack, container, mouse_area};
 use iced::window::Id;
 use iced::{Element, Length, Padding};
 
+use super::DMsg;
 use crate::config::{Mode, Transition};
 use crate::ui::{App, DesktopMode, Msg, SLIDE_PX, bg, color, kinetic};
 
@@ -94,8 +95,8 @@ impl App {
                         .width(Length::Fill)
                         .height(Length::Fill),
                 )
-                .on_press(Msg::DeskPress(id))
-                .on_right_press(Msg::DeskContext(id))
+                .on_press(Msg::Desk(DMsg::Press(id)))
+                .on_right_press(Msg::Desk(DMsg::Context(id)))
                 .into()
             };
             layers.push(

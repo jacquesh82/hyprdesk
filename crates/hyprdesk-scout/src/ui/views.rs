@@ -36,12 +36,19 @@ impl<'a> Ui<'a> {
                 false,
             ));
         }
+        // L'index a répondu, le disque est encore parcouru.
+        if matches!(tab.place(), Place::Search { .. })
+            && tab.slot().cancel.is_some()
+            && !tab.slot().entries.is_empty()
+        {
+            header = header.push(crate::searching::dots(self.searching_colors()));
+        }
         let header = header
             .push(self.caption(match tab.place() {
                 Place::Search {
                     backend: SearchBackend::Indexed,
                     ..
-                } => self.tr_label("Hyprdesk index"),
+                } if !tab.slot().live => self.tr_label("Hyprdesk index"),
                 Place::Search { .. } => self.tr_label("Direct search"),
                 _ => self.lang.mode(tab.mode),
             }))
@@ -109,7 +116,33 @@ impl<'a> Ui<'a> {
         }
     }
 
+    fn searching_colors(self) -> crate::searching::Colors {
+        crate::searching::Colors {
+            ink: self.design.ink,
+            accent: self.design.accent,
+        }
+    }
+
     pub(super) fn slot_hint(self, slot: &Slot, filtered: bool) -> Option<El<'a>> {
+        if slot.error.is_none()
+            && slot.entries.is_empty()
+            && slot.cancel.is_some()
+            && matches!(slot.place, Place::Search { .. })
+        {
+            let hint = column![
+                crate::searching::lens(self.searching_colors()),
+                self.caption(self.tr_label("Searching…")),
+            ]
+            .spacing(14)
+            .align_x(Alignment::Center);
+            return Some(
+                container(hint)
+                    .center_x(Fill)
+                    .center_y(Fill)
+                    .padding(18)
+                    .into(),
+            );
+        }
         let value = if let Some(error) = &slot.error {
             error.clone()
         } else if slot.entries.is_empty() && slot.cancel.is_some() {
@@ -120,6 +153,9 @@ impl<'a> Ui<'a> {
             self.tr_label(match slot.place {
                 Place::Trash => "No items in the trash",
                 Place::Recent => "No recent files",
+                Place::Search { .. } if slot.partial => {
+                    "No results in the folders that could be read"
+                }
                 Place::Search { .. } => "No results",
                 Place::Local(_) => "This folder is empty",
             })
@@ -208,7 +244,7 @@ impl<'a> Ui<'a> {
         if let Some(hint) = self.slot_hint(slot, tab.filter.is_some()) {
             return hint;
         }
-        let edge = self.app.settings.icon_size;
+        let edge = self.app.sizes(tab).0;
         let pitch = grid_pitch(edge, self.size());
         let columns = grid_columns(slot.scroll.width, edge);
         // Le nom, raccourci à la largeur de sa case.
@@ -262,7 +298,7 @@ impl<'a> Ui<'a> {
         if let Some(hint) = self.slot_hint(slot, tab.filter.is_some()) {
             return hint;
         }
-        let edge = self.app.settings.row_size;
+        let edge = self.app.sizes(tab).1;
         let pitch = list_pitch(edge, self.size());
         let thumbnails = tab.mode == Mode::List && edge >= ROW_THUMBNAILS;
         let range = visible(
@@ -486,7 +522,7 @@ impl<'a> Ui<'a> {
                     },
                     7.,
                 )
-                .width(208. + (self.app.settings.row_size - ROW_DEFAULT).max(0.))
+                .width(208. + (self.app.sizes(tab).1 - ROW_DEFAULT).max(0.))
                 .height(Fill)
                 .clip(true),
             );
@@ -804,7 +840,7 @@ impl<'a> Ui<'a> {
     }
 
     pub(super) fn thumbnail(self, entry: &Entry, mode: Mode, edge: f32) -> El<'a> {
-        let side = thumb_edge(mode, self.app.settings.icon_size);
+        let side = thumb_edge(mode, edge);
         // L'autre taille en attendant : le zoom ne repasse pas par l'icône.
         let other = if side == THUMB_LARGE {
             THUMB_SMALL
@@ -917,7 +953,11 @@ impl<'a> Ui<'a> {
         let state = if let Some(status) = &browser.status {
             status.clone()
         } else if slot.cancel.is_some() {
-            self.tr_label("Loading…").into()
+            self.tr_label(match slot.place {
+                Place::Search { .. } => "Searching…",
+                _ => "Loading…",
+            })
+            .into()
         } else {
             let mut parts = vec![
                 count(summary.folders, "folder", "folders"),
@@ -1034,10 +1074,10 @@ impl<'a> Ui<'a> {
         let d = self.design;
         let tab = browser.tab();
         let scale = Scale::of(tab.mode);
-        let settings = &self.app.settings;
+        let (icon, row) = self.app.sizes(tab);
         let value = match scale {
-            Scale::Icon => settings.icon_size,
-            Scale::Row => settings.row_size,
+            Scale::Icon => icon,
+            Scale::Row => row,
             // Rien à agrandir : pas de réglage.
             Scale::Picture if !tab.magnifies() => return Space::new().into(),
             Scale::Picture => tab.magnifier.zoom,
