@@ -369,6 +369,8 @@ pub enum Dialog {
     Backup,
     TimeMachine(crate::backup::Timeline),
     Connect(crate::network::NetworkForm),
+    /// Partitions et formatage (MLG-787).
+    Disk(Box<hyprdesk_partitions::panneau::Panneau>),
     Tour(usize),
     Tags {
         value: String,
@@ -392,6 +394,24 @@ pub enum Menu {
     Actions,
     /// Le bouton « Trier et filtrer » : tri et type montré.
     View,
+    /// Un volume de la barre latérale (`Browser::volume_menu`, MLG-787).
+    Volume,
+}
+
+/// Le volume que vise le menu contextuel de la barre latérale.
+#[derive(Debug, Clone)]
+pub struct VolumeMenu {
+    pub label: String,
+    /// Où il est monté.
+    pub path: Option<PathBuf>,
+    /// Connu d’UDisks2 : on le monte et on le démonte.
+    pub id: Option<crate::udisks::VolumeId>,
+    pub device: Option<PathBuf>,
+    /// Système de fichiers.
+    pub kind: String,
+    pub size: u64,
+    /// Lu à l’ouverture du menu.
+    pub space: Option<hyprdesk_partitions::espace::Espace>,
 }
 
 #[derive(Debug, Clone)]
@@ -434,6 +454,8 @@ pub struct Browser {
     pub status: Option<String>,
     pub quicklook: Option<window::Id>,
     pub sidebar_sections: [bool; 6],
+    /// Le volume du menu contextuel ouvert.
+    pub volume_menu: Option<VolumeMenu>,
     /// Dernier clic droit, où s'ouvre le menu contextuel.
     pub pointer: iced::Point,
     /// Dernier appui gauche, d'où part un glissé.
@@ -519,6 +541,7 @@ impl Browser {
             status: None,
             quicklook: None,
             sidebar_sections: [true; 6],
+            volume_menu: None,
             pointer: iced::Point::ORIGIN,
             press: iced::Point::ORIGIN,
             drag: None,
@@ -709,6 +732,21 @@ pub enum Action {
     /// Fenêtre d'archive (MLG-592).
     Archive(ArchiveAction),
     Chooser(ChooserAction),
+    Disk(DiskAction),
+}
+
+/// Volumes de la barre latérale (MLG-787).
+#[derive(Debug, Clone)]
+pub enum DiskAction {
+    /// Clic droit sur un volume.
+    Menu(VolumeMenu),
+    /// Le panneau des partitions, avec un formulaire ouvert ou non.
+    Panel(
+        hyprdesk_partitions::panneau::Cible,
+        Option<hyprdesk_partitions::panneau::Formulaire>,
+    ),
+    /// Ce qui prend la place, dans HyprDisk.
+    Analyze(PathBuf),
 }
 
 /// Navigation, barre d'adresse et recherche.

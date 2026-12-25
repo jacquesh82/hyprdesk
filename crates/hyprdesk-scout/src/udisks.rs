@@ -37,6 +37,9 @@ pub struct Volume {
     pub mount_points: Vec<PathBuf>,
     /// USB or removable media; otherwise an internal disk the system does not use.
     pub removable: bool,
+    /// Filesystem type and partition size.
+    pub kind: String,
+    pub size: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -99,12 +102,6 @@ fn volumes(objects: &ManagedObjects) -> Vec<Volume> {
             let backing = path_property(block, "CryptoBackingDevice")?;
             path_property(objects.get(backing)?.get(BLOCK)?, "Drive")
         });
-        let Some(drive) = drive.and_then(|drive| objects.get(drive)?.get(DRIVE)) else {
-            continue;
-        };
-        let removable = text(drive, "ConnectionBus") == "usb"
-            || boolean(drive, "Removable")
-            || boolean(drive, "MediaRemovable");
         let Some(device) = block
             .get("Device")
             .and_then(|value| value.try_clone().ok())
@@ -113,6 +110,25 @@ fn volumes(objects: &ManagedObjects) -> Vec<Volume> {
         else {
             continue;
         };
+        // UDisks2 does not always tie an NVMe partition to its drive: that is an
+        // internal disk (MLG-787). Without a drive, a loop or bare mapper device
+        // is not a disk.
+        let drive = drive.and_then(|drive| objects.get(drive)?.get(DRIVE));
+        let virtual_device = ["loop", "dm-", "zram", "ram", "nbd"].iter().any(|prefix| {
+            path.rsplit('/').next().is_some_and(|name| {
+                name.starts_with(prefix) || name.starts_with(&prefix.replace('-', "_2d"))
+            })
+        });
+        let encrypted = path_property(block, "CryptoBackingDevice")
+            .is_some_and(|backing| backing.as_str() != "/");
+        if drive.is_none() && virtual_device && !encrypted {
+            continue;
+        }
+        let removable = drive.is_some_and(|drive| {
+            text(drive, "ConnectionBus") == "usb"
+                || boolean(drive, "Removable")
+                || boolean(drive, "MediaRemovable")
+        });
         let mut mount_points = filesystem
             .get("MountPoints")
             .and_then(|value| value.try_clone().ok())
@@ -151,6 +167,11 @@ fn volumes(objects: &ManagedObjects) -> Vec<Volume> {
             device,
             mount_points,
             removable,
+            kind: text(block, "IdType").into(),
+            size: block
+                .get("Size")
+                .and_then(|value| u64::try_from(value).ok())
+                .unwrap_or_default(),
         });
     }
     volumes.sort_by(|a, b| (&a.label, &a.device).cmp(&(&b.label, &b.device)));
@@ -408,5 +429,24 @@ mod tests {
             .map(|volume| (volume.label.as_str(), volume.removable))
             .collect::<Vec<_>>();
         assert_eq!(labels, [("Data", false), ("Files", false)]);
+        // The same disks when UDisks2 names no drive for them (NVMe), and a
+        // loop device, which stays out.
+        let bare = ObjectPath::try_from("/").unwrap();
+        for interfaces in objects.values_mut() {
+            if let Some(block) = interfaces.get_mut(BLOCK) {
+                block.insert(
+                    "Drive".into(),
+                    OwnedValue::try_from(Value::from(bare.clone())).unwrap(),
+                );
+            }
+        }
+        assert_eq!(volumes(&objects).len(), 2);
+        let files = OwnedObjectPath::try_from("/org/freedesktop/UDisks2/block_devices/nvme2n1p1");
+        let files = objects.remove(&files.unwrap()).unwrap();
+        objects.insert(
+            OwnedObjectPath::try_from("/org/freedesktop/UDisks2/block_devices/loop0").unwrap(),
+            files,
+        );
+        assert_eq!(volumes(&objects).len(), 1);
     }
 }

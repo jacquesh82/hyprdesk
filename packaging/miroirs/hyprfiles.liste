@@ -5,6 +5,8 @@ depot   jacquesh82/hyprfiles
 paquet  hyprdesk-scout
 membre  crates/hyprdesk-scout
 membre  crates/hyprdesk-theme-client
+# Disques et partitions, communs à HyprFiles et HyprDisk (MLG-787).
+membre  crates/hyprdesk-partitions
 # Règles des objets fichiers communes avec le bureau (MLG-509).
 membre  crates/hyprdesk-files
 # Trousseau de la session : mots de passe des connexions réseau (MLG-447).

@@ -1,0 +1,33 @@
+[package]
+name = "hyprdesk-partitions"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "GPL-3.0-or-later"
+description = "Disks and partitions for the hyprdesk applications: capacity, formatting, partition table, through UDisks2"
+publish = false
+
+# Commun à HyprFiles et à HyprDisk (MLG-787). Le modèle et ses garde-fous
+# marchent seuls ; « udisks » lit et modifie les disques ; « ui » est le
+# panneau que les deux applications affichent.
+[lib]
+name = "hyprdesk_partitions"
+path = "src/lib.rs"
+doctest = false
+
+[features]
+default = ["ui"]
+udisks = ["dep:zbus", "dep:tokio"]
+ui = ["udisks", "dep:iced", "dep:hyprdesk-preview"]
+
+[dependencies]
+hyprdesk-i18n = { path = "../hyprdesk-i18n" }
+hyprdesk-preview = { path = "../hyprdesk-preview", optional = true }
+libc = "0.2"
+iced = { version = "0.14", features = ["tokio"], optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"], optional = true }
+zbus = { version = "5", default-features = false, features = ["tokio"], optional = true }
+
+[dev-dependencies]
+hyprdesk-i18n = { path = "../hyprdesk-i18n", features = ["fixed-lang"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "macros"] }

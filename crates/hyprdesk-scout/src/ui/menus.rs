@@ -1,6 +1,9 @@
 //! Menu des actions et menus contextuels.
 
 use super::*;
+use crate::browser::DiskAction;
+use hyprdesk_partitions::panneau::{Cible, Formulaire, jauge};
+use hyprdesk_preview::dirstats::short_size;
 use iced::widget::column;
 
 impl<'a> Ui<'a> {
@@ -22,6 +25,17 @@ impl<'a> Ui<'a> {
         let size = self.size();
         let mut list = column![].spacing(1).width(Fill);
         let (mut rows, mut rules) = (0_usize, 0_usize);
+        let mut head = 0.;
+        if menu == Menu::Volume
+            && let Some(target) = &browser.volume_menu
+        {
+            let (header, height) = self.volume_header(target);
+            list = list
+                .push(header)
+                .push(container(self.rule()).padding([4, 6]));
+            head = height;
+            rules += 1;
+        }
         for (index, group) in groups.into_iter().enumerate() {
             if index > 0 {
                 list = list.push(container(self.rule()).padding([4, 6]));
@@ -56,7 +70,7 @@ impl<'a> Ui<'a> {
         const WIDTH: f32 = 300.;
         const MARGIN: f32 = 6.;
         let window = browser.size;
-        let height = rows as f32 * (size * 1.35 + 11.) + rules as f32 * 9. + 12.;
+        let height = rows as f32 * (size * 1.35 + 11.) + rules as f32 * 9. + 12. + head;
         // Le menu ⋯ (MLG-583) descend toujours sous son bouton et défile,
         // sans couvrir la barre d'outils.
         let below = matches!(menu, Menu::Actions | Menu::View);
@@ -101,6 +115,118 @@ impl<'a> Ui<'a> {
         stack![base, opaque(dismiss), placed].into()
     }
 
+    /// En tête du menu d'un volume : son nom et sa capacité, puis la hauteur
+    /// que cela prend.
+    fn volume_header(self, target: &'a crate::browser::VolumeMenu) -> (El<'a>, f32) {
+        let mut lines = column![
+            self.body(target.label.as_str())
+                .font(self.design.typography.title)
+                .wrapping(text::Wrapping::None)
+        ]
+        .spacing(5);
+        let mut height = self.size() * 1.35 + 12.;
+        let line = self.design.typography.caption_size * 1.35 + 5.;
+        if let Some(space) = target.space.filter(|space| space.total > 0) {
+            let free = short_size(space.libre);
+            let total = short_size(space.total);
+            let used = short_size(space.occupe);
+            lines = lines
+                .push(jauge(self.partitions(), space.part()))
+                .push(self.caption(if self.lang.french() {
+                    format!("{free} libres sur {total}")
+                } else {
+                    format!("{free} free of {total}")
+                }))
+                .push(self.caption(if self.lang.french() {
+                    format!("{used} occupés · {:.0} %", space.part() * 100.)
+                } else {
+                    format!("{used} used · {:.0}%", space.part() * 100.)
+                }));
+            height += 10. + 2. * line;
+        } else if target.size > 0 {
+            lines = lines.push(self.caption(short_size(target.size)));
+            height += line;
+        }
+        let place = [
+            target.kind.clone(),
+            target
+                .device
+                .as_ref()
+                .or(target.path.as_ref())
+                .map(|path| path.display().to_string())
+                .unwrap_or_default(),
+        ]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
+        lines = lines.push(self.caption(place).wrapping(text::Wrapping::None));
+        height += line;
+        (container(lines).padding([6, 10]).width(Fill).into(), height)
+    }
+
+    fn volume_groups(self, browser: &'a Browser) -> Vec<Vec<MenuItem>> {
+        let Some(target) = &browser.volume_menu else {
+            return Vec::new();
+        };
+        let item = |label: &'static str, action| (Cow::Borrowed(label), None, action, Tone::Plain);
+        let mut open = Vec::new();
+        let busy = target
+            .id
+            .as_ref()
+            .is_some_and(|id| self.app.storage.jobs.contains(id));
+        match (&target.path, &target.id) {
+            (Some(path), _) => {
+                open.push(item(
+                    "Open",
+                    Action::Nav(NavAction::Navigate(Route::Local(path.clone()))),
+                ));
+                if crate::apps::which("hyprdisk") {
+                    open.push(item(
+                        "See what takes up space",
+                        Action::Disk(DiskAction::Analyze(path.clone())),
+                    ));
+                }
+                if let Some(id) = target.id.as_ref().filter(|_| !busy) {
+                    open.push(item(
+                        "Unmount",
+                        Action::Nav(NavAction::UnmountVolume(id.clone())),
+                    ));
+                }
+            }
+            (None, Some(id)) if !busy => {
+                open.push(item(
+                    "Mount",
+                    Action::Nav(NavAction::OpenVolume(id.clone())),
+                ));
+            }
+            _ => {}
+        }
+        let mut disk = Vec::new();
+        let panel = match (&target.device, &target.path) {
+            (Some(device), _) => Some(Cible::Appareil(device.clone())),
+            (None, Some(path)) if path == Path::new("/") => Some(Cible::Montage(path.clone())),
+            // Un partage réseau n'a pas de partitions.
+            _ => None,
+        };
+        if let Some(panel) = panel {
+            disk.push(item(
+                "Manage partitions…",
+                Action::Disk(DiskAction::Panel(panel.clone(), None)),
+            ));
+            // Le système en cours ne se formate pas.
+            if target.device.is_some() {
+                disk.push((
+                    Cow::Borrowed("Format…"),
+                    None,
+                    Action::Disk(DiskAction::Panel(panel, Some(Formulaire::Formater))),
+                    Tone::Danger,
+                ));
+            }
+        }
+        vec![open, disk]
+    }
+
     /// Entrées du menu contextuel, par groupes séparés d'un trait.
     pub(super) fn menu_groups(self, browser: &'a Browser, menu: Menu) -> Vec<Vec<MenuItem>> {
         let tab = browser.tab();
@@ -112,6 +238,7 @@ impl<'a> Ui<'a> {
         let item =
             |label: &'static str, hint, action| (Cow::Borrowed(label), hint, action, Tone::Plain);
         match menu {
+            Menu::Volume => self.volume_groups(browser),
             // Une coche par colonne montrée ; le nom est toujours là.
             Menu::Columns => {
                 let columns = &self.app.settings.list_columns;
