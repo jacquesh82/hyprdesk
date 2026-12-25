@@ -17,7 +17,7 @@ tracing = "0.1"
 # Lecteur des sons et des vidéos (`media-player`) : tube asynchrone de
 # l'hôte, retenue de la veille par l'économiseur d'écran freedesktop.
 tokio = { version = "1", features = ["rt", "io-util", "time", "sync"] }
-zbus = { version = "5", default-features = false, features = ["tokio"] }
+zbus = { version = "6", default-features = false, features = ["tokio"] }
 
 [dev-dependencies]
 # Tests : langue source figée (ils lisent des textes français).
