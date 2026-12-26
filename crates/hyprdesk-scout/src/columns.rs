@@ -6,11 +6,14 @@
 
 use crate::model::{Entry, Kind, Sort};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, sync::OnceLock};
+use std::{collections::HashMap, path::Path, sync::OnceLock};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Column {
+    /// Le dossier de l'élément ; ne sert qu'où ils viennent de plusieurs
+    /// (`Place::scattered`, MLG-788).
+    Location,
     Size,
     Type,
     Modified,
@@ -19,7 +22,8 @@ pub enum Column {
 }
 
 impl Column {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
+        Self::Location,
         Self::Size,
         Self::Type,
         Self::Modified,
@@ -30,6 +34,7 @@ impl Column {
     /// Largeur du contenu de la colonne, sans l'écart qui la précède.
     pub fn default_width(self) -> f32 {
         match self {
+            Self::Location => 300.,
             Self::Size => 72.,
             Self::Type => 75.,
             Self::Modified => 130.,
@@ -38,14 +43,19 @@ impl Column {
         }
     }
 
-    /// Visible au premier lancement : les colonnes d'avant MLG-577.
+    /// Visible au premier lancement : les colonnes d'avant MLG-577, et
+    /// l'emplacement.
     fn shown_by_default(self) -> bool {
-        matches!(self, Self::Size | Self::Type | Self::Modified)
+        matches!(
+            self,
+            Self::Location | Self::Size | Self::Type | Self::Modified
+        )
     }
 
     /// Le tri que donne un clic sur son en-tête, s'il y en a un.
     pub fn sort(self) -> Option<Sort> {
         match self {
+            Self::Location => Some(Sort::Location),
             Self::Size => Some(Sort::Size),
             Self::Type => Some(Sort::Type),
             Self::Modified => Some(Sort::Modified),
@@ -56,6 +66,7 @@ impl Column {
     /// Libellé anglais, traduit par `Lang::get`.
     pub fn label(self) -> &'static str {
         match self {
+            Self::Location => "Location",
             Self::Size => "Size",
             Self::Type => "Type",
             Self::Modified => "Modified",
@@ -102,9 +113,12 @@ impl ListColumns {
     /// Largeur que garde le nom : en deçà, les colonnes de droite se
     /// replient.
     pub const MIN_NAME: f32 = 190.;
+    /// Largeur jusqu'où l'emplacement se serre avant que les colonnes de
+    /// droite se replient.
+    pub const MIN_LOCATION: f32 = 120.;
 
     /// Relu du disque : doublons retirés, colonnes manquantes ajoutées
-    /// (masquées), largeurs ramenées dans leurs bornes.
+    /// (masquées, sauf l'emplacement, en tête), largeurs ramenées dans leurs bornes.
     pub fn normalize(&mut self) {
         let mut seen = Vec::new();
         self.0.retain(|item| {
@@ -114,11 +128,16 @@ impl ListColumns {
         });
         for column in Column::ALL {
             if !seen.contains(&column) {
-                self.0.push(ListColumn {
-                    column,
-                    visible: false,
-                    width: column.default_width(),
-                });
+                let location = column == Column::Location;
+                let at = if location { 0 } else { self.0.len() };
+                self.0.insert(
+                    at,
+                    ListColumn {
+                        column,
+                        visible: location,
+                        width: column.default_width(),
+                    },
+                );
             }
         }
         for item in &mut self.0 {
@@ -159,16 +178,34 @@ impl ListColumns {
     /// Les colonnes montrées pour une liste large de `width` : les visibles,
     /// dans l'ordre, tant que le nom garde `MIN_NAME`. Les suivantes se
     /// replient, même plus étroites : l'ordre reste celui choisi.
-    pub fn shown(&self, width: f32) -> Vec<(Column, f32)> {
+    ///
+    /// L'emplacement ne se montre que si `scattered`, et se serre pour
+    /// laisser leur place aux autres.
+    pub fn shown(&self, width: f32, scattered: bool) -> Vec<(Column, f32)> {
         let mut room = width - Self::MIN_NAME;
         let mut shown = Vec::new();
-        for item in self.0.iter().filter(|item| item.visible) {
-            let needed = item.width + Self::GAP;
+        let visible = || {
+            self.0
+                .iter()
+                .filter(move |item| item.visible && (scattered || item.column != Column::Location))
+        };
+        let others: f32 = visible()
+            .filter(|item| item.column != Column::Location)
+            .map(|item| item.width + Self::GAP)
+            .sum();
+        for item in visible() {
+            let width = if item.column == Column::Location {
+                let least = item.width.min(Self::MIN_LOCATION);
+                (room - others - Self::GAP).clamp(least, item.width)
+            } else {
+                item.width
+            };
+            let needed = width + Self::GAP;
             if needed > room {
                 break;
             }
             room -= needed;
-            shown.push((item.column, item.width));
+            shown.push((item.column, width));
         }
         shown
     }
@@ -201,6 +238,20 @@ impl ColumnGrab {
     /// bord gauche, tirer vers la gauche les élargit.
     pub fn width_at(&self, x: f32) -> f32 {
         self.start + (self.origin - x)
+    }
+}
+
+/// Le dossier où se trouve l'élément, `~` pour le dossier personnel ; celui
+/// d'origine pour un élément de la corbeille.
+pub fn location(entry: &Entry, home: &Path) -> String {
+    let folder = match &entry.trash {
+        Some(item) => item.original_parent.as_path(),
+        None => entry.path.parent().unwrap_or(&entry.path),
+    };
+    match folder.strip_prefix(home) {
+        Ok(rest) if rest.as_os_str().is_empty() => "~".into(),
+        Ok(rest) => format!("~/{}", rest.display()),
+        Err(_) => folder.display().to_string(),
     }
 }
 
@@ -292,7 +343,15 @@ mod tests {
             .filter(|item| item.visible)
             .map(|item| item.column)
             .collect();
-        assert_eq!(visible, [Column::Size, Column::Type, Column::Modified]);
+        assert_eq!(
+            visible,
+            [
+                Column::Location,
+                Column::Size,
+                Column::Type,
+                Column::Modified
+            ]
+        );
         assert!(!columns.visible(Column::Permissions));
         assert!(!columns.visible(Column::Owner));
     }
@@ -300,13 +359,79 @@ mod tests {
     #[test]
     fn narrow_lists_fold_the_right_columns() {
         let columns = ListColumns::default();
-        assert!(columns.shown(150.).is_empty());
-        let wide = columns.shown(1000.);
+        assert!(columns.shown(150., false).is_empty());
+        let wide = columns.shown(1000., false);
         assert_eq!(wide.len(), 3);
         // Taille et Type tiennent, pas la date.
         let room = ListColumns::MIN_NAME + 72. + 75. + 2. * ListColumns::GAP;
-        let middle: Vec<_> = columns.shown(room + 10.).iter().map(|c| c.0).collect();
+        let middle: Vec<_> = columns
+            .shown(room + 10., false)
+            .iter()
+            .map(|c| c.0)
+            .collect();
         assert_eq!(middle, [Column::Size, Column::Type]);
+    }
+
+    #[test]
+    fn location_shows_in_scattered_places_and_gives_way() {
+        let columns = ListColumns::default();
+        let at = |width| columns.shown(width, true);
+        assert_eq!(at(1000.)[0], (Column::Location, 300.));
+        assert_eq!(at(1000.).len(), 4);
+        // Tout tient encore : c'est l'emplacement qui cède.
+        let tight = at(650.);
+        assert_eq!(tight.len(), 4);
+        assert!(tight[0].1 < 300. && tight[0].1 >= ListColumns::MIN_LOCATION);
+        // Trop étroit : il garde son minimum, la droite se replie.
+        let narrow = at(420.);
+        assert_eq!(narrow[0], (Column::Location, ListColumns::MIN_LOCATION));
+        assert!(narrow.len() < 4);
+    }
+
+    #[test]
+    fn older_settings_gain_the_location_first() {
+        let mut columns = ListColumns::default();
+        columns.0.remove(0);
+        columns.normalize();
+        assert!(columns.is_default());
+        // Masqué par choix, il le reste.
+        columns.toggle(Column::Location);
+        columns.normalize();
+        assert!(!columns.visible(Column::Location));
+    }
+
+    #[test]
+    fn location_is_the_folder_from_home() {
+        let mut entry = entry(Kind::File, 0, false);
+        let home = Path::new("/home/u");
+        for (path, expected) in [
+            ("/home/u/a", "~"),
+            ("/home/u/d/e/a", "~/d/e"),
+            ("/home/user/a", "/home/user"),
+            ("/a", "/"),
+        ] {
+            entry.path = path.into();
+            assert_eq!(location(&entry, home), expected);
+        }
+    }
+
+    #[test]
+    fn location_sorts_by_folder_then_name() {
+        use crate::model::{Place, sort};
+        let mut entries: Vec<_> = ["/b/x", "/a/z", "/a/y"]
+            .into_iter()
+            .map(|path| {
+                let mut entry = entry(Kind::File, 0, false);
+                entry.path = path.into();
+                entry.name = entry.path.file_name().unwrap().into();
+                entry
+            })
+            .collect();
+        sort(&mut entries, Sort::Location, false);
+        let paths: Vec<_> = entries.iter().map(|e| e.path.to_str().unwrap()).collect();
+        assert_eq!(paths, ["/a/y", "/a/z", "/b/x"]);
+        assert!(Sort::choices(&Place::Recent).any(|sort| sort == Sort::Location));
+        assert!(!Sort::choices(&Place::Local("/a".into())).any(|sort| sort == Sort::Location));
     }
 
     #[test]
@@ -314,7 +439,7 @@ mod tests {
         let mut columns = ListColumns::default();
         columns.toggle(Column::Size);
         columns.toggle(Column::Owner);
-        let shown: Vec<_> = columns.shown(1000.).iter().map(|c| c.0).collect();
+        let shown: Vec<_> = columns.shown(1000., false).iter().map(|c| c.0).collect();
         assert_eq!(shown, [Column::Type, Column::Modified, Column::Owner]);
         assert!(!columns.is_default());
     }
@@ -346,16 +471,18 @@ mod tests {
         ]);
         columns.normalize();
         assert_eq!(columns.0.len(), Column::ALL.len());
-        assert_eq!(columns.0[0].column, Column::Modified);
-        assert!(columns.0[0].visible);
-        assert_eq!(columns.0[0].width, ListColumns::MAX_WIDTH);
+        // L'emplacement passe en tête, le reste garde son ordre.
+        assert_eq!(columns.0[0].column, Column::Location);
+        assert_eq!(columns.0[1].column, Column::Modified);
+        assert!(columns.0[1].visible);
+        assert_eq!(columns.0[1].width, ListColumns::MAX_WIDTH);
         assert!(!columns.visible(Column::Size));
     }
 
     #[test]
     fn saved_form_is_readable() {
         let json = serde_json::to_string(&ListColumns::default()).unwrap();
-        assert!(json.starts_with(r#"[{"column":"size","visible":true"#));
+        assert!(json.starts_with(r#"[{"column":"location","visible":true"#));
         let back: ListColumns = serde_json::from_str(&json).unwrap();
         assert_eq!(back, ListColumns::default());
     }

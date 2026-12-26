@@ -48,6 +48,7 @@ impl Lang {
             Sort::Size => self.get("Size"),
             Sort::Type => self.get("Type"),
             Sort::Modified => self.get("Modified"),
+            Sort::Location => self.get("Location"),
         }
     }
 
@@ -110,9 +111,14 @@ impl Lang {
             "PROJECTS" => "Projets",
             "Favorites" => "Favoris",
             "Locations" => "Emplacements",
+            "Location" => "Emplacement",
             "Removable devices" => "Supports amovibles",
             "Mount" => "Monter",
             "Unmount" => "Démonter",
+            "Manage partitions…" => "Gérer les partitions…",
+            "Format…" => "Formater…",
+            "See what takes up space" => "Voir ce qui prend la place",
+            "Partitions and formatting" => "Partitions et formatage",
             "Opening volume…" => "Ouverture du volume…",
             "Unmounting volume…" => "Démontage du volume…",
             "This volume is no longer available" => "Ce volume n’est plus disponible",

@@ -18,6 +18,8 @@ pub struct Filename<'a> {
     font: Font,
     size: Pixels,
     color: Color,
+    /// Trop long, le texte perd son début plutôt que sa fin.
+    end: bool,
 }
 
 #[derive(Default)]
@@ -34,7 +36,14 @@ impl<'a> Filename<'a> {
             font,
             size: Pixels(size),
             color,
+            end: false,
         }
+    }
+
+    /// Garde la fin du texte quand il se coupe : un chemin.
+    pub fn keep_end(mut self) -> Self {
+        self.end = true;
+        self
     }
 
     fn paragraph(&self, content: &str) -> Paragraph {
@@ -68,8 +77,14 @@ impl<'a> Filename<'a> {
         while lo < hi {
             let mid = (lo + hi) / 2;
             label.clear();
-            label.push_str(&self.name[..boundaries[mid]]);
-            label.push('…');
+            // `mid` : combien de lettres restent.
+            if self.end {
+                label.push('…');
+                label.push_str(&self.name[boundaries[boundaries.len() - mid]..]);
+            } else {
+                label.push_str(&self.name[..boundaries[mid]]);
+                label.push('…');
+            }
             let candidate = self.paragraph(&label);
             if candidate.min_width() <= width {
                 fitted = candidate;
@@ -161,6 +176,10 @@ mod tests {
         let fitted = filename.fitted(width);
         assert!(fitted.min_width() <= width);
         assert_eq!(fitted.buffer().lines[0].text(), "Cafe\u{301}…");
+
+        let path = Filename::new("~/a/b/cafe\u{301}", Font::DEFAULT, 16., Color::WHITE).keep_end();
+        let width = path.paragraph("…/cafe\u{301}").min_width() + 0.1;
+        assert_eq!(path.fitted(width).buffer().lines[0].text(), "…/cafe\u{301}");
 
         let full = filename.fitted(filename.paragraph(text).min_width());
         assert_eq!(full.buffer().lines[0].text(), text);

@@ -46,6 +46,15 @@ impl<'a> Ui<'a> {
                 content = content.push(self.connection(browser, form));
                 "Connect to server"
             }
+            Dialog::Disk(panel) => {
+                let id = self.id;
+                content = content.push(
+                    panel
+                        .vue(self.partitions())
+                        .map(move |m| Message::Disk(id, m)),
+                );
+                "Partitions and formatting"
+            }
             Dialog::Tour(step) => {
                 content = content.push(self.tour(*step));
                 "Guided tour"
@@ -400,7 +409,8 @@ impl<'a> Ui<'a> {
             Space::new().width(Fill),
             self.glyph(
                 "close",
-                (!matches!(dialog, Dialog::TimeMachine(timeline) if timeline.busy == Some(crate::backup::Work::Restore)))
+                (!matches!(dialog, Dialog::TimeMachine(timeline) if timeline.busy == Some(crate::backup::Work::Restore))
+                    && !matches!(dialog, Dialog::Disk(panel) if panel.occupe()))
                     .then_some(Action::Panel(PanelAction::Dismiss)),
                 "Close",
                 false,
@@ -414,13 +424,23 @@ impl<'a> Ui<'a> {
         if properties && let Some(tabs) = self.info_tabs(browser) {
             body = body.push(tabs);
         }
-        let body = body.push(scrollable(content.padding(2)).width(Fill));
+        let mut content = scrollable(content.padding(2)).width(Fill);
+        if matches!(dialog, Dialog::Disk(_)) {
+            // La barre de défilement à côté du disque, pas dessus.
+            content = content.spacing(6);
+        }
+        let body = body.push(content);
         let height = (browser.size.height - 45.).clamp(330., 600.);
         let panel = self
             .panel(body, self.design.raised, 15.)
             .padding(16)
             .width(Fill)
-            .max_width(500)
+            // Un disque se dessine en largeur.
+            .max_width(if matches!(dialog, Dialog::Disk(_)) {
+                780
+            } else {
+                500
+            })
             .max_height(height);
         if properties {
             panel.height(height.min(540.)).into()

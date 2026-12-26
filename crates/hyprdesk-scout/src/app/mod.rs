@@ -31,6 +31,7 @@ use std::{
 
 pub(crate) mod archive;
 mod chooser;
+mod disk;
 mod files;
 mod folder_views;
 mod info;
@@ -135,6 +136,14 @@ pub enum Message {
     NetworkReady(window::Id, u64, Result<NetworkChange, String>),
     Volumes(Vec<Volume>),
     VolumeReady(window::Id, VolumeId, Result<VolumeChange, String>),
+    /// Espace du volume dont le menu est ouvert (MLG-787).
+    VolumeSpace(
+        window::Id,
+        PathBuf,
+        Option<hyprdesk_partitions::espace::Espace>,
+    ),
+    /// Panneau des partitions d’une fenêtre (MLG-787).
+    Disk(window::Id, hyprdesk_partitions::panneau::Message),
     BackupReady(window::Id, Result<Vec<PathBuf>, String>),
     /// Contenu d'une sélection multiple des Informations (MLG-732).
     InfoSummary {
@@ -587,6 +596,13 @@ impl App {
         }
         values.push(Subscription::run(hyprdesk_dnd::events).map(Message::Dnd));
         for (id, browser) in &self.browsers {
+            if matches!(browser.dialog, Some(Dialog::Disk(_))) {
+                values.push(
+                    hyprdesk_partitions::panneau::Panneau::subscription()
+                        .with(*id)
+                        .map(|(id, m)| Message::Disk(id, m)),
+                );
+            }
             let mut paths = browser
                 .panes
                 .iter()
@@ -1691,6 +1707,8 @@ impl App {
                 self.storage.disks = volumes;
                 self.storage.mounts = fs::mounts();
             }
+            Message::VolumeSpace(id, path, space) => self.volume_space(id, &path, space),
+            Message::Disk(id, m) => return self.disk_message(id, m),
             Message::VolumeReady(id, volume, result) => {
                 self.storage.jobs.remove(&volume);
                 self.storage.mounts = fs::mounts();
@@ -2392,7 +2410,8 @@ impl App {
         let Some(browser) = self.browsers.get(&id) else {
             return Task::none();
         };
-        if matches!(&browser.dialog, Some(Dialog::TimeMachine(timeline)) if timeline.busy == Some(Work::Restore))
+        if disk::busy(browser)
+            || matches!(&browser.dialog, Some(Dialog::TimeMachine(timeline)) if timeline.busy == Some(Work::Restore))
         {
             return Task::none();
         }
@@ -2808,7 +2827,8 @@ impl App {
     }
 
     fn action(&mut self, id: window::Id, browser: &mut Browser, action: Action) -> Task<Message> {
-        if matches!(&browser.dialog, Some(Dialog::TimeMachine(timeline)) if timeline.busy == Some(Work::Restore))
+        if disk::busy(browser)
+            || matches!(&browser.dialog, Some(Dialog::TimeMachine(timeline)) if timeline.busy == Some(Work::Restore))
         {
             return Task::none();
         }
@@ -2820,6 +2840,7 @@ impl App {
         }
         match action {
             Action::Nav(action) => self.nav_action(id, browser, action),
+            Action::Disk(action) => self.disk_action(id, browser, action),
             Action::Tab(action) => self.tabs_action(id, browser, action),
             Action::Pick(action) => self.pick_action(id, browser, action),
             Action::Shell(action) => self.shell_action(id, browser, action),

@@ -25,7 +25,7 @@ optdepends=(
   'gvfs-nfs: NFS plugin'
   'gvfs-dnssd: WebDAV plugin'
   'sshfs: SSHFS plugin'
-  'udisks2: detect and mount removable drives'
+  'udisks2: detect, mount, format and partition drives'
   'org.freedesktop.secrets: save network passwords in the system keyring'
 )
 # hyprdesk contenait HyprFiles jusqu'à la 0.5.1 ; ce paquet s'appelait

@@ -1861,6 +1861,7 @@ name = "hyprdesk-disk"
 version = "0.1.0"
 dependencies = [
  "hyprdesk-i18n",
+ "hyprdesk-partitions",
  "hyprdesk-preview",
  "hyprdesk-theme-client",
  "iced",
@@ -1988,6 +1989,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "hyprdesk-partitions"
+version = "0.1.0"
+dependencies = [
+ "hyprdesk-i18n",
+ "hyprdesk-preview",
+ "iced",
+ "libc",
+ "tokio",
+ "zbus",
+]
+
+[[package]]
 name = "hyprdesk-perfmon"
 version = "0.1.0"
 dependencies = [
@@ -2021,6 +2034,7 @@ dependencies = [
  "hyprdesk-dnd",
  "hyprdesk-files",
  "hyprdesk-keyring",
+ "hyprdesk-partitions",
  "hyprdesk-preview",
  "hyprdesk-theme-client",
  "iced",
