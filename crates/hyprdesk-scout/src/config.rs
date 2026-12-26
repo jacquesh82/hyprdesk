@@ -34,6 +34,11 @@ impl Roots {
         }
     }
 
+    /// `$XDG_DATA_HOME`, commun à toutes les applications.
+    pub fn data_home(&self) -> PathBuf {
+        self.data.parent().unwrap_or(&self.data).to_owned()
+    }
+
     pub fn settings(&self) -> PathBuf {
         self.config.join("hyprfiles/config.json")
     }

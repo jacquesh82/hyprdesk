@@ -41,4 +41,7 @@ install -Dm644 -- "$root/assets/fonts/mindlog/OFL.txt" "$data_dir/licenses/hyprd
 
 if ((make_default)); then
     xdg-mime default "$id.desktop" inode/directory
+    # « Afficher dans le dossier » des autres applications : elles passent par
+    # le bus de session, pas par l'application par défaut (MLG-789).
+    XDG_DATA_HOME="$(realpath -- "$data_dir")" "$(realpath -- "$bin_dir")/hyprdesk-scout" --show-in-folder on || true
 fi

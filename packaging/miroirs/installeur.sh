@@ -47,6 +47,11 @@ manifest="${XDG_DATA_HOME:-$HOME/.local/share}/$name/installed-files"
 
 if ((uninstall)); then
     [[ -f "$manifest" ]] || die "nothing to remove ($manifest missing)"
+    if [[ "$role" == files ]]; then
+        # Gives "Show in folder" of other apps back to the other file managers.
+        scout="$(grep -m1 '/bin/hyprdesk-scout$' "$manifest" || true)"
+        if [[ -x "$scout" ]]; then "$scout" --show-in-folder off || true; fi
+    fi
     while IFS= read -r f; do
         [[ -n "$f" && ( -e "$f" || -L "$f" ) ]] && rm -f -- "$f"
     done < "$manifest"
@@ -122,6 +127,8 @@ if ((make_default)); then
         files)
             need xdg-mime
             xdg-mime default "$app_id.desktop" inode/directory
+            # "Show in folder" of other apps goes through the session bus.
+            "$prefix/bin/hyprdesk-scout" --show-in-folder on || true
             say "now opens folders (inode/directory)"
             ;;
     esac

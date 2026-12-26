@@ -9,6 +9,10 @@
 //!   sélection (le nom `org.freedesktop.FileManager1` est revendiqué par
 //!   plusieurs gestionnaires installés ensemble : l'activer ouvrirait l'un
 //!   d'eux au hasard, pas celui qui est choisi).
+//! - **La même demande faite par une autre application** (navigateur,
+//!   messagerie) passe, elle, par ce nom : quand HyprFiles est choisi, son
+//!   service est posé pour l'utilisateur, avant ceux du système ; il est
+//!   retiré quand on choisit un autre gestionnaire (MLG-789).
 //! - **Coup d'œil dans son menu** : une action « Coup d'œil »
 //!   (`hyprdesk quicklook %F`) posée dans le gestionnaire choisi — action
 //!   personnalisée de Thunar (`uca.xml`, copié d'abord en
@@ -551,16 +555,68 @@ pub fn settle(apps: &std::collections::BTreeMap<String, String>) -> Result<Optio
         return Ok(None);
     };
     let kind = Kind::of(&id);
+    let roots = Roots::from_env();
+    if let Err(e) = settle_show(kind == Kind::Scout && scout_installed(), &roots.data) {
+        tracing::warn!("{}", crate::tr!("gestionnaire de fichiers : {e}", e = e));
+    }
     let exe = std::env::current_exe()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|_| "hyprdesk".into());
-    Ok(match pose_action(kind, &Roots::from_env(), &exe)? {
+    Ok(match pose_action(kind, &roots, &exe)? {
         Some(Posed::Created(_)) => Some(crate::tr!(
             "« Coup d'œil » ajouté au menu contextuel de {m}",
             m = kind.label()
         )),
         _ => None,
     })
+}
+
+/// « Afficher dans le dossier » demandé par les autres applications
+/// (`org.freedesktop.FileManager1`) : à HyprFiles s'il est choisi, sinon aux
+/// services du système. Le service d'un autre est gardé.
+fn settle_show(scout: bool, data: &Path) -> Result<(), String> {
+    use hyprdesk_files::show;
+    if scout {
+        if show::owner(data).map_err(|e| e.to_string())? == show::Owner::Other {
+            return Ok(());
+        }
+        // Un HyprFiles qui ne connaît pas le service refuse l'option : rien
+        // n'est posé.
+        return run_to_end(SCOUT_PROGRAM, [show::OPTION, "on"]);
+    }
+    if show::disable(data).map_err(|e| e.to_string())? {
+        // dbus-broker ne relit les services que si on le lui demande.
+        let _: Result<(), String> = crate::bus::appeler(
+            crate::bus::Bus::Session,
+            crate::bus::Activation::Jamais,
+            crate::bus::Cible {
+                nom: "org.freedesktop.DBus",
+                chemin: "/org/freedesktop/DBus",
+                iface: "org.freedesktop.DBus",
+            },
+            "ReloadConfig",
+            &(),
+        );
+    }
+    Ok(())
+}
+
+/// Lance `program` et attend sa fin ; son erreur est la sienne.
+fn run_to_end<const N: usize>(program: &str, args: [&str; N]) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+    let out = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("{program} : {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let error = String::from_utf8_lossy(&out.stderr);
+    Err(format!(
+        "{program} : {}",
+        error.lines().next().unwrap_or_default()
+    ))
 }
 
 // -- État : Réglages → Applications, doctor -------------------------------------
@@ -610,6 +666,9 @@ pub struct Etat {
     pub scout: bool,
     /// Le raccourci des fichiers (`keys.files`) ; vide : coupé.
     pub files_key: String,
+    /// « Afficher dans le dossier » des autres applications va à HyprFiles
+    /// (MLG-789).
+    pub shows: bool,
 }
 
 /// Relevé (fichiers seulement, sans appel au bus).
@@ -630,6 +689,8 @@ pub fn etat(cfg: &crate::config::Config, apps: &[crate::launch::AppInfo]) -> Eta
             && cfg.general.app_themes.iter().any(|t| t == target),
         scout: scout_installed(),
         files_key: cfg.general.keys.files.clone(),
+        shows: hyprdesk_files::show::owner(&roots.data)
+            .is_ok_and(|o| o == hyprdesk_files::show::Owner::HyprFiles),
     }
 }
 
@@ -677,6 +738,19 @@ fn manager_lines(e: &Etat) -> Vec<(bool, String)> {
         ),
     });
     if kind == Kind::Scout {
+        out.push(if e.shows {
+            (
+                true,
+                tr("Afficher dans le dossier, depuis une autre application : HyprFiles")
+                    .to_string(),
+            )
+        } else {
+            (
+                false,
+                tr("Afficher dans le dossier, depuis une autre application : un autre gestionnaire répond")
+                    .to_string(),
+            )
+        });
         out.push((true, tr("Coup d'œil : espace dans HyprFiles").to_string()));
         out.push((
             true,
