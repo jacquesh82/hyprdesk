@@ -171,7 +171,7 @@ ignore = "0.4.34"
 flate2 = "1.1.11"
 regex = "1.13.1"
 zeroize = "1.9.1"
-rusqlite = { version = "0.43.0", features = ["bundled"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 # Corbeille de Réglages → Stockage (MLG-467) : même crate que hyprdesk-scout.
 trash = "5.4"
 # Mindlog.ID (MLG-487) : base64url du PKCE et encodage des requêtes OAuth,
