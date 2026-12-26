@@ -45,6 +45,11 @@ impl Place {
             Self::Trash | Self::Recent => None,
         }
     }
+
+    /// Les éléments montrés viennent de plusieurs dossiers.
+    pub fn scattered(&self) -> bool {
+        !matches!(self, Self::Local(_))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -107,10 +112,34 @@ pub enum Sort {
     Size,
     Type,
     Modified,
+    /// Par dossier, là où ils sont plusieurs (MLG-788).
+    Location,
 }
 
 impl Sort {
-    pub const ALL: [Self; 4] = [Self::Name, Self::Size, Self::Type, Self::Modified];
+    const ALL: [Self; 5] = [
+        Self::Name,
+        Self::Location,
+        Self::Size,
+        Self::Type,
+        Self::Modified,
+    ];
+
+    /// Les tris qui ont un sens dans `place`.
+    pub fn choices(place: &Place) -> impl Iterator<Item = Self> + use<> {
+        let scattered = place.scattered();
+        Self::ALL
+            .into_iter()
+            .filter(move |sort| scattered || *sort != Self::Location)
+    }
+}
+
+/// Le dossier d'un élément ; celui d'origine dans la corbeille.
+fn folder(entry: &Entry) -> Option<&Path> {
+    match &entry.trash {
+        Some(item) => Some(&item.original_parent),
+        None => entry.path.parent(),
+    }
 }
 
 pub fn sort(entries: &mut [Entry], sort: Sort, descending: bool) {
@@ -121,6 +150,7 @@ pub fn sort(entries: &mut [Entry], sort: Sort, descending: bool) {
                 Sort::Size => a.size.cmp(&b.size),
                 Sort::Type => a.kind.cmp(&b.kind),
                 Sort::Modified => a.modified.cmp(&b.modified),
+                Sort::Location => folder(a).cmp(&folder(b)),
             };
             let order = key
                 .then_with(|| natural(a.name.as_bytes(), b.name.as_bytes()))
