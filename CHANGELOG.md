@@ -32,6 +32,11 @@ and this project adheres to
   hyprdesk now hands it these requests, whether it is open or not, and gives
   them back when you choose another one. Without hyprdesk:
   `hyprdesk-scout --show-in-folder on` (MLG-789).
+- **HyprFiles: tabs that look like tabs** — each tab is now an outlined shape
+  holding its icon, its name and its close button, on a darker strip. The open
+  tab joins the pane below it, with an accent line on top and a bolder name. A
+  long name no longer runs over the next tab: it is cut, and shows on hover
+  (MLG-790).
 - **HyprFiles: a Location column** — search results, recent files and the trash
   show the folder of each item in list view. Click its header to sort by
   folder; a path that is too long keeps its end, the whole of it shows on

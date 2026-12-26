@@ -49,6 +49,7 @@ mod quicklook;
 mod services;
 mod settings;
 mod sidebar;
+mod tabs;
 mod toolbar;
 mod views;
 
