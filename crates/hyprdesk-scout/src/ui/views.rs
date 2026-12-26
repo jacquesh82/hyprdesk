@@ -59,51 +59,7 @@ impl<'a> Ui<'a> {
         if pane.tabs.len() == 1 && browser.panes.len() == 1 {
             return header.into();
         }
-        let mut tabs = row![].spacing(4).align_y(Alignment::Center);
-        for (index, item) in pane.tabs.iter().enumerate() {
-            let label = location_label(item.place(), &self.app.roots.home, self.lang);
-            let action = if browser.active == pane_index {
-                Action::Tab(TabAction::Tab(index))
-            } else {
-                Action::Tab(TabAction::Pane(pane_index))
-            };
-            let target = self.button(
-                one_line(label, self.size() - 1.).width(115),
-                Some(action),
-                index == pane.active,
-            );
-            let target =
-                mouse_area(target).on_right_press(self.act(if browser.active == pane_index {
-                    Action::Tab(TabAction::TabMenu(index))
-                } else {
-                    Action::Tab(TabAction::Pane(pane_index))
-                }));
-            let close = if browser.active == pane_index {
-                Action::Tab(TabAction::CloseTab(index))
-            } else {
-                Action::Tab(TabAction::Pane(pane_index))
-            };
-            tabs = tabs.push(
-                row![target, self.glyph("close", Some(close), "Close tab", false)]
-                    .align_y(Alignment::Center),
-            );
-        }
-        column![
-            // Barre de défilement fine, sous les onglets et non par-dessus.
-            container(
-                scrollable(tabs).direction(scrollable::Direction::Horizontal(
-                    scrollable::Scrollbar::new()
-                        .width(3)
-                        .scroller_width(3)
-                        .spacing(3),
-                )),
-            )
-            .padding([3, 7])
-            .width(Fill),
-            self.rule(),
-            header,
-        ]
-        .into()
+        column![self.tab_strip(browser, pane_index), header].into()
     }
 
     pub(super) fn content(self, tab: &'a Tab) -> El<'a> {
