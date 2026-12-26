@@ -10,14 +10,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::ui::editeur::{Action, Content, Cursor, Edit, Position};
-use hyprdesk_note::annuler::{Copie, Genre, Historique};
+use hyprdesk_note::annuler::{self, Genre, Historique};
 use hyprdesk_note::depot::{self, Erreur, Note};
 use hyprdesk_note::recherche::{self, Trouvee};
 use hyprdesk_note::syntaxe::Langage;
 use hyprdesk_note::texte::{self, Compte, Entree, Prefixe};
 use hyprdesk_theme_client::{Palette, ThemeClient};
 use iced::futures::{SinkExt, Stream};
-use iced::widget::{markdown, operation};
+use iced::widget::operation;
 use iced::{Element, Subscription, Task, Theme, stream};
 use serde::{Deserialize, Serialize};
 
@@ -27,14 +27,19 @@ use crate::plugins::{Effet, GESTION, Plugins};
 use crate::ui::style::Design;
 use hyprnote_plugin::{Document, Event as PluginEvent, Portee};
 
+mod apercu;
 mod edition;
 mod fichiers;
 mod lecture;
+pub use apercu::{Apercu, Copie};
 pub use edition::{Chemin, Commande, Sens, chemin_de, formatable};
 pub use fichiers::{CHAMP_FICHIER, CHAMP_RECHERCHE, Geste, Icone};
 pub use lecture::{CHAMP_LIGNE, CHAMP_MOTIF, Geste as GesteLecture, Lecture};
 
 pub const EDITEUR: &str = "editeur";
+/// L'aperçu (clavier), et sa zone défilante.
+pub const VUE_APERCU: &str = "apercu";
+pub const DEFILE_APERCU: &str = "defile-apercu";
 pub const CHAMP_NOTES: &str = "chercher-notes";
 pub const CHAMP_NOTE: &str = "chercher-note";
 
@@ -83,6 +88,11 @@ pub enum Message {
     /// Gros fichier en lecture (MLG-711).
     Lecture(GesteLecture),
     Edition(Action),
+    /// Sélection et gestes de l'aperçu (MLG-740).
+    GesteApercu(crate::ui::selection::Geste),
+    /// Un titre du plan (MLG-742), puis sa remontée en haut de l'éditeur.
+    Titre(usize),
+    TitreEnHaut(usize),
     /// Menu contextuel, presse-papiers, chemin, format, sélection
     /// verticale (MLG-728 à MLG-731).
     Commande(Commande),
@@ -173,7 +183,7 @@ pub struct Ouverte {
 pub struct Onglet {
     note: Ouverte,
     contenu: Content,
-    apercu: markdown::Content,
+    apercu: Apercu,
     compte: Compte,
     historique: Historique,
     enregistree: Instant,
@@ -188,7 +198,7 @@ impl Onglet {
         Self {
             note: Ouverte::default(),
             contenu: Content::new(),
-            apercu: markdown::Content::new(),
+            apercu: Apercu::default(),
             compte: Compte::default(),
             historique: Historique::default(),
             enregistree: Instant::now(),
@@ -230,7 +240,7 @@ pub struct App {
     pub racine: PathBuf,
     pub note: Ouverte,
     pub contenu: Content,
-    pub apercu: markdown::Content,
+    pub apercu: Apercu,
     pub compte: Compte,
     pub historique: Historique,
     /// Numéro de la dernière modification.
@@ -254,6 +264,15 @@ pub struct App {
     pub menu_editeur: Option<iced::Point>,
     /// Sélection verticale en cours (MLG-731).
     pub bloc: Option<hyprdesk_note::colonne::Bloc>,
+    /// Texte choisi dans l'aperçu (MLG-740), et menu ouvert : son point, et
+    /// le bloc visé (MLG-741).
+    pub choix_apercu: Option<String>,
+    menu_apercu: Option<(iced::Point, Option<usize>)>,
+    /// Dernier ordre donné à l'aperçu, numéroté.
+    pub ordre_apercu: (u64, crate::ui::selection::Ordre),
+    /// Blocs de l'aperçu à l'écran, et titre demandé dans le plan (MLG-742).
+    vus: Option<(usize, usize)>,
+    titre_vise: Option<usize>,
     pub plugins: Plugins,
     /// Tous les onglets ; celui d'indice `actif` est vide, sa note est
     /// dans les champs ci-dessus.
@@ -334,7 +353,8 @@ impl App {
         app.premiere(d);
         crate::instance::tenir(app.chemins());
         let liste = app.rafraichir();
-        (app, Task::batch([liste, operation::focus(EDITEUR)]))
+        let foyer = app.foyer();
+        (app, Task::batch([liste, foyer]))
     }
 
     fn new(config: Config, racine: PathBuf, design: Design) -> Self {
@@ -349,7 +369,7 @@ impl App {
                 ..Default::default()
             },
             contenu: Content::new(),
-            apercu: markdown::Content::new(),
+            apercu: Apercu::default(),
             compte: Compte::default(),
             historique: Historique::default(),
             generation: 0,
@@ -366,6 +386,11 @@ impl App {
             info: None,
             menu_editeur: None,
             bloc: None,
+            choix_apercu: None,
+            menu_apercu: None,
+            ordre_apercu: Default::default(),
+            vus: None,
+            titre_vise: None,
             plugins: Plugins::aucun(crate::langue::fr()),
             onglets: vec![Onglet::vide()],
             actif: 0,
@@ -458,16 +483,24 @@ impl App {
     fn relire(&mut self) {
         let t = self.contenu.text();
         self.compte = texte::compter(&t);
-        self.apercu = if self.note.markdown {
-            markdown::Content::parse(&t)
-        } else {
-            markdown::Content::new()
-        };
+        let avant = self.apercu.version;
+        self.apercu.lire(if self.note.markdown { &t } else { "" });
+        if self.apercu.version != avant {
+            self.oublier_apercu();
+        }
     }
 
-    fn copie(contenu: &Content) -> Copie {
+    /// Sélection, menu et place dans l'aperçu : ceux d'un autre texte.
+    fn oublier_apercu(&mut self) {
+        self.choix_apercu = None;
+        self.menu_apercu = None;
+        self.vus = None;
+        self.titre_vise = None;
+    }
+
+    fn copie(contenu: &Content) -> annuler::Copie {
         let p = contenu.cursor().position;
-        Copie {
+        annuler::Copie {
             texte: contenu.text(),
             curseur: (p.line, p.column),
         }
@@ -479,7 +512,7 @@ impl App {
             .avant(g, Instant::now(), || Self::copie(contenu));
     }
 
-    fn revenir(&mut self, c: Copie) -> Task<Message> {
+    fn revenir(&mut self, c: annuler::Copie) -> Task<Message> {
         self.bloc = None;
         self.contenu = Content::with_text(&c.texte);
         self.contenu.move_to(Cursor {
@@ -679,7 +712,7 @@ impl App {
         Onglet {
             note: std::mem::take(&mut self.note),
             contenu: std::mem::take(&mut self.contenu),
-            apercu: std::mem::replace(&mut self.apercu, markdown::Content::new()),
+            apercu: std::mem::take(&mut self.apercu),
             compte: std::mem::take(&mut self.compte),
             historique: std::mem::take(&mut self.historique),
             enregistree: self.enregistree,
@@ -722,7 +755,7 @@ impl App {
         let n = std::mem::replace(&mut self.onglets[i], Onglet::vide());
         self.actif = i;
         self.reprendre(n);
-        Task::batch([self.rafraichir(), operation::focus(EDITEUR)])
+        Task::batch([self.rafraichir(), self.foyer()])
     }
 
     /// Un onglet de plus, à droite du courant, sur ce fichier ou sur une
@@ -744,7 +777,7 @@ impl App {
         if let Some(p) = f {
             self.charger(&p);
         }
-        Task::batch([self.rafraichir(), operation::focus(EDITEUR)])
+        Task::batch([self.rafraichir(), self.foyer()])
     }
 
     /// Retire l'onglet courant, déjà mis à l'abri ; le dernier laisse une
@@ -948,10 +981,10 @@ impl App {
                 self.actif = if j > self.actif { j - 1 } else { j };
                 let n = std::mem::replace(&mut self.onglets[self.actif], Onglet::vide());
                 self.reprendre(n);
-                return Task::batch([self.partir(Suite::Quitter), operation::focus(EDITEUR)]);
+                return Task::batch([self.partir(Suite::Quitter), self.foyer()]);
             }
         }
-        Task::batch([self.rafraichir(), operation::focus(EDITEUR)])
+        Task::batch([self.rafraichir(), self.foyer()])
     }
 
     fn trancher(&mut self, c: Conflit) -> Task<Message> {
@@ -1084,7 +1117,7 @@ impl App {
                 self.note.chemin = Some(p);
                 self.erreur = None;
                 self.relire();
-                Task::batch([self.rafraichir(), operation::focus(EDITEUR)])
+                Task::batch([self.rafraichir(), self.foyer()])
             }
             Err(e) => {
                 self.erreur = Some(dire(&e));
@@ -1240,6 +1273,7 @@ impl App {
     }
 
     fn autre_document(&mut self) {
+        self.oublier_apercu();
         self.bloc = None;
         self.menu_editeur = None;
         // Les propositions portaient sur l'ancien document.
@@ -1317,7 +1351,7 @@ impl App {
         };
         self.erreur = None;
         let apres = garder_fin(&pr.p.avant, pr.p.apres);
-        Task::batch([self.remplacer(de, a, apres), operation::focus(EDITEUR)])
+        Task::batch([self.remplacer(de, a, apres), self.foyer()])
     }
 
     fn garder_reglages(&self) {
@@ -1397,6 +1431,9 @@ impl App {
                 return self.touchee();
             }
             Message::Commande(c) => return self.commande(c),
+            Message::GesteApercu(g) => return self.geste_apercu(g),
+            Message::Titre(i) => return self.aller_titre(i),
+            Message::TitreEnHaut(l) => self.titre_en_haut(l),
             Message::Entree => {
                 self.bloc = None;
                 return self.entree();
@@ -1414,13 +1451,13 @@ impl App {
                 }
             }
             Message::Entourer(m) if self.note.markdown => {
-                return Task::batch([self.entourer(m), operation::focus(EDITEUR)]);
+                return Task::batch([self.entourer(m), self.foyer()]);
             }
             Message::Prefixer(p) if self.note.markdown => {
-                return Task::batch([self.prefixer(p), operation::focus(EDITEUR)]);
+                return Task::batch([self.prefixer(p), self.foyer()]);
             }
             Message::InsererLien if self.note.markdown => {
-                return Task::batch([self.lien(), operation::focus(EDITEUR)]);
+                return Task::batch([self.lien(), self.foyer()]);
             }
             Message::Entourer(_) | Message::Prefixer(_) | Message::InsererLien => {}
             Message::Apercu(g) if g == self.generation => self.relire(),
@@ -1519,7 +1556,11 @@ impl App {
                 }
             }
             Message::Echap => {
-                if self.menu_editeur.take().is_some() || self.bloc.take().is_some() {
+                if self.menu_editeur.take().is_some()
+                    || self.menu_apercu.take().is_some()
+                    || self.bloc.take().is_some()
+                    || self.effacer_choix()
+                {
                     return Task::none();
                 }
                 if self.echap_fichiers() {
@@ -1542,20 +1583,22 @@ impl App {
                     return Task::none();
                 }
                 if self.recherche.take().is_some() {
-                    return operation::focus(EDITEUR);
+                    return self.foyer();
                 }
                 if !self.requete.is_empty() {
                     self.requete.clear();
-                    return Task::batch([self.rafraichir(), operation::focus(EDITEUR)]);
+                    return Task::batch([self.rafraichir(), self.foyer()]);
                 }
             }
             Message::ChercherNotes => {
                 self.config.volet = true;
+                self.config.vue = config::Vue::Notes;
                 return operation::focus(CHAMP_NOTES);
             }
             Message::Affichage(a) => {
                 self.config.affichage = a;
                 self.garder_reglages();
+                return self.foyer();
             }
             Message::Volet => {
                 self.config.volet = !self.config.volet;
@@ -1757,6 +1800,7 @@ impl App {
                 match (key.to_latin(physical_key)?, modifiers.shift()) {
                     ('s', false) => Some(Message::Enregistrer),
                     ('n', false) => Some(Message::Aller(Suite::Nouvelle)),
+                    ('c', true) => Some(Message::Commande(Commande::CopierPartie(Copie::Document))),
                     ('n', true) => Some(Message::NouvelleFenetre),
                     ('e', true) => {
                         Some(Message::Fichiers(Geste::Vue(crate::config::Vue::Fichiers)))
@@ -1824,6 +1868,7 @@ fn palette() -> impl Stream<Item = Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use iced::widget::markdown;
 
     struct Banc {
         app: App,
@@ -1940,6 +1985,96 @@ mod tests {
         b.repos();
         b.repos();
         assert_eq!(b.noms(), ["Liste 2.md", "Liste.md", "Liste.txt"]);
+    }
+
+    #[test]
+    fn copies_d_un_bloc_d_une_section_du_document() {
+        let mut b = Banc::new();
+        let md = "# Un\ntexte\n\n```sh\nls\n```\n\n## Deux\n- [ ] x\n\n# Trois\n";
+        let f = b.fichier("Notes/x.md", md);
+        b.ouvrir(&f);
+        let copie = |b: &Banc, c| b.app.partie(c).map(|(s, _)| s);
+        b.choisir((4, 1), (4, 1));
+        assert_eq!(copie(&b, Copie::Bloc(None)).as_deref(), Some("ls"));
+        assert_eq!(
+            copie(&b, Copie::Section(None)).as_deref(),
+            Some("# Un\ntexte\n\n```sh\nls\n```\n\n## Deux\n- [ ] x")
+        );
+        assert_eq!(copie(&b, Copie::Document).as_deref(), Some(md));
+        assert_eq!(copie(&b, Copie::Bloc(Some(4))).as_deref(), Some("- [ ] x"));
+        assert_eq!(copie(&b, Copie::Bloc(Some(99))), None);
+        // Texte brut : le paragraphe, et pas de section à part.
+        let f = b.fichier("Notes/y.txt", "a\nb\n\n# c\n");
+        b.ouvrir(&f);
+        assert_eq!(copie(&b, Copie::Bloc(None)).as_deref(), Some("a\nb"));
+        assert!(b.app.a_des_blocs());
+        let f = b.fichier("Notes/z.json", "{}");
+        b.ouvrir(&f);
+        assert!(!b.app.a_des_blocs());
+        assert_eq!(copie(&b, Copie::Document).as_deref(), Some("{}"));
+        // Une note vide : rien au presse-papiers, un mot.
+        b.app.vider();
+        b.msg(Message::Commande(Commande::CopierPartie(Copie::Document)));
+        assert_eq!(b.app.info.as_deref(), Some("Rien à copier ici"));
+    }
+
+    #[test]
+    fn le_plan_suit_le_curseur_et_la_lecture() {
+        use crate::ui::selection::Geste as G;
+        let mut b = Banc::new();
+        let f = b.fichier("Notes/x.md", "intro\n\n# Un\na\n\n## Deux\nb\n");
+        b.ouvrir(&f);
+        assert_eq!(b.app.titre_courant(), None);
+        b.msg(Message::Titre(1));
+        assert_eq!(b.app.contenu.cursor().position, position(5, 0));
+        assert_eq!(b.app.titre_courant(), Some(1));
+        // En lecture : ce qu'on voit en haut, ou le titre visé tant qu'il
+        // est à l'écran.
+        b.msg(Message::Affichage(Affichage::Lecture));
+        b.msg(Message::GesteApercu(G::Vus(0, 1)));
+        assert_eq!(b.app.titre_courant(), None);
+        b.msg(Message::GesteApercu(G::Vus(1, 4)));
+        assert_eq!(b.app.titre_courant(), Some(1));
+        b.msg(Message::GesteApercu(G::Vus(1, 2)));
+        assert_eq!(b.app.titre_courant(), Some(0));
+        // Un plan périmé ne fait rien tomber.
+        b.msg(Message::Titre(9));
+        // Un autre document oublie tout.
+        b.msg(Message::GesteApercu(G::Choix(Some("a".into()))));
+        let g = b.fichier("Notes/y.md", "y");
+        b.ouvrir(&g);
+        assert_eq!((b.app.titre_courant(), &b.app.choix_apercu), (None, &None));
+    }
+
+    #[test]
+    fn echap_rend_la_selection_de_l_apercu() {
+        use crate::ui::selection::Geste as G;
+        let mut b = Banc::new();
+        b.app.recherche = Some(Recherche::default());
+        b.msg(Message::GesteApercu(G::Choix(Some("a".into()))));
+        b.msg(Message::Echap);
+        assert!(b.app.choix_apercu.is_none() && b.app.recherche.is_some());
+        b.msg(Message::Echap);
+        assert!(b.app.recherche.is_none());
+    }
+
+    #[test]
+    fn apercu_par_blocs() {
+        let mut a = Apercu::default();
+        a.lire("[l][r]\n\nb\n\n[r]: https://x.org\n");
+        assert_eq!((a.blocs.len(), a.doc.blocs.len()), (2, 2));
+        // Le lien trouve sa définition, écrite dans un autre bloc.
+        let markdown::Item::Paragraph(p) = &a.blocs[0].items()[0] else {
+            panic!("{:?}", a.blocs[0].items());
+        };
+        let style = markdown::Style::from_palette(iced::theme::Palette::DARK);
+        assert_eq!(p.spans(style)[0].link.as_deref(), Some("https://x.org"));
+        assert_eq!(a.blocs[0].items().len(), 1);
+        let v = a.version;
+        a.lire("[l][r]\n\nb\n\n[r]: https://x.org\n");
+        assert_eq!(a.version, v);
+        a.lire("");
+        assert!(a.blocs.is_empty() && a.version != v);
     }
 
     #[test]

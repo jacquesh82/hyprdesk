@@ -1980,6 +1980,7 @@ dependencies = [
  "iced_graphics",
  "libc",
  "memchr",
+ "pulldown-cmark",
  "serde",
  "serde_json",
  "tempfile",

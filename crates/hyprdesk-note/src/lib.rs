@@ -14,9 +14,11 @@
 //! - [`morceaux`] : leurs modifications, enregistrées en flux (MLG-712) ;
 //! - [`colonne`] : sélection verticale (MLG-731) ;
 //! - [`chemin`] : chemin JSON ou XPath sous le curseur (MLG-729) ;
-//! - [`format`] : format automatique JSON et XML (MLG-730).
+//! - [`format`] : format automatique JSON et XML (MLG-730) ;
+//! - [`blocs`] : blocs, sections et plan d'un Markdown (MLG-741, MLG-742).
 
 pub mod annuler;
+pub mod blocs;
 pub mod chemin;
 pub mod colonne;
 pub mod depot;

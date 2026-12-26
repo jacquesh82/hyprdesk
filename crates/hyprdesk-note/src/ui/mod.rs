@@ -1,9 +1,11 @@
 //! Vues de HyprNote : la liste des notes, l'éditeur, l'aperçu.
 
+pub mod apercu;
 pub mod editeur;
 pub mod fichiers;
 pub mod lecture;
 pub mod panneau;
+pub mod selection;
 pub mod style;
 
 use std::time::SystemTime;
@@ -12,14 +14,14 @@ use editeur::{Action, Binding, Edit};
 use hyprdesk_note::depot::{self, Erreur};
 use hyprdesk_note::texte::Prefixe;
 use iced::widget::{
-    Space, button, column, container, markdown, mouse_area, opaque, pin, responsive, row, rule,
-    scrollable, stack, text, text_input,
+    Space, button, column, container, mouse_area, opaque, pin, responsive, row, rule, scrollable,
+    stack, text, text_input,
 };
-use iced::{Alignment, Element, Fill, Font, Length, Padding, font, keyboard};
+use iced::{Alignment, Element, Fill, Font, Length, Padding, keyboard};
 
 use crate::app::{
-    App, CHAMP_NOTE, CHAMP_NOTES, Chemin, Commande, Conflit, EDITEUR, Message, Reponse, Sens,
-    Suite, chemin_de, formatable,
+    App, CHAMP_NOTE, CHAMP_NOTES, Chemin, Commande, Conflit, Copie, EDITEUR, Message, Reponse,
+    Sens, Suite, chemin_de, formatable,
 };
 use crate::coloration::{self, Coloration, Reglages};
 use crate::config::Affichage;
@@ -62,26 +64,32 @@ pub fn vue(app: &App) -> Element<'_, Message> {
             background: Some(fond.into()),
             ..Default::default()
         });
-    let page: Element<'_, Message> = match &app.dialogue {
-        Some(_) => stack![page, opaque(dialogue(app))].into(),
-        None => page.into(),
-    };
-    match app.menu_editeur {
-        Some(p) if app.dialogue.is_none() => stack![page, calque_menu(app, p)].into(),
-        _ => page,
+    // Toujours une pile : changer de racine ferait oublier à iced l'état de
+    // la page (défilement et sélection de l'aperçu).
+    let mut pile = stack![page];
+    if app.dialogue.is_some() {
+        pile = pile.push(opaque(dialogue(app)));
+    } else if let Some(p) = app.menu_editeur {
+        pile = pile.push(calque_menu(p, || menu_editeur(app)));
+    } else if let Some((p, bloc)) = app.menu_apercu() {
+        pile = pile.push(calque_menu(p, move || apercu::menu(app, bloc)));
     }
+    pile.into()
 }
 
 // ---- Menu contextuel de l'éditeur (MLG-728 à MLG-731) ----
 
-const LARGEUR_MENU: f32 = 270.0;
+const LARGEUR_MENU: f32 = 290.0;
 
 /// Le menu au point du clic droit, gardé dans la fenêtre ; un clic
 /// ailleurs le ferme.
-fn calque_menu(app: &App, p: iced::Point) -> Element<'_, Message> {
+fn calque_menu<'a>(
+    p: iced::Point,
+    menu: impl Fn() -> (Element<'a, Message>, f32) + 'a,
+) -> Element<'a, Message> {
     let fermer = Message::Commande(Commande::FermerMenu);
     responsive(move |taille| {
-        let (carte, hauteur) = menu_editeur(app);
+        let (carte, hauteur) = menu();
         let x = p.x.min(taille.width - LARGEUR_MENU - 4.0).max(4.0);
         let y = if p.y + hauteur > taille.height - 4.0 {
             (p.y - hauteur).max(4.0)
@@ -99,21 +107,34 @@ fn calque_menu(app: &App, p: iced::Point) -> Element<'_, Message> {
     .into()
 }
 
-/// Le menu et sa hauteur (pour l'ouvrir vers le haut près du bas).
-fn menu_editeur(app: &App) -> (Element<'_, Message>, f32) {
-    let d = &app.design;
-    let cmd = Message::Commande;
-    let mut hauteur = 10.0;
-    let mut c = column![].spacing(1);
-    let mut entree = |c: iced::widget::Column<'static, Message>,
-                      nom: &str,
-                      raccourci: &'static str,
-                      m: Option<Message>| {
-        hauteur += 27.0;
-        c.push(
+/// Un menu en construction, et sa hauteur (pour l'ouvrir vers le haut près
+/// du bas).
+pub(crate) struct Carte<'a> {
+    design: &'a Design,
+    lignes: Vec<Element<'a, Message>>,
+    hauteur: f32,
+}
+
+impl<'a> Carte<'a> {
+    pub(crate) fn new(design: &'a Design) -> Self {
+        Self {
+            design,
+            lignes: Vec::new(),
+            hauteur: 10.0,
+        }
+    }
+
+    fn pousser(&mut self, e: impl Into<Element<'a, Message>>) {
+        self.lignes.push(e.into());
+    }
+
+    pub(crate) fn entree(&mut self, nom: &'a str, raccourci: &'a str, m: Option<Message>) {
+        self.hauteur += 27.0;
+        let d = self.design;
+        self.pousser(
             button(
                 row![
-                    text(nom.to_owned()).size(13).wrapping(text::Wrapping::None),
+                    text(nom).size(13).wrapping(text::Wrapping::None),
                     Space::new().width(Fill),
                     text(raccourci).size(12).color(d.discret),
                 ]
@@ -124,34 +145,67 @@ fn menu_editeur(app: &App) -> (Element<'_, Message>, f32) {
             .padding([4, 10])
             .style(d.element(false))
             .on_press_maybe(m),
-        )
-    };
-    let trait_ = |c: iced::widget::Column<'static, Message>| {
-        c.push(container(rule::horizontal(1)).padding([3, 6]))
-    };
+        );
+    }
+
+    pub(crate) fn trait_(&mut self) {
+        self.hauteur += 8.0;
+        self.pousser(container(rule::horizontal(1)).padding([3, 6]));
+    }
+
+    /// Une remarque, sans geste.
+    fn note(&mut self, s: &'a str) {
+        self.hauteur += 20.0;
+        let encre = self.design.discret;
+        self.pousser(container(text(s).size(11).color(encre)).padding([2, 10]));
+    }
+
+    pub(crate) fn finir(self) -> (Element<'a, Message>, f32) {
+        let carte = container(column(self.lignes).spacing(1))
+            .padding(4)
+            .width(LARGEUR_MENU)
+            .style(self.design.carte());
+        (carte.into(), self.hauteur)
+    }
+}
+
+fn menu_editeur(app: &App) -> (Element<'_, Message>, f32) {
+    let cmd = Message::Commande;
+    let mut m = Carte::new(&app.design);
     let sel = app.selection_non_vide();
-    c = entree(
-        c,
+    m.entree(
         t("Annuler"),
         "Ctrl+Z",
         app.historique.peut_annuler().then_some(Message::Annuler),
     );
-    c = entree(
-        c,
+    m.entree(
         t("Rétablir"),
         "Ctrl+Maj+Z",
         app.historique.peut_retablir().then_some(Message::Retablir),
     );
-    c = trait_(c);
+    m.trait_();
     // « Couper » veut déjà dire « éteindre » (panneau des plugins) dans la
     // table des traductions : le libellé de l'édition se donne ici.
     let couper = if fr() { "Couper" } else { "Cut" };
-    c = entree(c, couper, "Ctrl+X", sel.then(|| cmd(Commande::Couper)));
-    c = entree(c, t("Copier"), "Ctrl+C", sel.then(|| cmd(Commande::Copier)));
-    c = entree(c, t("Coller"), "Ctrl+V", Some(cmd(Commande::Coller)));
-    c = trait_(c);
-    c = entree(
-        c,
+    m.entree(couper, "Ctrl+X", sel.then(|| cmd(Commande::Couper)));
+    m.entree(t("Copier"), "Ctrl+C", sel.then(|| cmd(Commande::Copier)));
+    m.entree(t("Coller"), "Ctrl+V", Some(cmd(Commande::Coller)));
+    m.trait_();
+    // Sans rien sélectionner (MLG-741).
+    let partie = |c| Some(cmd(Commande::CopierPartie(c)));
+    if app.a_des_blocs() {
+        m.entree(t("Copier le bloc"), "", partie(Copie::Bloc(None)));
+    }
+    if app.note.markdown {
+        m.entree(t("Copier la section"), "", partie(Copie::Section(None)));
+    }
+    m.entree(
+        t("Copier tout le document"),
+        "Ctrl+Maj+C",
+        partie(Copie::Document),
+    );
+    m.trait_();
+    m.entree(
         t("Tout sélectionner"),
         "Ctrl+A",
         Some(cmd(Commande::ToutSelectionner)),
@@ -159,52 +213,26 @@ fn menu_editeur(app: &App) -> (Element<'_, Message>, f32) {
     let l = app.langage();
     let chemin = chemin_de(l);
     if chemin.is_some() || formatable(l) {
-        c = trait_(c);
+        m.trait_();
     }
-    match chemin {
-        Some(Chemin::Json) => {
-            c = entree(
-                c,
-                t("Copier le chemin JSON"),
-                "",
-                Some(cmd(Commande::CopierChemin)),
-            );
-        }
-        Some(Chemin::Xpath) => {
-            c = entree(
-                c,
-                t("Copier le XPath"),
-                "",
-                Some(cmd(Commande::CopierChemin)),
-            );
-        }
-        None => {}
+    if let Some(c) = chemin {
+        let nom = match c {
+            Chemin::Json => t("Copier le chemin JSON"),
+            Chemin::Xpath => t("Copier le XPath"),
+        };
+        m.entree(nom, "", Some(cmd(Commande::CopierChemin)));
     }
     if formatable(l) {
-        c = entree(
-            c,
+        m.entree(
             t("Format automatique"),
             "Ctrl+Maj+I",
             Some(cmd(Commande::Reformater)),
         );
     }
     // La sélection verticale n'a pas d'entrée : son geste se dit ici.
-    c = trait_(c);
-    c = c.push(
-        container(
-            text(t("Sélection verticale : Alt + glisser"))
-                .size(11)
-                .color(d.discret),
-        )
-        .padding([2, 10]),
-    );
-    hauteur += 30.0;
-    let carte = container(c)
-        .padding(4)
-        .width(LARGEUR_MENU)
-        .style(d.carte())
-        .into();
-    (carte, hauteur)
+    m.trait_();
+    m.note(t("Sélection verticale : Alt + glisser"));
+    m.finir()
 }
 
 pub(crate) fn petit<'a>(
@@ -258,26 +286,34 @@ fn onglets(app: &App) -> Element<'_, Message> {
 
 fn volet(app: &App, largeur: f32) -> Element<'_, Message> {
     let d = &app.design;
-    // L'explorateur (plugin intégré, MLG-720) partage le volet : deux
-    // onglets, Notes et Fichiers.
-    let bascule = app.config.explorateur.then(|| {
-        use crate::config::Vue;
-        let onglet = |nom, v| {
-            let m = Message::Fichiers(crate::app::Geste::Vue(v));
-            petit(d, nom, app.config.vue == v, Some(m))
-        };
-        row![
-            onglet(t("Notes"), Vue::Notes),
-            onglet(t("Fichiers"), Vue::Fichiers),
-            onglet(t("Recherche"), Vue::Recherche),
-        ]
-        .spacing(2)
-        .wrap()
-    });
+    // Notes et Plan (MLG-742) toujours ; l'explorateur (plugin intégré,
+    // MLG-720) y ajoute Fichiers et Recherche.
+    use crate::config::Vue;
+    let explorateur = app.config.explorateur;
+    let vue = match app.config.vue {
+        Vue::Fichiers | Vue::Recherche if !explorateur => Vue::Notes,
+        v => v,
+    };
+    // Serrés : les quatre tiennent sur un rang.
+    let onglet = |nom, v| {
+        button(text(nom).size(13).wrapping(text::Wrapping::None))
+            .padding([4, 5])
+            .style(d.element(vue == v))
+            .on_press(Message::Fichiers(crate::app::Geste::Vue(v)))
+    };
+    let mut bascule = row![onglet(t("Notes"), Vue::Notes), onglet(t("Plan"), Vue::Plan)];
+    if explorateur {
+        bascule = bascule
+            .push(onglet(t("Fichiers"), Vue::Fichiers))
+            .push(onglet(t("Recherche"), Vue::Recherche));
+    }
+    let bascule = bascule.wrap();
     let explorateur = if app.voit_fichiers() {
         Some(fichiers::fichiers(app))
     } else if app.voit_recherche() {
         Some(fichiers::recherche(app))
+    } else if app.voit_plan() {
+        Some(apercu::plan(app))
     } else {
         None
     };
@@ -289,19 +325,7 @@ fn volet(app: &App, largeur: f32) -> Element<'_, Message> {
             .style(d.carte())
             .into();
     }
-    let titre: Element<'_, Message> = if bascule.is_some() {
-        Space::new().width(0).into()
-    } else {
-        text(t("Notes"))
-            .size(15)
-            .font(Font {
-                weight: font::Weight::Bold,
-                ..MINDLOG
-            })
-            .into()
-    };
     let tete = row![
-        titre,
         Space::new().width(Fill),
         button(text(t("Onglet")).size(13))
             .padding([4, 8])
@@ -480,14 +504,14 @@ fn note(app: &App, largeur: f32) -> Element<'_, Message> {
     }
     let corps: Element<'_, Message> = match affichage {
         Affichage::Edition => feuille(d, editeur(app)),
-        Affichage::Lecture => feuille(d, apercu(app)),
+        Affichage::Lecture => feuille(d, apercu::apercu(app)),
         // Côte à côte si la place le permet, sinon l'un sous l'autre.
         Affichage::Double if place > 560.0 => {
-            row![feuille(d, editeur(app)), feuille(d, apercu(app))]
+            row![feuille(d, editeur(app)), feuille(d, apercu::apercu(app))]
                 .spacing(10)
                 .into()
         }
-        Affichage::Double => column![feuille(d, editeur(app)), feuille(d, apercu(app))]
+        Affichage::Double => column![feuille(d, editeur(app)), feuille(d, apercu::apercu(app))]
             .spacing(10)
             .into(),
     };
@@ -533,6 +557,16 @@ fn tete(app: &App, large: bool) -> Element<'_, Message> {
             let choisi = app.config.affichage == a;
             boutons = boutons.push(petit(d, nom, choisi, Some(Message::Affichage(a))));
         }
+    }
+    // Un gros fichier ne tient pas en mémoire : rien à copier d'un coup.
+    if app.lecture.is_none() {
+        let tout = Commande::CopierPartie(Copie::Document);
+        boutons = boutons.push(petit(
+            d,
+            t("Copier tout"),
+            false,
+            Some(Message::Commande(tout)),
+        ));
     }
     boutons = boutons.push(petit(d, t("Corbeille"), false, Some(Message::Corbeille)));
     // Panneaux des plugins (LYRA…), sinon la liste des plugins.
@@ -677,6 +711,8 @@ fn touche(k: editeur::KeyPress) -> Option<Binding<Message>> {
             // Presse-papiers par l'application : la sélection verticale
             // aussi (MLG-728, MLG-731).
             (Some('c'), false) => cmd(Commande::Copier),
+            // Tout le document : le raccourci de la fenêtre (MLG-741).
+            (Some('c'), true) => return None,
             (Some('x'), false) => cmd(Commande::Couper),
             (Some('v'), false) => cmd(Commande::Coller),
             (Some('i'), true) => cmd(Commande::Reformater),
@@ -703,23 +739,6 @@ fn touche(k: editeur::KeyPress) -> Option<Binding<Message>> {
         keyboard::Key::Named(Named::Escape) => None,
         _ => Binding::from_key_press(k),
     }
-}
-
-fn apercu(app: &App) -> Element<'_, Message> {
-    let theme = app.design.theme();
-    let mut style = markdown::Style::from_palette(theme.palette());
-    style.font = MINDLOG;
-    style.inline_code_color = app.design.succes;
-    style.code_block_font = Font::MONOSPACE;
-    let mut reglages = markdown::Settings::with_text_size(app.config.taille, style);
-    reglages.code_size = (app.config.taille * 0.9).into();
-    scrollable(
-        container(markdown::view(app.apercu.items(), reglages).map(Message::Lien))
-            .padding([12, 18])
-            .width(Fill),
-    )
-    .height(Fill)
-    .into()
 }
 
 fn barre_recherche(app: &App) -> Element<'_, Message> {

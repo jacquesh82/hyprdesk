@@ -11,6 +11,12 @@ database, no account, no format of its own.
 - **Markdown or plain text**: one click turns a note from `.md` to `.txt` and
   back. Markdown gets colors as you type, a toolbar, lists that continue on
   Enter, and a preview (tables, checkboxes, code) alone or side by side.
+- **Select and copy, even while reading**: drag across the preview to select
+  its text, over headings, lists, tables and code. Hover a block to copy it, or
+  a heading to copy its whole section, as Markdown; “Copy all” takes the
+  document.
+- **Outline**: the headings of the note in the side pane. Click one to go
+  there; the section you are in stays marked.
 - **Find anything**: search every note at once, without caring about case or
   accents (`ete` finds `Été`), or inside the open note.
 - **Nothing lost**: files are replaced atomically. If a note changed on disk
@@ -64,6 +70,15 @@ hyprnote --folder ~/Work     # another notes folder, in its own window
 hyprnote --new-window        # one more window, on a new note
 ```
 
+The **Outline** tab lists the headings of a Markdown note, in the editor and
+in the preview alike.
+
+In the preview, double-click selects a word, triple-click a paragraph, and
+`Shift`-click extends the selection. What you select is copied as it reads;
+copying a block, a section or the document gives the Markdown source, and a
+code block gives its code alone. The same choices are in the right-click menu,
+in the editor too.
+
 The notes pane has a **Files** tab: a folder tree with HyprFiles' icons.
 Click a file to open it in a tab; right-click to create, rename, move to the
 trash or show it in HyprFiles. Drag files out to other applications, or drop
@@ -90,6 +105,7 @@ editing it twice.
 | `Ctrl + Shift + H` | Search the files |
 | `Alt + ←` / `Alt + →` / `Alt + ↑` | Explorer: back / forward / parent folder |
 | `Ctrl + S` | Save now |
+| `Ctrl + Shift + C` | Copy the whole document |
 | `Ctrl + F` / `Ctrl + Shift + F` | Find in the note / in every note |
 | `Ctrl + Z` / `Ctrl + Shift + Z` | Undo / redo |
 | `Ctrl + B`, `I`, `E`, `K` | Bold, italic, code, link |
