@@ -1,0 +1,15 @@
+[package]
+name = "hyprdesk-selection"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "GPL-3.0-or-later"
+description = "Texte et Markdown sélectionnables pour iced : l'aperçu de HyprNote et la conversation avec LYRA"
+publish = false
+
+[lib]
+doctest = false
+
+[dependencies]
+iced = { version = "0.14", default-features = false, features = ["advanced", "markdown"] }
+iced_core = "0.14"

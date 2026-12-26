@@ -1,10 +1,16 @@
-//! Sélection dans l'aperçu Markdown (NOTE.28, MLG-740).
+//! Sélection à la souris dans du texte mis en forme : l'aperçu Markdown de
+//! HyprNote (NOTE.28, MLG-740) et la conversation avec LYRA.
 //!
 //! iced dessine un texte mis en forme mais ne sait pas y sélectionner. Deux
 //! widgets ici : [`Texte`], le `rich_text` d'iced qui montre en plus une
-//! étendue choisie, et [`Zone`], autour de tout l'aperçu, qui tient la
+//! étendue choisie, et [`Zone`], autour de tout le contenu, qui tient la
 //! sélection d'un texte à l'autre. La zone atteint les textes par une
 //! opération de widgets : leur ordre de parcours est celui de la lecture.
+//! [`Blocs`] dessine les blocs Markdown avec ces textes.
+
+mod blocs;
+
+pub use blocs::{Appui, Blocs};
 
 use std::any::Any;
 use std::sync::Arc;
@@ -18,7 +24,7 @@ use iced_core::widget::text::{Alignment, Shaping, Style};
 use iced_core::widget::{self, Tree, Widget, tree};
 use iced_core::{
     Clipboard, Color, Element, Event, Font, Layout, Length, Pixels, Point, Rectangle, Shell, Size,
-    Vector, alignment, keyboard, layout, mouse, renderer, window,
+    Vector, alignment, clipboard, keyboard, layout, mouse, renderer, window,
 };
 
 type Paragraphe = <Renderer as text::Renderer>::Paragraph;
@@ -563,6 +569,7 @@ pub struct Zone<'a, Message> {
     blocs: Vec<usize>,
     version: u64,
     ordre: (u64, Ordre),
+    copie_directe: bool,
     dire: Box<dyn Fn(Geste) -> Message + 'a>,
 }
 
@@ -631,8 +638,16 @@ impl<'a, Message> Zone<'a, Message> {
             blocs,
             version,
             ordre,
+            copie_directe: false,
             dire: Box::new(dire),
         }
+    }
+
+    /// Ctrl+C écrit lui-même le texte choisi au presse-papiers, comme un
+    /// champ de saisie, au lieu de le demander par [`Geste::Copier`].
+    pub fn copie_directe(mut self) -> Self {
+        self.copie_directe = true;
+        self
     }
 
     fn parcourir(
@@ -1030,6 +1045,12 @@ impl<Message> Widget<Message, Theme, Renderer> for Zone<'_, Message> {
                     return;
                 }
                 match key.to_latin(*physical_key) {
+                    Some('c') if self.copie_directe => {
+                        if let Some(t) = self.texte_choisi(tree, layout, renderer) {
+                            clipboard.write(clipboard::Kind::Standard, t);
+                            shell.capture_event();
+                        }
+                    }
                     Some('c') => {
                         shell.publish((self.dire)(Geste::Copier));
                         shell.capture_event();

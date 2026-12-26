@@ -10,6 +10,13 @@ and this project adheres to
 
 ### Added
 
+- **LYRA: select and copy in the conversation** — the text of the drawer can now
+  be selected with the mouse, from one message to the next: replies, your own
+  messages, code, commands to confirm and errors (double-click for a word,
+  triple-click for a paragraph, Shift-click to extend; the view scrolls when
+  you drag past its edge). Copy with Ctrl + C, a right click, or **Copy
+  selection** above the input. A reply being written keeps the selection. This
+  replaces the **Select** button, which turned one reply into plain text.
 - **HyprFiles: a menu on the volumes of the side bar** — right-click a disk to
   see how full it is, open, mount or unmount it, see what takes up space in
   HyprDisk, format it or manage its partitions (MLG-787).

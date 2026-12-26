@@ -152,6 +152,8 @@ struct Find {
     next_clip: Option<Rectangle>,
     index: usize,
     hit: Option<usize>,
+    /// Le champ trouvé se lit sans s'écrire (conversation avec LYRA).
+    read_only: bool,
 }
 
 impl Find {
@@ -164,6 +166,7 @@ impl Find {
             next_clip: None,
             index: 0,
             hit: None,
+            read_only: false,
         }
     }
 }
@@ -197,13 +200,14 @@ impl Operation for Find {
 
     fn focusable(
         &mut self,
-        _id: Option<&iced::advanced::widget::Id>,
+        id: Option<&iced::advanced::widget::Id>,
         bounds: Rectangle,
         _state: &mut dyn operation::Focusable,
     ) {
         let shown = bounds - self.offset;
         if shown.contains(self.at) && self.clip.is_none_or(|c| c.contains(self.at)) {
             self.hit = Some(self.index);
+            self.read_only = id.is_some_and(|i| *i == super::chat::CHAT_THREAD.into());
         }
         self.index += 1;
     }
@@ -382,7 +386,7 @@ impl Widget<Msg, iced::Theme, iced::Renderer> for Zone<'_> {
                     shell,
                     viewport,
                 );
-                shell.publish(Msg::EditMenu(self.surface, probe.written));
+                shell.publish(Msg::EditMenu(self.surface, probe.written, !find.read_only));
                 shell.request_redraw();
                 shell.capture_event();
                 return;
@@ -525,5 +529,10 @@ mod tests {
         // Hors de la zone défilante, le décalage ne s'applique plus.
         find.focusable(None, field(100.0), &mut Dummy);
         assert_eq!(find.hit, Some(3));
+        assert!(!find.read_only);
+        // La conversation avec LYRA se copie, sans Couper ni Coller.
+        let thread = super::super::chat::CHAT_THREAD.into();
+        find.focusable(Some(&thread), field(100.0), &mut Dummy);
+        assert!(find.hit == Some(4) && find.read_only);
     }
 }

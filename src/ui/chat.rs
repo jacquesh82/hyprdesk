@@ -23,6 +23,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use super::{App, Msg, color};
 use crate::chat::{ClientMsg, ServerMsg};
+use hyprdesk_selection::{Appui, Blocs, Geste, Texte, Zone};
 
 /// Espace de noms de la surface du tiroir de l'assistant.
 pub const CHAT_NAMESPACE: &str = "hyprdesk-assistant";
@@ -84,8 +85,6 @@ pub struct Conversation {
     pub ended: Option<String>,
     /// Images collées, envoyées avec le prochain message.
     pub attachments: Vec<std::path::PathBuf>,
-    /// Réponse affichée en texte sélectionnable (n° d'entrée, contenu).
-    pub selecting: Option<(usize, iced::widget::text_editor::Content)>,
     /// Groupes d'étapes techniques dépliés (n° de leur première entrée).
     pub expanded: std::collections::HashSet<usize>,
     /// Du nouveau pendant qu'on regardait une autre conversation.
@@ -113,7 +112,6 @@ impl Conversation {
             ready: false,
             ended: None,
             attachments: Vec::new(),
-            selecting: None,
             expanded: Default::default(),
             unread: false,
             next_id: 0,
@@ -153,6 +151,8 @@ pub struct ChatPanel {
     pub convs: Vec<Conversation>,
     /// Conversation affichée (indice dans `convs`).
     pub active: usize,
+    /// Texte choisi à la souris dans la conversation affichée.
+    pub selected: Option<String>,
 }
 
 impl ChatPanel {
@@ -166,6 +166,7 @@ impl ChatPanel {
                 crate::tr!("Conversation {n}", n = 1),
             )],
             active: 0,
+            selected: None,
         }
     }
 
@@ -243,10 +244,10 @@ pub enum ChatMsg {
     Close,
     /// Copie un texte (réponse, bloc de code, message).
     Copy(String),
-    /// Bascule une réponse en texte sélectionnable (ou la rend).
-    Select(usize),
-    /// Action dans le texte sélectionnable (sélection, pas d'édition).
-    EditorAction(iced::widget::text_editor::Action),
+    /// Sélection à la souris dans la conversation.
+    Geste(Geste),
+    /// Copie le texte choisi (bouton) ; Ctrl+C et le menu passent par la zone.
+    CopySelection,
     /// Colle l'image du presse-papiers (bouton).
     PasteImage,
     /// Ctrl+V dans le tiroir : image jointe, ou texte ajouté à la saisie.
@@ -402,6 +403,7 @@ impl App {
             surface: None,
             convs: Vec::new(),
             active: 0,
+            selected: None,
         });
         let i = chat.push(conv);
         if show || chat.convs.len() == 1 {
@@ -594,7 +596,46 @@ impl App {
                 |_| Msg::Noop,
             );
         }
+        // Autre fil, ou autres textes à l'écran : la zone oublie son choix.
+        if matches!(
+            msg,
+            ChatMsg::Show(_)
+                | ChatMsg::Switch(_)
+                | ChatMsg::NewConversation
+                | ChatMsg::CloseConversation(_)
+                | ChatMsg::ToggleSteps(_)
+        ) && let Some(chat) = self.chat.as_mut()
+        {
+            chat.selected = None;
+        }
         match msg {
+            ChatMsg::Geste(g) => {
+                match g {
+                    Geste::Choix(t) => {
+                        if let Some(chat) = self.chat.as_mut() {
+                            chat.selected = t;
+                        }
+                    }
+                    Geste::Lien(url) => return Task::done(Msg::Chat(ChatMsg::Link(url))),
+                    // Le fil est ancré en bas : son défilement se compte à
+                    // l'envers.
+                    Geste::Defiler(y) => {
+                        return iced::widget::operation::scroll_by(
+                            CHAT_SCROLL,
+                            iced::widget::operation::AbsoluteOffset { x: 0.0, y: -y },
+                        );
+                    }
+                    // Clic droit : le menu d'édition commun (`super::edit`).
+                    Geste::Copier | Geste::Menu(..) | Geste::Placer(_) | Geste::Vus(..) => {}
+                }
+                return Task::none();
+            }
+            ChatMsg::CopySelection => {
+                return match self.chat.as_ref().and_then(|c| c.selected.clone()) {
+                    Some(t) => copy_text(t),
+                    None => Task::none(),
+                };
+            }
             ChatMsg::Suggest(prompt) => {
                 if let Some(chat) = self.chat.as_mut() {
                     chat.cur_mut().input = prompt;
@@ -773,23 +814,6 @@ impl App {
             ChatMsg::ToggleSteps(i) => {
                 if !c.expanded.remove(&i) {
                     c.expanded.insert(i);
-                }
-            }
-            ChatMsg::Select(i) => {
-                c.selecting = match (&c.selecting, c.entries.get(i)) {
-                    (Some((j, _)), _) if *j == i => None,
-                    (_, Some(Entry::Assistant { raw, .. })) => {
-                        Some((i, iced::widget::text_editor::Content::with_text(raw)))
-                    }
-                    _ => None,
-                };
-            }
-            ChatMsg::EditorAction(a) => {
-                // Lecture seule : sélectionner, se déplacer, copier ; jamais modifier.
-                if !a.is_edit()
-                    && let Some((_, content)) = c.selecting.as_mut()
-                {
-                    content.perform(a);
                 }
             }
             ChatMsg::Input(s) => c.input = s,
@@ -1195,6 +1219,20 @@ impl App {
         // Fil de la conversation.
         let md_settings = markdown::Settings::with_text_size(13, &self.theme);
         let bubble = |content, mine| bubble(content, mine, fg, accent);
+        // Textes sélectionnables ; un numéro de bloc chacun : une ligne vide
+        // les sépare une fois copiés.
+        let mark = Color { a: 0.35, ..accent };
+        let bloc = std::cell::Cell::new(0usize);
+        let next_bloc = || bloc.replace(bloc.get() + 1);
+        let plain = |t: String, size: f32, color: Color, font: iced::Font| {
+            Texte::new(
+                std::sync::Arc::from([iced::widget::text::Span::new(t).color(color)]),
+                crate::ui::tokens::ts(size).into(),
+                next_bloc(),
+                mark,
+            )
+            .police(font)
+        };
         let mut thread = column![].spacing(14);
         if c.entries.is_empty() && c.ended.is_none() {
             let mut welcome = column![
@@ -1288,13 +1326,7 @@ impl App {
             }
             let el: Element<'_, Msg> = match e {
                 Entry::User { text: t, images } => {
-                    let mut body = column![
-                        text(t.clone())
-                            .font(self.font)
-                            .size(crate::ui::tokens::ts(13.0))
-                            .color(fg)
-                    ]
-                    .spacing(4);
+                    let mut body = column![plain(t.clone(), 13.0, fg, self.font)].spacing(4);
                     if *images > 0 {
                         body = body.push(
                             text(crate::tr!("{n} image(s) jointe(s)", n = images))
@@ -1313,18 +1345,22 @@ impl App {
                     .into()
                 }
                 Entry::Assistant { raw, md } => {
-                    let selecting = c.selecting.as_ref().filter(|(j, _)| *j == i);
-                    let content: Element<'_, Msg> = match selecting {
-                        // Texte sélectionnable : lecture seule, Ctrl+C copie la sélection.
-                        Some((_, editor)) => iced::widget::text_editor(editor)
-                            .font(self.font)
-                            .size(crate::ui::tokens::ts(13.0))
-                            .on_action(|a| Msg::Chat(ChatMsg::EditorAction(a)))
-                            .into(),
-                        None => {
-                            markdown::view_with(md.items(), md_settings, &CopyCode).map(Msg::Chat)
-                        }
-                    };
+                    // Un bloc par élément : la copie les sépare d'une ligne vide.
+                    let content = column(md.items().iter().map(|item| {
+                        let blocs = Blocs::new(next_bloc(), mark).bouton_code(
+                            crate::i18n::tr("Copier le code"),
+                            crate::ui::tokens::ts(11.0),
+                        );
+                        let vue: Element<'_, Appui> =
+                            markdown::view_with([item], md_settings, &blocs);
+                        vue.map(|a| {
+                            Msg::Chat(match a {
+                                Appui::Lien(url) => ChatMsg::Link(url),
+                                Appui::Copier(code) => ChatMsg::Copy(code),
+                            })
+                        })
+                    }))
+                    .spacing(md_settings.spacing);
                     column![
                         row![
                             iced::widget::image(appearance::portrait())
@@ -1339,19 +1375,8 @@ impl App {
                         ]
                         .spacing(8)
                         .align_y(Alignment::Center),
-                        bubble(content, false),
-                        row![
-                            action("Copier", ChatMsg::Copy(raw.clone())),
-                            action(
-                                if selecting.is_some() {
-                                    "Terminer la sélection"
-                                } else {
-                                    "Sélectionner"
-                                },
-                                ChatMsg::Select(i)
-                            ),
-                        ]
-                        .spacing(4),
+                        bubble(content.into(), false),
+                        action("Copier", ChatMsg::Copy(raw.clone())),
                     ]
                     .spacing(2)
                     .into()
@@ -1372,11 +1397,7 @@ impl App {
                     if let Some(r) = result.as_deref().filter(|r| !r.is_empty()) {
                         l += &format!(" — {r}");
                     }
-                    text(l)
-                        .font(self.font)
-                        .size(crate::ui::tokens::ts(12.0))
-                        .color(dim)
-                        .into()
+                    plain(l, 12.0, dim, self.font).into()
                 }
                 Entry::Confirm {
                     id,
@@ -1387,27 +1408,24 @@ impl App {
                 } => {
                     let edge = if risk == "high" { warn } else { accent };
                     let mut card = column![
-                        text(if reason.is_empty() {
-                            "Confirmer cette action ?".to_string()
-                        } else {
-                            reason.clone()
-                        })
-                        .font(self.font)
-                        .size(crate::ui::tokens::ts(13.0))
-                        .color(fg),
-                        container(
-                            text(command.clone())
-                                .font(iced::Font::MONOSPACE)
-                                .size(crate::ui::tokens::ts(12.0))
-                                .color(fg)
-                        )
-                        .padding([6, 10])
-                        .width(Length::Fill)
-                        .style(move |_| container::Style {
-                            background: Some(Color { a: 0.08, ..fg }.into()),
-                            border: Border::default().rounded(8),
-                            ..Default::default()
-                        }),
+                        plain(
+                            if reason.is_empty() {
+                                "Confirmer cette action ?".to_string()
+                            } else {
+                                reason.clone()
+                            },
+                            13.0,
+                            fg,
+                            self.font
+                        ),
+                        container(plain(command.clone(), 12.0, fg, iced::Font::MONOSPACE))
+                            .padding([6, 10])
+                            .width(Length::Fill)
+                            .style(move |_| container::Style {
+                                background: Some(Color { a: 0.08, ..fg }.into()),
+                                border: Border::default().rounded(8),
+                                ..Default::default()
+                            }),
                     ]
                     .spacing(8);
                     card = card.push(match answer {
@@ -1544,21 +1562,11 @@ impl App {
                     } else {
                         column(options.iter().map(option)).spacing(6).into()
                     };
-                    column![
-                        text(prompt.clone())
-                            .font(self.font)
-                            .size(crate::ui::tokens::ts(13.0))
-                            .color(fg),
-                        pills
-                    ]
-                    .spacing(8)
-                    .into()
+                    column![plain(prompt.clone(), 13.0, fg, self.font), pills]
+                        .spacing(8)
+                        .into()
                 }
-                Entry::Error(m) => text(m.clone())
-                    .font(self.font)
-                    .size(crate::ui::tokens::ts(12.0))
-                    .color(warn)
-                    .into(),
+                Entry::Error(m) => plain(m.clone(), 12.0, warn, self.font).into(),
             };
             thread = thread.push(el);
         }
@@ -1604,17 +1612,32 @@ impl App {
                 );
         }
         if let Some(why) = &c.ended {
-            thread = thread.push(
-                text(why.clone())
-                    .font(self.font)
-                    .size(crate::ui::tokens::ts(12.0))
-                    .color(warn),
-            );
+            thread = thread.push(plain(why.clone(), 12.0, warn, self.font));
         }
+        // La sélection tient tant que ces textes restent à l'écran : une
+        // réponse qui s'allonge ne la défait pas.
+        let version = {
+            use std::hash::{Hash, Hasher};
+            let mut open: Vec<_> = c.expanded.iter().collect();
+            open.sort();
+            let mut h = std::hash::DefaultHasher::new();
+            (c.session, open).hash(&mut h);
+            h.finish()
+        };
+        let thread = Zone::new(
+            CHAT_THREAD,
+            thread,
+            Vec::new(),
+            version,
+            Default::default(),
+            |g| Msg::Chat(ChatMsg::Geste(g)),
+        )
+        .copie_directe();
         let body = scrollable(container(thread).padding(Padding {
             right: 14.0,
             ..Padding::ZERO
         }))
+        .id(CHAT_SCROLL)
         .anchor_bottom()
         .height(Length::Fill);
 
@@ -1698,6 +1721,18 @@ impl App {
             .style(button::text)
             .on_press(Msg::Chat(ChatMsg::PasteImage)),
         );
+        if chat.selected.is_some() {
+            attached = attached.push(
+                button(
+                    text(crate::i18n::tr("Copier la sélection"))
+                        .font(self.font)
+                        .size(crate::ui::tokens::ts(12.0)),
+                )
+                .padding([4, 10])
+                .style(|t, s| appearance::pill(t, s, false))
+                .on_press(Msg::Chat(ChatMsg::CopySelection)),
+            );
+        }
         let composer = container(column![attached.wrap(), composer].spacing(6))
             .padding(8)
             .width(Length::Fill)
@@ -1748,37 +1783,6 @@ impl App {
             .height(Length::Fill)
             .padding(12)
             .into()
-    }
-}
-
-/// Rendu Markdown des réponses : chaque bloc de code a son bouton « Copier ».
-struct CopyCode;
-
-impl<'a> markdown::Viewer<'a, ChatMsg> for CopyCode {
-    fn on_link_click(url: markdown::Uri) -> ChatMsg {
-        ChatMsg::Link(url)
-    }
-
-    fn code_block(
-        &self,
-        settings: markdown::Settings,
-        _language: Option<&'a str>,
-        code: &'a str,
-        lines: &'a [markdown::Text],
-    ) -> Element<'a, ChatMsg> {
-        column![
-            markdown::code_block(settings, lines, ChatMsg::Link),
-            container(
-                button(text(crate::i18n::tr("Copier le code")).size(crate::ui::tokens::ts(11.0)))
-                    .padding([1, 6])
-                    .style(button::text)
-                    .on_press(ChatMsg::Copy(code.to_string())),
-            )
-            .width(Length::Fill)
-            .align_x(Alignment::End),
-        ]
-        .spacing(2)
-        .into()
     }
 }
 
@@ -1962,6 +1966,9 @@ fn bubble(content: Element<'_, Msg>, mine: bool, fg: Color, accent: Color) -> El
 
 /// Identifiant du champ de saisie (focus à l'ouverture).
 pub const CHAT_INPUT: &str = "hyprdesk-chat-input";
+/// Zone de sélection du fil : se lit et se copie, sans saisie.
+pub const CHAT_THREAD: &str = "hyprdesk-chat-thread";
+const CHAT_SCROLL: &str = "hyprdesk-chat-scroll";
 
 #[cfg(test)]
 mod tests {
@@ -2075,12 +2082,18 @@ mod tests {
         assert!(cur(&app).sender.is_some(), "moteur gardé");
         let _ = app.open_chat(vec!["moteur".into()]);
         assert!(app.chat_shown() && cur(&app).session == s && cur(&app).entries.len() == 2);
-        // Sélection : la réponse passe en texte sélectionnable, puis revient.
-        let _ = app.chat_update(ChatMsg::Select(1));
-        assert!(cur(&app).selecting.is_some());
-        let _ = app.chat_update(ChatMsg::Select(1));
-        assert!(cur(&app).selecting.is_none());
+        // Texte choisi : tenu pendant que la réponse s'allonge, oublié en
+        // changeant de conversation.
+        let selected = |app: &App| app.chat.as_ref().unwrap().selected.clone();
+        let choix = || ChatMsg::Geste(Geste::Choix(Some("Salut".into())));
+        let _ = app.chat_update(choix());
+        let _ = app.chat_update(ChatMsg::Engine(s, ServerMsg::Delta { text: " !".into() }));
+        assert_eq!(selected(&app).as_deref(), Some("Salut"));
+        let _ = app.chat_update(ChatMsg::ToggleSteps(0));
+        assert_eq!(selected(&app), None);
+        let _ = app.chat_update(choix());
         let _ = app.chat_update(ChatMsg::NewConversation);
+        assert_eq!(selected(&app), None);
         let chat = app.chat.as_ref().unwrap();
         assert_eq!(chat.convs.len(), 2);
         assert!(cur(&app).entries.is_empty() && cur(&app).session != s);

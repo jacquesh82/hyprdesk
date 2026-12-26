@@ -89,7 +89,7 @@ pub enum Message {
     Lecture(GesteLecture),
     Edition(Action),
     /// Sélection et gestes de l'aperçu (MLG-740).
-    GesteApercu(crate::ui::selection::Geste),
+    GesteApercu(hyprdesk_selection::Geste),
     /// Un titre du plan (MLG-742), puis sa remontée en haut de l'éditeur.
     Titre(usize),
     TitreEnHaut(usize),
@@ -269,7 +269,7 @@ pub struct App {
     pub choix_apercu: Option<String>,
     menu_apercu: Option<(iced::Point, Option<usize>)>,
     /// Dernier ordre donné à l'aperçu, numéroté.
-    pub ordre_apercu: (u64, crate::ui::selection::Ordre),
+    pub ordre_apercu: (u64, hyprdesk_selection::Ordre),
     /// Blocs de l'aperçu à l'écran, et titre demandé dans le plan (MLG-742).
     vus: Option<(usize, usize)>,
     titre_vise: Option<usize>,
@@ -2020,7 +2020,7 @@ mod tests {
 
     #[test]
     fn le_plan_suit_le_curseur_et_la_lecture() {
-        use crate::ui::selection::Geste as G;
+        use hyprdesk_selection::Geste as G;
         let mut b = Banc::new();
         let f = b.fichier("Notes/x.md", "intro\n\n# Un\na\n\n## Deux\nb\n");
         b.ouvrir(&f);
@@ -2048,7 +2048,7 @@ mod tests {
 
     #[test]
     fn echap_rend_la_selection_de_l_apercu() {
-        use crate::ui::selection::Geste as G;
+        use hyprdesk_selection::Geste as G;
         let mut b = Banc::new();
         b.app.recherche = Some(Recherche::default());
         b.msg(Message::GesteApercu(G::Choix(Some("a".into()))));

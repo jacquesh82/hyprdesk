@@ -1792,6 +1792,7 @@ dependencies = [
  "hyprdesk-perfmon",
  "hyprdesk-preview",
  "hyprdesk-screensaver",
+ "hyprdesk-selection",
  "hyprdesk-theme-client",
  "hyprpanel-core",
  "hyprterm-pty",
@@ -1973,6 +1974,7 @@ version = "0.1.0"
 dependencies = [
  "hyprdesk-dnd",
  "hyprdesk-files",
+ "hyprdesk-selection",
  "hyprdesk-theme-client",
  "hyprnote-plugin",
  "iced",
@@ -2067,6 +2069,14 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "hyprdesk-selection"
+version = "0.1.0"
+dependencies = [
+ "iced",
+ "iced_core",
 ]
 
 [[package]]
