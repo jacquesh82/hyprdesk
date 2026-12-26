@@ -6284,6 +6284,8 @@
 "Les files d'attente et les travaux." = "Queues and jobs."
 "Les niveaux d'encre et les options de chaque imprimante." = "Ink levels and options of each printer."
 
+"Afficher dans le dossier, depuis une autre application : HyprFiles" = "Show in folder, from another application: HyprFiles"
+"Afficher dans le dossier, depuis une autre application : un autre gestionnaire répond" = "Show in folder, from another application: another file manager answers"
 "Coup d'œil : espace dans HyprFiles" = "Quick Look: press Space in HyprFiles"
 "Thème : HyprFiles suit la palette publiée par hyprdesk" = "Theme: HyprFiles follows the published Hyprdesk palette"
 
