@@ -245,6 +245,10 @@ impl<'a> Ui<'a> {
                 let choices = columns
                     .0
                     .iter()
+                    // Dans un seul dossier, l'emplacement n'a rien à dire.
+                    .filter(|entry| {
+                        entry.column != crate::columns::Column::Location || place.scattered()
+                    })
                     .map(|entry| {
                         (
                             Cow::Borrowed(entry.column.label()),
@@ -268,8 +272,7 @@ impl<'a> Ui<'a> {
             // (une coche sur le choix en cours).
             Menu::View => {
                 let check = |on: bool| on.then_some("✓");
-                let sorting = Sort::ALL
-                    .into_iter()
+                let sorting = Sort::choices(tab.place())
                     .map(|sort| {
                         let hint = (tab.sort == sort).then_some(if tab.descending {
                             "↓"
@@ -746,8 +749,7 @@ impl<'a> Ui<'a> {
                         ));
                     }
                 }
-                let sorting = Sort::ALL
-                    .into_iter()
+                let sorting = Sort::choices(tab.place())
                     .map(|sort| {
                         let label = match (tab.sort == sort, tab.descending) {
                             (true, true) => self.sort_label(sort, "↓"),

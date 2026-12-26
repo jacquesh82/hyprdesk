@@ -19,6 +19,10 @@ and this project adheres to
   tools installed. What erases data asks you to type the name of the volume, and
   the disk of the running system cannot be changed. UDisks2 does the work and
   asks for authentication (MLG-787).
+- **HyprFiles: a Location column** — search results, recent files and the trash
+  show the folder of each item in list view. Click its header to sort by
+  folder; a path that is too long keeps its end, the whole of it shows on
+  hover (MLG-788).
 - **Panorama: no window on its screen** — a window that opens on a Panorama
   screen, is dragged there or was already there moves to the main screen, on
   the workspace it shows, and keeps the focus. Windows the Panorama hosts

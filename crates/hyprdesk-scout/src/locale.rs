@@ -48,6 +48,7 @@ impl Lang {
             Sort::Size => self.get("Size"),
             Sort::Type => self.get("Type"),
             Sort::Modified => self.get("Modified"),
+            Sort::Location => self.get("Location"),
         }
     }
 
@@ -110,6 +111,7 @@ impl Lang {
             "PROJECTS" => "Projets",
             "Favorites" => "Favoris",
             "Locations" => "Emplacements",
+            "Location" => "Emplacement",
             "Removable devices" => "Supports amovibles",
             "Mount" => "Monter",
             "Unmount" => "Démonter",

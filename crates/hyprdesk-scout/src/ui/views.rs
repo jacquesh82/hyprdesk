@@ -315,7 +315,7 @@ impl<'a> Ui<'a> {
             self.app
                 .settings
                 .list_columns
-                .shown(slot.scroll.width - LIST_INSET)
+                .shown(slot.scroll.width - LIST_INSET, slot.place.scattered())
         };
         let details = !shown.is_empty();
         for i in range.clone() {
@@ -406,7 +406,11 @@ impl<'a> Ui<'a> {
     /// Cellule d'une colonne de détail : l'écart qui la précède compris,
     /// pour tomber sous son en-tête (poignée, puis titre).
     fn cell(self, entry: &'a Entry, column: Column, width: f32) -> El<'a> {
+        if column == Column::Location {
+            return self.location_cell(entry, width);
+        }
         let value: Cow<'a, str> = match column {
+            Column::Location => unreachable!("drawn by location_cell"),
             Column::Size if entry.is_dir() => "—".into(),
             Column::Size => byte_size(entry.size).into(),
             Column::Type => self.lang.kind(entry.kind).into(),
@@ -415,6 +419,29 @@ impl<'a> Ui<'a> {
             Column::Owner => crate::columns::owner(entry.uid).into(),
         };
         container(self.caption(value).wrapping(text::Wrapping::None))
+            .padding(iced::Padding {
+                left: ListColumns::GAP + TITLE_INSET,
+                ..iced::Padding::ZERO
+            })
+            .width(ListColumns::GAP + width)
+            .clip(true)
+            .into()
+    }
+
+    /// Le dossier de l'élément : trop long, il perd son début, car c'est la
+    /// fin qui distingue deux résultats ; en entier dans l'infobulle.
+    fn location_cell(self, entry: &'a Entry, width: f32) -> El<'a> {
+        let folder = crate::columns::location(entry, &self.app.roots.home);
+        let label = Element::new(
+            Filename::new(
+                folder.clone(),
+                self.design.typography.body,
+                self.design.typography.caption_size,
+                self.design.muted,
+            )
+            .keep_end(),
+        );
+        container(self.full_text(label, folder))
             .padding(iced::Padding {
                 left: ListColumns::GAP + TITLE_INSET,
                 ..iced::Padding::ZERO
@@ -468,15 +495,21 @@ impl<'a> Ui<'a> {
     }
 
     pub(super) fn ellipsized(self, label: impl Into<Cow<'a, str>>, hint: &'a str) -> El<'a> {
+        let label = Element::new(Filename::new(
+            label,
+            self.design.typography.body,
+            self.size(),
+            self.design.ink,
+        ));
+        self.full_text(label, hint)
+    }
+
+    /// Le texte entier dans une infobulle, pour un texte qui se coupe.
+    fn full_text(self, label: El<'a>, hint: impl Into<Cow<'a, str>>) -> El<'a> {
         tooltip(
-            Element::new(Filename::new(
-                label,
-                self.design.typography.body,
-                self.size(),
-                self.design.ink,
-            )),
+            label,
             self.panel(
-                self.body(hint).wrapping(text::Wrapping::WordOrGlyph),
+                self.body(hint.into()).wrapping(text::Wrapping::WordOrGlyph),
                 self.design.raised,
                 7.,
             )
