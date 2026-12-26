@@ -23,6 +23,7 @@ on:
       - 'crates/hyprdesk-note/**'
       - 'crates/hyprdesk-calc/**'
       - 'crates/hyprdesk-disk/**'
+      - 'crates/hyprdesk-partitions/**'
       - 'crates/hyprdesk-preview/**'
       - 'crates/hyprdesk-theme-client/**'
       - 'crates/hyprdesk-i18n/**'

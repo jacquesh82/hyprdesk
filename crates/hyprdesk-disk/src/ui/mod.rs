@@ -138,23 +138,9 @@ fn part(a: u64, total: u64) -> f32 {
 
 // --- Lieux -----------------------------------------------------------------
 
-/// Le lieu que montre la fenêtre : le volume ou le dossier le plus proche.
-fn lieu_courant(app: &App) -> Option<&Path> {
-    let chemin = match (&app.parcours, &app.vue) {
-        (Some(p), _) => &p.racine,
-        (None, Some(v)) => &v.chemin,
-        (None, None) => return None,
-    };
-    app.lieux
-        .iter()
-        .map(|l| l.chemin.as_path())
-        .filter(|l| chemin.starts_with(l))
-        .max_by_key(|l| l.as_os_str().len())
-}
-
 fn lieux(app: &App) -> El<'_> {
     let d = &app.design;
-    let courant = lieu_courant(app);
+    let courant = app.lieu_courant();
     let liste = column(
         app.lieux
             .iter()
@@ -166,6 +152,7 @@ fn lieux(app: &App) -> El<'_> {
             container(text(NOM).size(18).font(GRAS)).padding([4, 10]),
             scrollable(liste).height(Fill),
             geste(d, tr("Choisir un dossier…"), Some(Message::Choisir)),
+            partitions(app),
         ]
         .spacing(10),
     )
@@ -202,9 +189,22 @@ fn lieu<'a>(d: &Design, l: &'a Lieu, choisi: bool) -> El<'a> {
         .into()
 }
 
+/// L'entrée du panneau des partitions.
+fn partitions(app: &App) -> El<'_> {
+    button(
+        text(tr("Partitions et formatage…"))
+            .size(12)
+            .wrapping(Wrapping::None),
+    )
+    .padding([5, 10])
+    .style(app.design.element(app.partitions.is_some()))
+    .on_press(Message::Partitions)
+    .into()
+}
+
 fn lieux_en_ligne(app: &App) -> El<'_> {
     let d = &app.design;
-    let courant = lieu_courant(app);
+    let courant = app.lieu_courant();
     row(app.lieux.iter().map(|l| {
         button(text(l.nom.as_str()).size(12))
             .padding([5, 10])
@@ -213,6 +213,7 @@ fn lieux_en_ligne(app: &App) -> El<'_> {
             .into()
     }))
     .push(geste(d, tr("Choisir un dossier…"), Some(Message::Choisir)))
+    .push(partitions(app))
     .spacing(6)
     .wrap()
     .into()
@@ -222,6 +223,31 @@ fn lieux_en_ligne(app: &App) -> El<'_> {
 
 fn page(app: &App, largeur: f32) -> El<'_> {
     let d = &app.design;
+    if let Some(p) = &app.partitions {
+        let entete = row![
+            text(tr("Partitions et formatage"))
+                .size(18)
+                .font(GRAS)
+                .width(Fill),
+            geste(
+                d,
+                tr("Retour à l'analyse"),
+                (!p.occupe()).then_some(Message::Partitions)
+            ),
+        ]
+        .align_y(Alignment::Center);
+        let corps = container(p.vue(d.partitions()).map(Message::Panneau))
+            .padding(16)
+            .width(Fill)
+            .style(d.carte());
+        return column![
+            entete,
+            scrollable(container(corps).padding(iced::Padding::ZERO.right(12))).height(Fill)
+        ]
+        .spacing(12)
+        .width(Fill)
+        .into();
+    }
     let mut tete = column![
         row![
             text_input(tr("Dossier à analyser"), &app.saisie)

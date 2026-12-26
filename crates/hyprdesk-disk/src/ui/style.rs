@@ -66,6 +66,24 @@ impl Design {
         )
     }
 
+    /// Les mêmes couleurs pour le panneau des partitions.
+    pub fn partitions(&self) -> hyprdesk_partitions::panneau::Style {
+        hyprdesk_partitions::panneau::Style {
+            surface: self.surface,
+            releve: self.releve,
+            encre: self.encre,
+            discret: self.discret,
+            trait_: self.trait_,
+            accent: self.accent,
+            alerte: self.alerte,
+            danger: self.danger,
+            succes: self.succes,
+            police: iced::Font::with_name("Mindlog"),
+            gras: super::GRAS,
+            taille: 14.0,
+        }
+    }
+
     /// Un volume presque plein se voit.
     pub fn niveau(&self, part: f32) -> Color {
         match part {

@@ -8,6 +8,7 @@ use hyprdesk_disk::geste;
 use hyprdesk_disk::graphe::{ANNEAUX_MAX, Forme};
 use hyprdesk_disk::lieux::{self, Lieu};
 use hyprdesk_i18n::tr;
+use hyprdesk_partitions::panneau::{self, Cible as Volume, Panneau, Suite};
 use hyprdesk_preview::dirstats::Arbre;
 use hyprdesk_theme_client::{Palette, ThemeClient};
 use iced::futures::{SinkExt, Stream};
@@ -72,6 +73,9 @@ pub enum Message {
     Jete(Cible, Result<(), String>),
     FermerNote,
     ViserChamp,
+    /// Les partitions, sur le volume montré ; ou retour à l'analyse.
+    Partitions,
+    Panneau(panneau::Message),
     Echap,
     Fermer,
 }
@@ -142,6 +146,8 @@ pub struct App {
     /// Ce qui part à la corbeille en ce moment.
     pub en_cours: Option<Cible>,
     pub note: Option<Result<String, String>>,
+    /// Le panneau des partitions, à la place de l'analyse.
+    pub partitions: Option<Panneau>,
 }
 
 impl App {
@@ -180,6 +186,7 @@ impl App {
             confirmer: None,
             en_cours: None,
             note: None,
+            partitions: None,
         }
     }
 
@@ -374,7 +381,10 @@ impl App {
                 )
                 .to_string()));
             }
-            Message::Analyser(p) => return self.montrer(p),
+            Message::Analyser(p) => {
+                self.fermer_partitions();
+                return self.montrer(p);
+            }
             Message::Rafraichir => {
                 if let (Some(a), Some(v)) = (&self.analyse, &self.vue) {
                     let (racine, vers) = (a.racine().to_path_buf(), v.chemin.clone());
@@ -508,17 +518,67 @@ impl App {
             Message::ViserChamp => {
                 return Task::batch([operation::focus(CHAMP), operation::select_all(CHAMP)]);
             }
+            Message::Partitions => {
+                if self.partitions.is_some() {
+                    self.fermer_partitions();
+                } else {
+                    let volume = self
+                        .lieu_courant()
+                        .map(|l| Volume::Montage(l.to_path_buf()));
+                    let (p, t) = Panneau::ouvrir(volume, None);
+                    self.partitions = Some(p);
+                    return t.map(Message::Panneau);
+                }
+            }
+            Message::Panneau(m) => {
+                if let Some(p) = &mut self.partitions {
+                    let (suite, t) = p.update(m);
+                    let t = t.map(Message::Panneau);
+                    return match suite {
+                        Suite::Change => Task::batch([t, relire_lieux(self.maison.clone())]),
+                        Suite::Rien => t,
+                    };
+                }
+            }
+            Message::Echap if self.partitions.is_some() => {
+                if !self.partitions.as_mut().is_some_and(Panneau::reculer) {
+                    self.fermer_partitions();
+                }
+            }
             Message::Echap => {
                 if self.confirmer.take().is_none() {
                     self.note = None;
                 }
             }
+            // Un formatage en cours se finit fenêtre ouverte.
+            Message::Fermer if self.partitions.as_ref().is_some_and(Panneau::occupe) => {}
             Message::Fermer => {
                 self.parcours = None;
                 return iced::exit();
             }
         }
         Task::none()
+    }
+
+    fn fermer_partitions(&mut self) {
+        if !self.partitions.as_ref().is_some_and(Panneau::occupe) {
+            self.partitions = None;
+        }
+    }
+
+    /// Le lieu que montre la fenêtre : le volume ou le dossier le plus
+    /// proche.
+    pub fn lieu_courant(&self) -> Option<&Path> {
+        let chemin = match (&self.parcours, &self.vue) {
+            (Some(p), _) => &p.racine,
+            (None, Some(v)) => &v.chemin,
+            (None, None) => return None,
+        };
+        self.lieux
+            .iter()
+            .map(|l| l.chemin.as_path())
+            .filter(|l| chemin.starts_with(l))
+            .max_by_key(|l| l.as_os_str().len())
     }
 
     /// Retire de l'analyse ce qui est parti, et remonte si l'on y était.
@@ -554,6 +614,9 @@ impl App {
                 iced::time::every(std::time::Duration::from_millis(150))
                     .map(|_| Message::Battement),
             );
+        }
+        if self.partitions.is_some() {
+            v.push(Panneau::subscription().map(Message::Panneau));
         }
         Subscription::batch(v)
     }

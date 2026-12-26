@@ -17,6 +17,19 @@ and this project adheres to
   you drag past its edge). Copy with Ctrl + C, a right click, or **Copy
   selection** above the input. A reply being written keeps the selection. This
   replaces the **Select** button, which turned one reply into plain text.
+- **HyprFiles: a menu on the volumes of the side bar** — right-click a disk to
+  see how full it is, open, mount or unmount it, see what takes up space in
+  HyprDisk, format it or manage its partitions (MLG-787).
+- **HyprFiles and HyprDisk: partitions and formatting** — the disk is drawn to
+  scale; create, resize, rename, format or delete a partition, or erase a whole
+  disk (GPT or MBR), in ext4, Btrfs, XFS, exFAT, FAT32 or NTFS depending on the
+  tools installed. What erases data asks you to type the name of the volume, and
+  the disk of the running system cannot be changed. UDisks2 does the work and
+  asks for authentication (MLG-787).
+- **HyprFiles: a Location column** — search results, recent files and the trash
+  show the folder of each item in list view. Click its header to sort by
+  folder; a path that is too long keeps its end, the whole of it shows on
+  hover (MLG-788).
 - **Panorama: no window on its screen** — a window that opens on a Panorama
   screen, is dragged there or was already there moves to the main screen, on
   the workspace it shows, and keeps the focus. Windows the Panorama hosts
@@ -96,6 +109,9 @@ and this project adheres to
 
 - **HyprNote: code blocks of the preview use a monospace font** — they were
   shown in the text font.
+- **HyprFiles: NVMe volumes are listed** — UDisks2 does not always tie them to a
+  drive, and HyprFiles left them out: no way to mount or unmount them
+  (MLG-787).
 - **HyprFiles: search finds deep folders** — a search now asks the hyprdesk index
   first. When the index finds nothing, does not answer, or gives a path that no
   longer exists, HyprFiles looks on the disk: from the old location, going up

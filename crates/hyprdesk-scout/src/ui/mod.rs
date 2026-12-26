@@ -120,6 +120,25 @@ impl<'a> Ui<'a> {
         }
     }
 
+    /// Les couleurs de la fenêtre pour le panneau des partitions.
+    fn partitions(self) -> hyprdesk_partitions::panneau::Style {
+        let d = self.design;
+        hyprdesk_partitions::panneau::Style {
+            surface: d.surface,
+            releve: d.background,
+            encre: d.ink,
+            discret: d.muted,
+            trait_: d.line,
+            accent: d.accent,
+            alerte: d.warning,
+            danger: d.danger,
+            succes: d.success,
+            police: d.typography.body,
+            gras: d.typography.title,
+            taille: d.typography.body_size,
+        }
+    }
+
     fn size(self) -> f32 {
         self.design.typography.body_size
     }

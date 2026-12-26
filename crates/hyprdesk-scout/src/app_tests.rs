@@ -1481,3 +1481,42 @@ fn a_renamed_folder_keeps_its_view() {
     bench.go(&next);
     assert_eq!(bench.look(), (Mode::Icons, Sort::Size, false));
 }
+
+/// Clic droit sur un volume : son menu, sa capacité, puis le panneau des
+/// partitions ; un partage réseau n'y a pas droit (MLG-787).
+#[test]
+fn volume_menu_opens_the_partition_panel() {
+    use crate::browser::{DiskAction, VolumeMenu};
+    use hyprdesk_partitions::{espace::Espace, panneau::Cible};
+    let mut bench = Bench::new();
+    bench.pointer(PointerEvent::RightPress(Point::new(90., 400.)));
+    let mount = PathBuf::from("/run/media/user/Data");
+    bench.act(Action::Disk(DiskAction::Menu(VolumeMenu::mount(
+        "Data".into(),
+        mount.clone(),
+    ))));
+    assert!(matches!(
+        bench.browser().dialog,
+        Some(Dialog::Context { at, menu: Menu::Volume }) if at == Point::new(90., 400.)
+    ));
+    let space = Espace {
+        total: 10,
+        occupe: 4,
+        libre: 6,
+    };
+    let _ = bench.app.update(Message::VolumeSpace(
+        bench.id,
+        "/elsewhere".into(),
+        Some(space),
+    ));
+    let shown = |bench: &Bench| bench.browser().volume_menu.as_ref().unwrap().space;
+    assert_eq!(shown(&bench), None, "answer for another volume");
+    let _ = bench
+        .app
+        .update(Message::VolumeSpace(bench.id, mount.clone(), Some(space)));
+    assert_eq!(shown(&bench), Some(space));
+    bench.act(Action::Disk(DiskAction::Panel(Cible::Montage(mount), None)));
+    assert!(matches!(bench.browser().dialog, Some(Dialog::Disk(_))));
+    bench.act(Action::Panel(PanelAction::Dismiss));
+    assert!(bench.browser().dialog.is_none());
+}

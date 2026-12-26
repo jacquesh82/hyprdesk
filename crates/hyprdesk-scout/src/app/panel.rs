@@ -110,6 +110,12 @@ impl App {
                     }
                     return Task::none();
                 }
+                // Échap ferme d'abord le formulaire du panneau des partitions.
+                if let Some(Dialog::Disk(panel)) = &mut browser.dialog
+                    && panel.reculer()
+                {
+                    return Task::none();
+                }
                 if browser.dialog.take().is_none() {
                     if browser.path_input.take().is_some()
                         || std::mem::take(&mut browser.show_search)
