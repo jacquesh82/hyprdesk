@@ -16,7 +16,7 @@ impl<'a> Ui<'a> {
     pub(super) fn tab_strip(self, browser: &'a Browser, pane_index: usize) -> El<'a> {
         let d = self.design;
         let pane = &browser.panes[pane_index];
-        let mut tabs = row![].spacing(3);
+        let mut tabs = row![].spacing(crate::tab_scroll::GAP);
         for (index, item) in pane.tabs.iter().enumerate() {
             tabs = tabs.push(self.tab(
                 item,
@@ -31,9 +31,11 @@ impl<'a> Ui<'a> {
             container(
                 // Barre de défilement par-dessus le pied des onglets : une
                 // réserve dessous détacherait l'onglet ouvert de l'en-tête.
-                scrollable(tabs).direction(scrollable::Direction::Horizontal(
-                    scrollable::Scrollbar::new().width(3).scroller_width(3),
-                )),
+                scrollable(tabs)
+                    .id(crate::tab_scroll::strip_id(self.id, pane_index))
+                    .direction(scrollable::Direction::Horizontal(
+                        scrollable::Scrollbar::new().width(3).scroller_width(3),
+                    )),
             )
             .padding(iced::Padding::from([0, 8]).top(6))
             .width(Fill)

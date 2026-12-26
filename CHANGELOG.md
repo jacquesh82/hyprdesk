@@ -35,7 +35,8 @@ and this project adheres to
 - **HyprFiles: tabs that look like tabs** — each tab is now an outlined shape
   holding its icon, its name and its close button, on a darker strip. The open
   tab joins the pane below it, with an accent line on top and a bolder name. A
-  long name no longer runs over the next tab: it is cut, and shows on hover
+  long name no longer runs over the next tab: it is cut, and shows on hover.
+  When there are too many tabs to fit, the strip scrolls to the open one
   (MLG-790).
 - **HyprFiles: a Location column** — search results, recent files and the trash
   show the folder of each item in list view. Click its header to sort by
