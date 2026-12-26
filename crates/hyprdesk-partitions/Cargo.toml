@@ -26,7 +26,7 @@ hyprdesk-preview = { path = "../hyprdesk-preview", optional = true }
 libc = "0.2"
 iced = { version = "0.14", features = ["tokio"], optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"], optional = true }
-zbus = { version = "5", default-features = false, features = ["tokio"], optional = true }
+zbus = { version = "6", default-features = false, features = ["tokio"], optional = true }
 
 [dev-dependencies]
 hyprdesk-i18n = { path = "../hyprdesk-i18n", features = ["fixed-lang"] }
