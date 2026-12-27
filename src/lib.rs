@@ -24,6 +24,7 @@ pub mod cli_config;
 pub mod cli_tools;
 pub mod clipboard;
 pub mod colors;
+pub mod compositeur;
 pub mod compte;
 pub mod config;
 pub mod control;

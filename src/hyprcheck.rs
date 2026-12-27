@@ -513,6 +513,8 @@ pub fn config_errors() -> Vec<String> {
 }
 
 /// Relevé complet : erreurs, analyse de hyprland.lua, copies en trop.
+/// Sur Kinesis, ses erreurs et la veille seulement : il ne lit pas
+/// hyprland.lua, et ne saurait donc pas dire si une correction l'abîme.
 pub fn full(config_path: &Path, managed: &Managed, session: &Session) -> Vec<Finding> {
     let hypr = crate::session_start::hyprland_path(config_path);
     let dir = hypr.parent().map(Path::to_path_buf).unwrap_or_default();
@@ -527,7 +529,8 @@ pub fn full(config_path: &Path, managed: &Managed, session: &Session) -> Vec<Fin
             safe: false,
         })
         .collect();
-    if let Ok(src) = std::fs::read_to_string(&hypr) {
+    let kinesis = crate::compositeur::kinesis();
+    if !kinesis && let Ok(src) = std::fs::read_to_string(&hypr) {
         out.extend(analyse(
             &src,
             &dir,
@@ -539,12 +542,14 @@ pub fn full(config_path: &Path, managed: &Managed, session: &Session) -> Vec<Fin
             .is_ok_and(|m| crate::hyprsrc::generated(&m));
         out.extend(contradictions(&src, session.workspaces, monitors_ours));
     }
-    out.extend(hyprdesk_doubles(
-        &crate::keymap::load_source(&hypr),
-        &session.owned,
-        |f| std::fs::read_to_string(dir.join(f)).ok(),
-    ));
-    out.extend(dead_files(&dir, managed));
+    if !kinesis {
+        out.extend(hyprdesk_doubles(
+            &crate::keymap::load_source(&hypr),
+            &session.owned,
+            |f| std::fs::read_to_string(dir.join(f)).ok(),
+        ));
+        out.extend(dead_files(&dir, managed));
+    }
     if let Some(w) = &session.idle_warning {
         out.push(Finding {
             kind: Kind::IdleOrder,
@@ -555,7 +560,11 @@ pub fn full(config_path: &Path, managed: &Managed, session: &Session) -> Vec<Fin
             safe: false,
         });
     }
-    let old = old_backups(&dir);
+    let old = if kinesis {
+        Vec::new()
+    } else {
+        old_backups(&dir)
+    };
     if !old.is_empty() {
         out.push(Finding {
             kind: Kind::Backups,

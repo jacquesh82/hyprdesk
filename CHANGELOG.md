@@ -10,6 +10,12 @@ and this project adheres to
 
 ### Added
 
+- **hyprdesk on Kinesis: installation and diagnosis** — hyprdesk recognises the
+  compositor in use. On Kinesis, `hyprdesk doctor`, the installer and Settings no
+  longer ask for Hyprland, its portal, hyprpm or Hyprbars: screen sharing goes
+  through `xdg-desktop-portal-wlr`, the portal preferences are Kinesis's
+  (`kinesis-portals.conf`), and the graphics card is the one Kinesis reports.
+  Nothing changes on Hyprland (QUO-17).
 - **LYRA: select and copy in the conversation** — the text of the drawer can now
   be selected with the mouse, from one message to the next: replies, your own
   messages, code, commands to confirm and errors (double-click for a word,

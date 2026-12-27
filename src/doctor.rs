@@ -17,6 +17,8 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use crate::compositeur::Compositeur;
+
 /// Comment savoir qu'une dépendance est là : un des programmes dans le PATH,
 /// un des fichiers présent, ou une des bibliothèques dans les dossiers du
 /// chargeur (cherchée sans être chargée : ses dépendances restent hors du
@@ -590,6 +592,45 @@ pub const DEPS: &[Dep] = &[
     },
 ];
 
+/// Ce que Kinesis met à la place de [`HYPRLAND_SEUL`] : son propre `hyprctl`,
+/// livré avec lui, et le portail wlr pour le partage d'écran.
+pub const KINESIS: &[Dep] = &[
+    Dep {
+        name: "hyprctl",
+        probe: Probe::Program(&["hyprctl"]),
+        package: "kinesis",
+        feature: "Kinesis : fenêtres, écrans, raccourcis",
+        essential: true,
+    },
+    Dep {
+        name: "xdg-desktop-portal-wlr",
+        probe: Probe::File(&["/usr/share/xdg-desktop-portal/portals/wlr.portal"]),
+        package: "xdg-desktop-portal-wlr",
+        feature: "Partage d'écran par les applications, sur Kinesis",
+        essential: false,
+    },
+];
+
+/// Les dépendances sans objet sur Kinesis : elles viennent avec Hyprland.
+pub const HYPRLAND_SEUL: &[&str] = &["hyprctl", "xdg-desktop-portal-hyprland"];
+
+/// Les dépendances du bureau sur ce compositeur, chacune à sa place.
+pub fn deps(c: Compositeur) -> Vec<&'static Dep> {
+    if c == Compositeur::Hyprland {
+        return DEPS.iter().collect();
+    }
+    let mut siennes = KINESIS.iter();
+    DEPS.iter()
+        .filter_map(|d| {
+            if HYPRLAND_SEUL.contains(&d.name) {
+                siennes.next()
+            } else {
+                Some(d)
+            }
+        })
+        .collect()
+}
+
 /// Une dépendance relevée : ce qui l'a trouvée (programme ou chemin), sinon rien.
 #[derive(Debug, Clone)]
 pub struct Status {
@@ -624,12 +665,20 @@ pub fn has(name: &str) -> bool {
 
 /// Relève toutes les dépendances, maintenant.
 pub fn check() -> Vec<Status> {
-    DEPS.iter()
+    let compositeur = crate::compositeur::actuel();
+    // Hors de sa session, les programmes de Kinesis ne sont pas dans le PATH.
+    let programme = |n: &str| {
+        crate::launch::executable(n)
+            || compositeur == Compositeur::Kinesis
+                && Path::new(crate::compositeur::DOSSIER_KINESIS)
+                    .join(n)
+                    .exists()
+    };
+    deps(compositeur)
+        .into_iter()
         .map(|dep| Status {
             dep,
-            found: probe_with(&dep.probe, crate::launch::executable, |f| {
-                Path::new(f).exists()
-            }),
+            found: probe_with(&dep.probe, programme, |f| Path::new(f).exists()),
         })
         .collect()
 }
@@ -811,8 +860,30 @@ mod tests {
         names.sort();
         names.dedup();
         assert_eq!(names.len(), DEPS.len());
-        let missing = crate::i18n::untranslated("doctor", DEPS.iter().map(|d| d.feature));
+        let missing =
+            crate::i18n::untranslated("doctor", DEPS.iter().chain(KINESIS).map(|d| d.feature));
         assert!(missing.is_empty(), "sans traduction : {missing:#?}");
+    }
+
+    #[test]
+    fn kinesis_n_exige_rien_de_hyprland() {
+        // Sur Hyprland, la liste d'avant, à l'identique.
+        let hyprland: Vec<&str> = deps(Compositeur::Hyprland).iter().map(|d| d.name).collect();
+        let avant: Vec<&str> = DEPS.iter().map(|d| d.name).collect();
+        assert_eq!(hyprland, avant);
+        // Sur Kinesis, chaque dépendance d'Hyprland cède sa place à la sienne.
+        let kinesis = deps(Compositeur::Kinesis);
+        assert_eq!(kinesis.len(), DEPS.len());
+        for d in &kinesis {
+            assert!(
+                !["hyprland", "xdg-desktop-portal-hyprland"].contains(&d.package),
+                "{}",
+                d.name
+            );
+        }
+        let essentielles: Vec<_> = kinesis.iter().filter(|d| d.essential).collect();
+        assert_eq!(essentielles.len(), 1);
+        assert_eq!(essentielles[0].package, "kinesis");
     }
 
     // --- La table des dépendances (MLG-442) -----------------------------------
@@ -882,7 +953,9 @@ mod tests {
         let n = noms.len();
         noms.dedup();
         assert_eq!(noms.len(), n, "noms en double dans la table");
-        for dep in DEPS {
+        // `hyprctl` de Kinesis vient avec lui, d'aucune distribution.
+        let siennes = KINESIS.iter().filter(|d| d.package != "kinesis");
+        for dep in DEPS.iter().chain(siennes) {
             let l = t
                 .iter()
                 .find(|l| l.nom == dep.name)
@@ -916,7 +989,7 @@ mod tests {
             );
             if l.sonde != "-" {
                 assert!(
-                    DEPS.iter().any(|d| d.name == l.nom),
+                    DEPS.iter().chain(KINESIS).any(|d| d.name == l.nom),
                     "{} : sondée par la table, absente de doctor (DEPS)",
                     l.nom
                 );

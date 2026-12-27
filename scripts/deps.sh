@@ -465,7 +465,27 @@ hyprdesk_deps_table() {
 
 # Les lignes de la table, sans commentaires.
 hyprdesk_deps_rows() {
-    grep -v -e '^#' -e '^[[:space:]]*$' -- "$(hyprdesk_deps_table)" 2>/dev/null || true
+    # Le portail de l'autre compositeur est sans objet (QUO-17).
+    local autre=xdg-desktop-portal-wlr
+    [[ "$(hyprdesk_compositeur)" == kinesis ]] && autre=xdg-desktop-portal-hyprland
+    grep -v -e '^#' -e '^[[:space:]]*$' -e "^$autre"$'\t' -- "$(hyprdesk_deps_table)" 2>/dev/null || true
+}
+
+# hyprdesk_compositeur : hyprland ou kinesis, comme src/compositeur.rs. La
+# session le dit par sa signature ; hors session, ce qui est installé, Hyprland
+# d'abord.
+hyprdesk_compositeur() {
+    case "${HYPRLAND_INSTANCE_SIGNATURE:-}" in
+        kinesis*) echo kinesis ;;
+        ?*) echo hyprland ;;
+        *)
+            if ! type -P Hyprland >/dev/null && ! type -P start-hyprland >/dev/null \
+                && { type -P kinesis >/dev/null || [[ -x "${HYPRDESK_RACINE:-}/usr/lib/kinesis/kinesis" ]]; }; then
+                echo kinesis
+            else
+                echo hyprland
+            fi ;;
+    esac
 }
 
 # Dossiers où le chargeur trouve une bibliothèque (ceux de doctor).
@@ -1043,8 +1063,12 @@ hyprdesk_preflight() {
             hd_ok "$(hyprdesk_t "sans systemd : elogind et cgroups v2 présents" "without systemd: elogind and cgroups v2 found")"
         fi
     fi
+    local compositeur
+    compositeur="$(hyprdesk_compositeur)"
     v="$(hyprdesk_hyprland_installed || true)"
-    if [ -z "$v" ]; then
+    if [ "$compositeur" = kinesis ]; then
+        hd_ok "$(hyprdesk_t "Kinesis : Hyprland n'est pas demandé" "Kinesis: Hyprland is not needed")"
+    elif [ -z "$v" ]; then
         _pf_ko "$(hyprdesk_t "Hyprland absent" "Hyprland not installed")" \
             "$(hyprdesk_t "installer Hyprland $hmin ou plus (paquet hyprland), puis relancer" "install Hyprland $hmin or newer (hyprland package), then run again")" hypr
     elif ! hyprdesk_version_ge "$v" "$hmin"; then
@@ -1054,7 +1078,11 @@ hyprdesk_preflight() {
         hd_ok "Hyprland $v $(hyprdesk_t "installé" "installed") (≥ $hmin)"
     fi
     run="$(hyprdesk_hyprland_running || true)"
-    if [ -z "$run" ]; then
+    if [ "$compositeur" = kinesis ] && [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
+        hd_ok "$(hyprdesk_t "session Kinesis" "Kinesis session")"
+    elif [ "$compositeur" = kinesis ]; then
+        hd_warn "$(hyprdesk_t "hors d'une session Kinesis : hyprdesk démarrera à la prochaine connexion" "outside a Kinesis session: hyprdesk starts at next login")"
+    elif [ -z "$run" ]; then
         hd_warn "$(hyprdesk_t "hors d'une session Hyprland : hyprdesk démarrera à la prochaine connexion" "outside a Hyprland session: hyprdesk starts at next login")"
     elif ! hyprdesk_version_ge "$run" "$hmin"; then
         _pf_ko "$(hyprdesk_t "session en Hyprland $run : $hmin ou plus requis" "session runs Hyprland $run: $hmin or newer required")" \
@@ -1132,7 +1160,10 @@ hyprdesk_deps() {
     local dry=0
     [ "${1:-}" = "--dry-run" ] && dry=1
     local hyp="Hyprland ${HYPRDESK_HYPRLAND_MIN:-0.57}+, "
-    [ "${HYPRDESK_DEPS_NO_HYPRLAND:-0}" = 1 ] && hyp=""
+    local HYPRDESK_DEPS_NO_HYPRLAND="${HYPRDESK_DEPS_NO_HYPRLAND:-0}"
+    # Sur Kinesis, Hyprland n'est ni demandé ni installé (QUO-17).
+    [ "$(hyprdesk_compositeur)" = kinesis ] && HYPRDESK_DEPS_NO_HYPRLAND=1
+    [ "$HYPRDESK_DEPS_NO_HYPRLAND" = 1 ] && hyp=""
     hd_step "📦" "Prérequis de construction" "Build prerequisites" \
         "Paquets système, ${hyp}Rust récente : seul ce qui manque est installé." \
         "System packages, ${hyp}recent Rust: only what is missing gets installed."

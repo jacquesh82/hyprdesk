@@ -343,12 +343,19 @@ impl App {
         else {
             return small(crate::i18n::tr("Lecture des cartes…").into(), dim).into();
         };
+        let kinesis = crate::compositeur::kinesis();
         let mut col = column![small(
-            crate::i18n::tr(
-                "Hyprland dessine toutes les images sur une seule carte. Si les écrans sont \
+            if kinesis {
+                crate::i18n::tr(
+                    "Kinesis rend sur la carte où l'écran est branché : rien à choisir ici.",
+                )
+            } else {
+                crate::i18n::tr(
+                    "Hyprland dessine toutes les images sur une seule carte. Si les écrans sont \
                  branchés sur une autre, chaque image y est recopiée : la carte de rendu \
-                 travaille pour rien. Choisir la carte où sont branchés les écrans."
-            )
+                 travaille pour rien. Choisir la carte où sont branchés les écrans.",
+                )
+            }
             .into(),
             dim
         )]
@@ -362,6 +369,18 @@ impl App {
         };
         // État : carte de rendu en cours, écrans branchés ailleurs.
         match &st.current {
+            Some(cur) if kinesis => {
+                col = col.push(small(
+                    crate::tr!("Kinesis rend en ce moment sur : {c}.", c = name_of(cur)),
+                    fg,
+                ));
+            }
+            None if kinesis => {
+                col = col.push(small(
+                    crate::i18n::tr("Carte de rendu de Kinesis inconnue.").into(),
+                    dim,
+                ));
+            }
             Some(cur) => {
                 col = col.push(small(
                     crate::tr!("Hyprland rend en ce moment sur : {c}.", c = name_of(cur)),
@@ -399,71 +418,74 @@ impl App {
                 ));
             }
         }
-        col = col.push(self.section("Rendu de Hyprland"));
+        // Carte choisie, pas celle de la session : Hyprland ne la lit qu'au démarrage.
         let chosen = g.hyprland_gpu.clone();
-        // Choix par rang (iced veut une valeur Copy) : 0 automatique, puis les cartes.
-        let slots: Vec<String> = std::iter::once(String::new())
-            .chain(st.cards.iter().map(|c| c.slot.clone()))
-            .collect();
-        let selected = slots.iter().position(|s| *s == chosen);
-        let pick =
-            move |i: usize| wrap(Msg::HyprlandGpu(slots.get(i).cloned().unwrap_or_default()));
-        col = col.push(
-            self.focusable(
-                radio(
-                    crate::i18n::tr("Automatique (choix de Hyprland)"),
-                    0usize,
-                    selected,
-                    pick.clone(),
-                )
-                .font(self.font),
-            ),
-        );
-        for (i, c) in st.cards.iter().enumerate() {
-            let mut what = vec![c.driver.clone()];
-            if c.outputs.is_empty() {
-                what.push(crate::i18n::tr("aucun écran").to_string());
-            } else {
-                what.push(crate::tr!("écrans : {o}", o = c.outputs.join(", ")));
-            }
-            if st.current.as_deref() == Some(c.slot.as_str()) {
-                what.push(crate::i18n::tr("en cours").to_string());
-            }
+        let hypr_pending = !kinesis
+            && st
+                .current
+                .as_deref()
+                .is_some_and(|c| !chosen.is_empty() && c != chosen);
+        if !kinesis {
+            col = col.push(self.section("Rendu de Hyprland"));
+            // Choix par rang (iced veut une valeur Copy) : 0 automatique, puis les cartes.
+            let slots: Vec<String> = std::iter::once(String::new())
+                .chain(st.cards.iter().map(|c| c.slot.clone()))
+                .collect();
+            let selected = slots.iter().position(|s| *s == chosen);
+            let pick =
+                move |i: usize| wrap(Msg::HyprlandGpu(slots.get(i).cloned().unwrap_or_default()));
             col = col.push(
                 self.focusable(
                     radio(
-                        format!("{} ({}) — {}", c.name, c.slot, what.join(" · ")),
-                        i + 1,
+                        crate::i18n::tr("Automatique (choix de Hyprland)"),
+                        0usize,
                         selected,
                         pick.clone(),
                     )
                     .font(self.font),
                 ),
             );
-        }
-        if !chosen.is_empty() && !st.cards.iter().any(|c| c.slot == chosen) {
-            col = col.push(small(
-                crate::tr!(
-                    "Carte choisie absente ({s}) : réservée aux machines virtuelles (vfio-pci) \
+            for (i, c) in st.cards.iter().enumerate() {
+                let mut what = vec![c.driver.clone()];
+                if c.outputs.is_empty() {
+                    what.push(crate::i18n::tr("aucun écran").to_string());
+                } else {
+                    what.push(crate::tr!("écrans : {o}", o = c.outputs.join(", ")));
+                }
+                if st.current.as_deref() == Some(c.slot.as_str()) {
+                    what.push(crate::i18n::tr("en cours").to_string());
+                }
+                col = col.push(
+                    self.focusable(
+                        radio(
+                            format!("{} ({}) — {}", c.name, c.slot, what.join(" · ")),
+                            i + 1,
+                            selected,
+                            pick.clone(),
+                        )
+                        .font(self.font),
+                    ),
+                );
+            }
+            if !chosen.is_empty() && !st.cards.iter().any(|c| c.slot == chosen) {
+                col = col.push(small(
+                    crate::tr!(
+                        "Carte choisie absente ({s}) : réservée aux machines virtuelles (vfio-pci) \
                      ou débranchée ; Hyprland rend sur une autre au démarrage.",
-                    s = chosen.clone()
-                ),
-                warn,
+                        s = chosen.clone()
+                    ),
+                    warn,
+                ));
+            }
+            col = col.push(small(
+                crate::i18n::tr(
+                    "Écrit dans env.lua (AQ_DRM_DEVICES) : la carte est retrouvée par son adresse \
+                 PCI à chaque démarrage, les autres restent utilisables à la suite.",
+                )
+                .into(),
+                dim,
             ));
         }
-        // Carte choisie, pas celle de la session : Hyprland ne la lit qu'au démarrage.
-        let hypr_pending = st
-            .current
-            .as_deref()
-            .is_some_and(|c| !chosen.is_empty() && c != chosen);
-        col = col.push(small(
-            crate::i18n::tr(
-                "Écrit dans env.lua (AQ_DRM_DEVICES) : la carte est retrouvée par son adresse \
-                 PCI à chaque démarrage, les autres restent utilisables à la suite.",
-            )
-            .into(),
-            dim,
-        ));
         col = col.push(self.section("Rendu de hyprdesk"));
         col = col.push(
             self.field(

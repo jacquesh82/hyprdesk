@@ -81,9 +81,15 @@ pub fn rapport(c: &Constat) -> String {
     } else {
         (
             '✗',
-            tr(
-                "pas de bus de session : ni portails ni notifications ; lancer Hyprland par « dbus-run-session start-hyprland »",
-            ),
+            if crate::compositeur::kinesis() {
+                tr(
+                    "pas de bus de session : ni portails ni notifications ; lancer Kinesis par « dbus-run-session »",
+                )
+            } else {
+                tr(
+                    "pas de bus de session : ni portails ni notifications ; lancer Hyprland par « dbus-run-session start-hyprland »",
+                )
+            },
         )
     };
     let groupes = if c.groupes {

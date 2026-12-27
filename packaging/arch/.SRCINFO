@@ -56,6 +56,7 @@ pkgbase = hyprdesk
 	optdepends = libsecret: AI services, backup and Mindlog.ID credentials in the system keyring (secret-tool)
 	optdepends = flatpak: Flatpak application updates
 	optdepends = xdg-desktop-portal-hyprland: screen sharing
+	optdepends = xdg-desktop-portal-wlr: screen sharing on Kinesis
 	optdepends = xdg-desktop-portal: portal frontend, one file dialog for every application
 	optdepends = xdg-desktop-portal-gtk: file picker; appearance, accessibility and camera/microphone locks for applications (Settings, Lockdown portals)
 	optdepends = cups: printing from applications (Print portal: queues, paper sizes, sending); Settings → Printers and Scanners, print server (cupsd)

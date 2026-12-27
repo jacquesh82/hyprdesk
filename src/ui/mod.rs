@@ -1971,7 +1971,8 @@ impl App {
     fn sync_hyprbars(&mut self) -> Task<Msg> {
         // Aperçu et tests : lancés depuis une session Hyprland, ils y
         // chargeraient le plugin, que le démon n'attend pas et laisserait.
-        if self.preview {
+        // Kinesis n'a pas de greffon : rien à compiler ni à charger.
+        if self.preview || crate::compositeur::kinesis() {
             return Task::none();
         }
         let bars = crate::window_profile::prefs(&self.cfg).bars;

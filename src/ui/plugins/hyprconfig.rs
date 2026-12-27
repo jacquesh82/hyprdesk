@@ -641,6 +641,15 @@ impl App {
                 .into();
         };
         match &st.repos {
+            None if crate::compositeur::kinesis() => {
+                col = col.push(
+                    text("Kinesis n'a pas de greffon : ses barres de titre et ses effets sont les siens.")
+                        .font(self.font)
+                        .size(crate::ui::tokens::ts(13.0))
+                        .color(dim),
+                );
+                return col.into();
+            }
             None => {
                 col = col.push(
                     text("hyprpm est absent (paquet hyprland) : aucun plugin à gérer.")
