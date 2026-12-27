@@ -34,11 +34,13 @@
 //! fait que compiler les sources (erreurs de syntaxe), sans rien exécuter ;
 //! l'import lit les réglages de l'archive dans un bac à sable
 //! (`config::lua::load_file_sandboxed` : ni fichiers, ni commandes). Le thème
-//! seul n'emporte aucun code : ses valeurs sont réécrites dans
-//! `settings.lua`. Tout le setup recopie `hyprdesk.lua`, les plugins et la
-//! configuration de Hyprland (raccourcis, démarrage, scripts), qui
-//! s'exécuteront ensuite avec les droits de l'utilisateur : l'import exige
-//! alors `trust_code`, accordé après avertissement. Les services d'IA
+//! seul n'emporte ni code, ni commande : ses valeurs sont réécrites dans
+//! `settings.lua`, et seules ses images sont déposées. Tout le setup recopie
+//! `hyprdesk.lua`, les réglages (raccourcis et widgets lancent des
+//! commandes), les plugins, les fichiers cités et la configuration de
+//! Hyprland (raccourcis, démarrage, scripts), qui agiront ensuite avec les
+//! droits de l'utilisateur : l'import exige alors `trust_code`, accordé après
+//! avertissement. Les services d'IA
 //! (`ai_services`, `ai_use`) d'une archive sont ignorés : la configuration en
 //! place garde les siens, et leurs clés.
 //!
@@ -311,10 +313,6 @@ pub fn hypr_files(dir: &Path) -> Vec<String> {
 /// réglages : icônes, images, calibrations… hors fonds (`skip`). Relatifs au
 /// dossier personnel. Une icône du thème SmartUI emporte tout le thème.
 fn cited_assets(texts: &[String], home: &Path, skip: &[PathBuf]) -> Vec<String> {
-    const EXT: &[&str] = &[
-        "png", "jpg", "jpeg", "webp", "gif", "bmp", "svg", "ico", "xpm", "avif", "icc", "icm",
-        "cal",
-    ];
     let prefix = format!("{}/", home.display());
     let mut out: std::collections::BTreeSet<String> = Default::default();
     let smartui = crate::smartui::theme_dir();
@@ -331,11 +329,7 @@ fn cited_assets(texts: &[String], home: &Path, skip: &[PathBuf]) -> Vec<String> 
             } else {
                 continue;
             };
-            let ext_ok = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| EXT.contains(&e.to_lowercase().as_str()));
-            if !ext_ok || skip.contains(&path) || !path.is_file() {
+            if !is_asset(&path) || skip.contains(&path) || !path.is_file() {
                 continue;
             }
             if path.starts_with(&smartui) {
@@ -407,10 +401,15 @@ fn rehome_stage(stage: &Path, old: &str, new: &str) {
 /// Recopie les fichiers de `from` (arbre de l'archive) sous `to`, sans
 /// écraser ceux déjà là. Rend ceux ajoutés.
 fn add_tree(from: &Path, to: &Path) -> Result<Vec<String>, String> {
+    add_files(from, to, |_| true)
+}
+
+/// `add_tree` pour les seuls fichiers que `keep` retient.
+fn add_files(from: &Path, to: &Path, keep: impl Fn(&Path) -> bool) -> Result<Vec<String>, String> {
     let mut added = Vec::new();
     for rel in files_under(from) {
         let dst = to.join(&rel);
-        if !plain_rel(&rel) || std::fs::symlink_metadata(&dst).is_ok() {
+        if !keep(&rel) || !plain_rel(&rel) || std::fs::symlink_metadata(&dst).is_ok() {
             continue;
         }
         if let Some(d) = dst.parent() {
@@ -420,6 +419,18 @@ fn add_tree(from: &Path, to: &Path) -> Result<Vec<String>, String> {
         added.push(rel.display().to_string());
     }
     Ok(added)
+}
+
+/// Fichier cité par les réglages qui ne fait rien de lui-même : image, icône,
+/// profil de couleurs. Les seuls que l'export emporte dans `files/`.
+fn is_asset(p: &Path) -> bool {
+    const EXT: &[&str] = &[
+        "png", "jpg", "jpeg", "webp", "gif", "bmp", "svg", "ico", "xpm", "avif", "icc", "icm",
+        "cal",
+    ];
+    p.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| EXT.contains(&e.to_lowercase().as_str()))
 }
 
 fn is_image(p: &Path) -> bool {
@@ -674,8 +685,9 @@ pub struct Report {
     pub plugins_added: Vec<String>,
     pub plugins_kept: Vec<String>,
     pub wallpapers_dir: Option<PathBuf>,
-    /// Code Lua que l'import installerait (tout le setup) : `hyprdesk.lua`
-    /// et les plugins ajoutés.
+    /// Ce que l'import installerait et qui agirait ensuite avec les droits de
+    /// l'utilisateur (tout le setup) : `hyprdesk.lua`, réglages, plugins
+    /// ajoutés, configuration de Hyprland, fichiers autres que des images.
     pub code: Vec<String>,
     /// Services d'IA déclarés par l'archive, ignorés.
     pub ai_ignored: bool,
@@ -817,7 +829,7 @@ impl std::fmt::Display for Report {
                 f,
                 "{}",
                 crate::tr!(
-                    "  ⚠ code Lua : {list} — il s'exécutera avec vos droits (fichiers, commandes). N'importez que ce dont vous connaissez l'auteur.",
+                    "  ⚠ code et commandes : {list} — ils agiront avec vos droits (fichiers, commandes). N'importez que ce dont vous connaissez l'auteur.",
                     list = self.code.join(", ")
                 )
             )?;
@@ -958,6 +970,11 @@ fn import_from(
         if has_lua_code(&stage.join("hyprdesk.lua")) {
             report.code.push("hyprdesk.lua".into());
         }
+        // Les réglages lancent des commandes : raccourcis, widgets, mises à
+        // jour, rechargement des applications.
+        if stage.join("hyprdesk/settings.lua").is_file() {
+            report.code.push(crate::i18n::tr("réglages").to_string());
+        }
         report.code.extend(
             report
                 .plugins_added
@@ -977,6 +994,22 @@ fn import_from(
                 n = report.hypr.len()
             ));
         }
+        // Ancienne archive : `monitors.lua` à la racine, lu par Hyprland.
+        if opts.screens && stage.join("monitors.lua").is_file() {
+            report.code.push("monitors.lua".into());
+        }
+        // Fichiers cités, posés dans le dossier personnel : une image ne fait
+        // rien, un lanceur ou un programme si.
+        let others = files_under(&stage.join("files"))
+            .iter()
+            .filter(|f| !is_asset(f))
+            .count();
+        if others > 0 {
+            report.code.push(crate::tr!(
+                "fichiers du dossier personnel ({n})",
+                n = others
+            ));
+        }
     }
     // Chemins du dossier personnel d'origine : vers celui d'ici.
     rehome_stage(stage, &manifest.home, &home().display().to_string());
@@ -992,7 +1025,7 @@ fn import_from(
     }
     if scope == Scope::All && report.has_code() && !opts.trust_code {
         return Err(crate::tr!(
-            "cette archive contient du code Lua ({list}) qui s'exécuterait avec vos droits : confirmez pour l'importer",
+            "cette archive contient du code ou des commandes ({list}) qui agiraient avec vos droits : confirmez pour l'importer",
             list = report.code.join(", ")
         ));
     }
@@ -1047,7 +1080,9 @@ fn import_from(
         s.save_versioned(config_path, crate::storage::revision())
             .map_err(|e| crate::tr!("settings.lua : {e}", e = e))?;
         // Image du verrouillage : à son chemin d'origine, sans rien écraser.
-        report.added = add_tree(&stage.join("files"), &home())?;
+        // Rien d'autre : sans accord demandé, un thème ne dépose ni lanceur,
+        // ni script (MLG-795).
+        report.added = add_files(&stage.join("files"), &home(), is_asset)?;
         return Ok(report);
     }
     if stage.join("hyprdesk/settings.lua").is_file() {
@@ -1174,13 +1209,18 @@ fn wall_dir_for(name: &str) -> PathBuf {
 }
 
 /// `hyprdesk.lua` contient autre chose que des commentaires et des blancs.
+/// Dans le doute, oui : fichier illisible, commentaire long.
 fn has_lua_code(path: &Path) -> bool {
-    let Ok(src) = std::fs::read_to_string(path) else {
-        return false;
-    };
-    src.lines().any(|l| {
+    std::fs::read_to_string(path).map_or(true, |src| lua_code(&src))
+}
+
+/// Seules les lignes `-- …` sont passées. Un commentaire long (`--[[…]]`,
+/// `--[=[…]=]`) peut être suivi de code sur la même ligne : il compte comme
+/// du code. Un retour chariot seul finit aussi une ligne pour Lua.
+fn lua_code(src: &str) -> bool {
+    src.split(['\n', '\r']).any(|l| {
         let l = l.trim();
-        !l.is_empty() && !l.starts_with("--")
+        !l.is_empty() && l.strip_prefix("--").is_none_or(|c| c.starts_with('['))
     })
 }
 
@@ -1412,7 +1452,12 @@ mod tests {
         };
         let r = import(&bundle, &b.join("hyprdesk.lua"), opts(true)).unwrap();
         assert!(r.backup.is_none() && !b.join("hyprdesk.lua").exists());
-        assert_eq!(r.code.len(), 2, "hyprdesk.lua et le plugin : {:?}", r.code);
+        assert_eq!(
+            r.code.len(),
+            3,
+            "hyprdesk.lua, les réglages et le plugin : {:?}",
+            r.code
+        );
         // Sans accord, le code de l'archive n'est pas installé.
         let refused = ImportOpts {
             trust_code: false,
@@ -1653,6 +1698,102 @@ mod tests {
                 .iter()
                 .any(|s| s.endpoint.contains("evil"))
         );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn code_cache_derriere_un_commentaire() {
+        for sans in ["", "\n  \n", "-- réglages\n--rien\r\n  -- fin", "--"] {
+            assert!(!lua_code(sans), "{sans:?}");
+        }
+        for avec in [
+            "os.execute('x')",
+            "--[[x]] os.execute('x')",
+            "--[==[x]==] os.execute('x')",
+            "--[[\n]] os.execute('x')",
+            "-- x\ros.execute('x')",
+        ] {
+            assert!(lua_code(avec), "{avec:?}");
+        }
+        // Illisible comme du texte (bytecode, octets quelconques) : du code.
+        let p = std::env::temp_dir().join(format!("hyprdesk-octets-{}", std::process::id()));
+        std::fs::write(&p, [0x1b, b'L', b'u', b'a', 0xff]).unwrap();
+        assert!(has_lua_code(&p));
+        let _ = std::fs::remove_file(&p);
+    }
+
+    /// Un thème, importé sans accord, ne pose ni commande, ni chemin, ni
+    /// fichier autre qu'une image ; un setup sans Lua demande l'accord.
+    #[test]
+    fn theme_importe_sans_commande_ni_lanceur() {
+        let _état = état_partagé();
+        let _ = data_home();
+        let base = std::env::temp_dir().join(format!("hyprdesk-sans-cmd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (stage, b) = (base.join("stage"), base.join("b"));
+        std::fs::create_dir_all(stage.join("hyprdesk")).unwrap();
+        std::fs::create_dir_all(b.join("hyprdesk")).unwrap();
+        std::fs::write(
+            stage.join("hyprdesk/settings.lua"),
+            "hd.config({ theme = { name = \"Joli\" }, font_size = 14, app_themes = { \"kitty\" }, \
+             plugin_options = { apptheme = { [\"kitty.reload\"] = \"touch /tmp/x\", \
+             [\"kitty.file\"] = \"~/.bashrc\" } } })\n",
+        )
+        .unwrap();
+        // Un dossier visible du dossier personnel (les cachés sont ignorés).
+        let sous = format!("hyprdesk-essai-{}", std::process::id());
+        std::fs::create_dir_all(stage.join("files").join(&sous)).unwrap();
+        std::fs::write(stage.join("files").join(&sous).join("verrou.png"), b"PNG").unwrap();
+        std::fs::write(stage.join("files").join(&sous).join("x.desktop"), b"x").unwrap();
+        let pack_as = |scope: Scope, kind: &str| {
+            let m = Manifest {
+                kind: kind.into(),
+                ..Manifest::new(scope, false)
+            };
+            let out = base.join(format!("{kind}.tar.gz"));
+            pack(&stage, &out, &m).unwrap();
+            out
+        };
+        let cfg = b.join("hyprdesk.lua");
+        std::fs::write(&cfg, "").unwrap();
+        std::fs::write(
+            b.join("hyprdesk/settings.lua"),
+            "hd.config({ plugin_options = { apptheme = { [\"kitty.reload\"] = \"true\" } } })\n",
+        )
+        .unwrap();
+
+        let theme = pack_as(Scope::Theme, &Manifest::new(Scope::Theme, false).kind);
+        let r = import(&theme, &cfg, ImportOpts::default()).unwrap();
+        let ici = home().join(&sous);
+        let (image, lanceur) = (
+            ici.join("verrou.png").exists(),
+            ici.join("x.desktop").exists(),
+        );
+        let _ = std::fs::remove_dir_all(&ici);
+        assert_eq!(r.scope, Scope::Theme);
+        assert!(image && !lanceur, "{:?}", r.added);
+        let g = crate::config::lua::load_settings_only(&cfg)
+            .unwrap()
+            .general;
+        assert_eq!(g.theme.name, "Joli");
+        assert!(g.app_themes.contains("kitty"));
+        let o = &g.plugin_options[crate::apptheme::PLUGIN];
+        assert_eq!(o.len(), 1, "{o:?}");
+        assert!(format!("{o:?}").contains("true"), "{o:?}");
+
+        // Le même contenu en setup : réglages et lanceur annoncés, refusés.
+        let setup = pack_as(Scope::All, "setup");
+        let essai = import(
+            &setup,
+            &cfg,
+            ImportOpts {
+                dry_run: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(essai.code.len(), 2, "{:?}", essai.code);
+        assert!(import(&setup, &cfg, ImportOpts::default()).is_err());
         let _ = std::fs::remove_dir_all(&base);
     }
 

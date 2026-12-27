@@ -1008,10 +1008,11 @@ offers two scopes: **the entire setup**, or **the theme only**.
   - the imported configuration is checked before any change: the check
     (`--dry-run`, **Check** button) compiles the Lua without ever running it;
   - the archive's Lua is only read in a sandbox (no files, no commands); the
-    theme alone carries no code;
-  - the entire setup copies `hyprdesk.lua`, the plugins and the Hyprland
-    configuration (shortcuts, startup, scripts), which will then run with
-    your rights: the import says so and asks for your consent
+    theme alone carries no code and no command, and only drops images;
+  - the entire setup copies `hyprdesk.lua`, the settings (shortcuts and
+    widgets run commands), the plugins, the files they reference and the
+    Hyprland configuration (shortcuts, startup, scripts), which will then act
+    with your rights: the import says so and asks for your consent
     (`--trust-code`, or the toggle in the **Sharing** package);
   - the Hyprland configuration is written in one go and checked by Hyprland,
     which puts it back as it was on error. `monitors.lua` is applied only
