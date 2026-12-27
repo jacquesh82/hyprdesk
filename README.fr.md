@@ -292,7 +292,7 @@ Dans les deux modes, le dialogue de fichiers, les applications par défaut et
 les portails suivent hyprdesk. Pour changer de mode, relancez l'installation
 (`--mode full|hyprland`) ; revenir à *dans Hyprland* rend votre gestionnaire
 de connexion d'avant. L'assistant demande ensuite la langue, le clavier et
-les intégrations. Par défaut, il installe le bureau avec ses six applications,
+les intégrations. Par défaut, il installe le bureau avec ses applications,
 chacune sa case (`--no-hyprterm`, `--no-apps`…) ; LYRA et myMFA restent
 décochés tant que vous ne les choisissez pas.
 

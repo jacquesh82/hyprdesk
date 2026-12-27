@@ -14,7 +14,7 @@ MY_URI="https://github.com/jacquesh82/${MY_PN}/releases/download/v${PV}"
 DESCRIPTION="Desktop for Hyprland: bar, dock, launcher, settings, login and lock screens"
 HOMEPAGE="https://github.com/jacquesh82/hyprdesk"
 # Depuis la 0.5.2, chaque application a son paquet (MLG-700) : USE=apps les
-# prend toutes les six.
+# prend toutes.
 SRC_URI="
 	${MY_URI}/${MY_PN}-${PV}-1-x86_64.pkg.tar.zst
 	apps? (
