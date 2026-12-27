@@ -143,6 +143,12 @@ and this project adheres to
 
 ### Fixed
 
+- **Security: importing a theme could run a command** — an imported theme
+  could replace the reload command of an application theme, or drop a program or
+  a launcher in the home folder, without asking. A theme now
+  only brings colors, values and images. A complete setup asks for your consent
+  as soon as it brings settings, scripts or launchers, and Lua hidden behind a
+  comment on the same line no longer goes unnoticed (MLG-795).
 - **Notifications without quotes** — the short messages hyprdesk hands to the
   compositor (“example configuration created”) no longer appear between quotation
   marks (MLG-793).
