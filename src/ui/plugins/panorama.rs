@@ -1968,6 +1968,12 @@ impl App {
             }
             Msg::SleepCommit => self.commit(),
             Msg::Detect => self.panorama_command("detect"),
+            Msg::Preview((w, h)) if self.fenetre => crate::ui::reglages::au_bureau(
+                crate::control::Command::Panorama(format!("preview {w}x{h}")),
+            ),
+            Msg::Toggle(name) if self.fenetre => crate::ui::reglages::au_bureau(
+                crate::control::Command::Panorama(format!("toggle {name}")),
+            ),
             Msg::Preview(size) => {
                 self.panorama_update(crate::ui::plugins::panorama::surface::PMsg::Preview(size))
             }

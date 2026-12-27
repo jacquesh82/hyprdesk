@@ -658,9 +658,11 @@ impl App {
                 None => Task::none(),
             },
             Msg::Status => {
-                let st = self.gamma.status();
-                if let Some(p) = self.panel.as_mut() {
-                    p.colors.status = st;
+                // Programme des Réglages : relevé reçu du bureau.
+                if !self.fenetre
+                    && let Some(p) = self.panel.as_mut()
+                {
+                    p.colors.status = self.gamma.status();
                 }
                 Task::perform(
                     async {
@@ -756,6 +758,9 @@ impl App {
         use iced_layershell::reexport::{
             Anchor, KeyboardInteractivity, Layer, NewLayerShellSettings, OutputOption,
         };
+        if self.fenetre {
+            return crate::ui::reglages::au_bureau(crate::control::Command::ColorTest);
+        }
         let mut tasks: Vec<Task<UiMsg>> = std::mem::take(&mut self.color_test.wins)
             .into_iter()
             .map(|(id, _, _)| iced::window::close(id))

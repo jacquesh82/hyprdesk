@@ -1384,6 +1384,18 @@ impl App {
     }
 
     pub(in crate::ui) fn screens_update(&mut self, msg: Msg) -> Task<UiMsg> {
+        // Demandés aussi par le programme des Réglages, tiroir fermé.
+        match msg {
+            Msg::Identify => return self.identify_screens(),
+            Msg::IdentifyEnd(generation) => {
+                return if generation == self.identify_gen {
+                    self.close_identify()
+                } else {
+                    Task::none()
+                };
+            }
+            _ => {}
+        }
         let Some(panel) = self.panel.as_mut() else {
             return Task::none();
         };
@@ -1472,13 +1484,7 @@ impl App {
                 self.edit_screens(move |l, _| crate::screens::auto_arrange(l, primary.as_deref()))
             }
             Msg::ScreensDetect => Self::detect_screens(),
-            Msg::Identify => self.identify_screens(),
-            Msg::IdentifyEnd(generation) => {
-                if generation != self.identify_gen {
-                    return Task::none();
-                }
-                self.close_identify()
-            }
+            Msg::Identify | Msg::IdentifyEnd(_) => Task::none(),
             Msg::MapMove(p) => {
                 panel.screens.cursor = p;
                 let Some(d) = panel.screens.drag.as_mut() else {
@@ -1839,6 +1845,9 @@ impl App {
         use iced_layershell::reexport::{
             Anchor, KeyboardInteractivity, Layer, NewLayerShellSettings, OutputOption,
         };
+        if self.fenetre {
+            return crate::ui::reglages::au_bureau(crate::control::Command::Identify(true));
+        }
         self.identify_gen = self.identify_gen.wrapping_add(1);
         let open = !self.identify.is_empty();
         let mut tasks: Vec<Task<UiMsg>> = std::mem::take(&mut self.identify)

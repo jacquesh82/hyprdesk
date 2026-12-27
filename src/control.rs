@@ -32,6 +32,12 @@ pub enum Command {
     Defaults(String),
     /// Mire plein écran des couleurs sur tous les écrans (ouvre ou ferme).
     ColorTest,
+    /// Repères des écrans (Réglages → Écrans → Identifier) : `true` les
+    /// montre ou les retire, `false` les retire (`identify off`).
+    Identify(bool),
+    /// Ce que le programme des Réglages montre du bureau en marche (JSON,
+    /// `ui::reglages::Etat`, MLG-798).
+    SettingsState,
     /// Éteint tous les écrans, la machine reste allumée ; un changement de
     /// volume les rallume (`idle_wake_volume`).
     ScreensOff,
@@ -131,6 +137,17 @@ pub fn answer_drop(line: String) {
     }
 }
 
+static STATE_REPLIES: Mutex<Vec<tokio::sync::oneshot::Sender<String>>> = Mutex::new(Vec::new());
+
+/// L'interface répond aux `settings-state` en attente.
+pub fn answer_state(json: &str) {
+    if let Ok(mut g) = STATE_REPLIES.lock() {
+        for tx in g.drain(..) {
+            let _ = tx.send(json.to_string());
+        }
+    }
+}
+
 impl Command {
     pub fn parse(s: &str) -> Option<Self> {
         Some(match s.trim() {
@@ -145,6 +162,9 @@ impl Command {
             "a11y dump" | "a11y-dump" => Command::A11yDump,
             "forget-window-places" => Command::ForgetWindowPlaces,
             "color-test" => Command::ColorTest,
+            "identify" => Command::Identify(true),
+            "identify off" => Command::Identify(false),
+            "settings-state" => Command::SettingsState,
             "screens-off" => Command::ScreensOff,
             "quit" => Command::Quit,
             "restart" => Command::Restart,
@@ -257,6 +277,9 @@ impl Command {
             Command::ForgetWindowPlaces => "forget-window-places",
             Command::Defaults(_) => "defaults",
             Command::ColorTest => "color-test",
+            Command::Identify(true) => "identify",
+            Command::Identify(false) => "identify off",
+            Command::SettingsState => "settings-state",
             Command::ScreensOff => "screens-off",
             Command::Quit => "quit",
             Command::Restart => "restart",
@@ -460,6 +483,24 @@ pub fn server_stream() -> impl Stream<Item = Command> {
                                     _ => crate::i18n::tr("démon occupé").to_string(),
                                 }
                             }
+                            Some(Command::SettingsState) => {
+                                let (tx, rx) = tokio::sync::oneshot::channel();
+                                if let Ok(mut g) = STATE_REPLIES.lock() {
+                                    g.push(tx);
+                                }
+                                let asked = tokio::time::timeout(
+                                    Duration::from_secs(2),
+                                    out.send(Command::SettingsState),
+                                );
+                                match asked.await {
+                                    Ok(Ok(())) => tokio::time::timeout(Duration::from_secs(2), rx)
+                                        .await
+                                        .ok()
+                                        .and_then(Result::ok)
+                                        .unwrap_or_default(),
+                                    _ => String::new(),
+                                }
+                            }
                             // Dépôt venu de HyprFiles : l'interface sait ce
                             // qui est sous le pointeur, sa réponse est attendue.
                             Some(c @ Command::DropQuery(_)) => {
@@ -594,6 +635,9 @@ mod tests {
             Command::ToggleLauncher,
             Command::Cycle,
             Command::Tour,
+            Command::Identify(true),
+            Command::Identify(false),
+            Command::SettingsState,
             Command::Wizard,
             Command::Expose(false),
             Command::Expose(true),

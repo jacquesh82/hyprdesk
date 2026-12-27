@@ -29,7 +29,7 @@ use crate::i18n::text;
 const TAILLE: Size = Size::new(1080.0, 780.0);
 /// En dessous, la navigation passe en icônes seules, puis plus rien ne tient.
 const TAILLE_MIN: Size = Size::new(420.0, 480.0);
-/// Relevé du bureau : en marche ou arrêté.
+/// Relevé du bureau : en marche ou arrêté, et ce que les pages en montrent.
 const PRESENCE: Duration = Duration::from_secs(3);
 
 /// Nom du programme, qui est aussi sa classe de fenêtre et sa commande.
@@ -47,11 +47,99 @@ pub fn appele_par_son_nom(argv0: Option<&std::ffi::OsStr>) -> bool {
         .is_some_and(|n| n == "hyprdesk-settings" || n == "kinesis-settings")
 }
 
+/// Ce que les pages montrent du bureau en marche et que lui seul connaît
+/// (commande `settings-state`). Un champ inconnu ou absent garde son défaut :
+/// la fenêtre et le bureau peuvent être de versions voisines.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(super) struct Etat {
+    /// hyprdesk affiche les notifications (sinon wayle, mako…).
+    notifications: bool,
+    silence: bool,
+    silence_fin: Option<i64>,
+    silence_mode: Option<String>,
+    silence_nom: Option<String>,
+    /// Applications qui demandent le silence, et leur raison.
+    silence_demandes: Vec<(String, String)>,
+    silence_partage: bool,
+    partage_ecran: bool,
+    historique: Vec<crate::notifications::Notification>,
+    coffre: crate::mymfa::State,
+    /// Écrans dont le Panorama est escamoté.
+    panorama_caches: std::collections::BTreeSet<String>,
+    /// Écrans dont les couleurs n'ont pas pu être posées, et pourquoi.
+    couleurs: std::collections::BTreeMap<String, String>,
+}
+
+impl App {
+    /// Côté bureau : la réponse à `settings-state`.
+    pub(super) fn etat_reglages(&self) -> Etat {
+        let t = &self.toasts;
+        Etat {
+            notifications: t.active,
+            silence: t.dnd,
+            silence_fin: t.dnd_until,
+            silence_mode: t.dnd_mode.clone(),
+            silence_nom: t.dnd_label.clone(),
+            silence_demandes: t.inhibitors.clone(),
+            silence_partage: t.share_auto,
+            partage_ecran: t.share_on,
+            historique: t.history.clone(),
+            coffre: self.mfa.clone(),
+            panorama_caches: self.panorama.hidden.iter().cloned().collect(),
+            couleurs: self.gamma.status().into_iter().collect(),
+        }
+    }
+
+    /// Côté fenêtre : l'état reçu, rangé là où les pages le lisent. L'historique
+    /// changé, la page qui en tire sa liste d'applications se relit.
+    fn recevoir_etat(&mut self, e: Etat) -> Task<Msg> {
+        let relire = self.toasts.history != e.historique;
+        let t = &mut self.toasts;
+        t.copie = true;
+        t.active = e.notifications;
+        t.dnd = e.silence;
+        t.dnd_until = e.silence_fin;
+        t.dnd_mode = e.silence_mode;
+        t.dnd_label = e.silence_nom;
+        t.inhibitors = e.silence_demandes;
+        t.share_auto = e.silence_partage;
+        t.share_on = e.partage_ecran;
+        t.history = e.historique;
+        self.mfa = e.coffre;
+        self.panorama.hidden = e.panorama_caches.into_iter().collect();
+        let Some(p) = self.panel.as_mut() else {
+            return Task::none();
+        };
+        p.colors.status = e.couleurs.into_iter().collect();
+        let tab = p.tab;
+        if relire && matches!(tab, "notifications" | "focus") {
+            super::plugins::on_show(self, tab)
+        } else {
+            Task::none()
+        }
+    }
+}
+
+/// Un relevé du bureau : arrêté, ou en marche avec ce qu'il a répondu (rien
+/// d'un hyprdesk plus ancien, qui ne connaît pas la commande).
+#[derive(Debug, Clone, PartialEq)]
+enum Bureau {
+    Arrete,
+    EnMarche(Option<Box<Etat>>),
+}
+
+fn relever() -> Bureau {
+    match control::send(Command::SettingsState) {
+        Err(_) => Bureau::Arrete,
+        Ok(r) => Bureau::EnMarche(serde_json::from_str(&r).ok().map(Box::new)),
+    }
+}
+
 #[derive(Debug, Clone)]
 enum Message {
     Ui(Box<Msg>),
-    /// Le bureau tourne-t-il ?
-    Bureau(bool),
+    Bureau(Bureau),
     /// Une autre commande demande une page à cette fenêtre.
     Demande(String),
     /// Lance le bureau arrêté.
@@ -96,7 +184,7 @@ impl Reglages {
                 ouvrir.discard(),
                 charger.map(ui),
                 montrer.map(ui),
-                releve_bureau(),
+                Task::perform(releve(), Message::Bureau),
             ]),
         )
     }
@@ -106,9 +194,13 @@ impl Reglages {
             Message::Ui(m) => self.ui(*m).map(ui),
             Message::Bureau(b) => {
                 // Le thème choisi pendant l'arrêt est posé par la fenêtre.
-                self.app.sans_bureau = !b;
-                self.bureau = Some(b);
-                Task::none()
+                self.app.sans_bureau = b == Bureau::Arrete;
+                self.bureau = Some(b != Bureau::Arrete);
+                match b {
+                    Bureau::EnMarche(Some(e)) => self.app.recevoir_etat(*e).map(ui),
+                    // Rien de ce qu'il tenait n'est plus vrai.
+                    _ => self.app.recevoir_etat(Etat::default()).map(ui),
+                }
             }
             Message::Demande(page) => {
                 premier_plan();
@@ -267,7 +359,7 @@ impl Reglages {
 }
 
 /// Confie une commande au bureau ; arrêté, elle est sans objet.
-fn au_bureau(c: Command) -> Task<Msg> {
+pub(super) fn au_bureau(c: Command) -> Task<Msg> {
     Task::perform(
         async move { tokio::task::spawn_blocking(move || control::send(c)).await },
         |r| {
@@ -279,15 +371,10 @@ fn au_bureau(c: Command) -> Task<Msg> {
     )
 }
 
-/// Le bureau répond-il sur sa socket ?
-async fn bureau_en_marche() -> bool {
-    tokio::task::spawn_blocking(|| control::send(Command::Status).is_ok())
+async fn releve() -> Bureau {
+    tokio::task::spawn_blocking(relever)
         .await
-        .unwrap_or(false)
-}
-
-fn releve_bureau() -> Task<Message> {
-    Task::perform(bureau_en_marche(), Message::Bureau)
+        .unwrap_or(Bureau::Arrete)
 }
 
 /// L'état du bureau, dit quand il change.
@@ -298,9 +385,9 @@ fn presence() -> impl Stream<Item = Message> {
             let mut vu = None;
             loop {
                 tokio::time::sleep(PRESENCE).await;
-                let b = bureau_en_marche().await;
-                if vu != Some(b) {
-                    vu = Some(b);
+                let b = releve().await;
+                if vu.as_ref() != Some(&b) {
+                    vu = Some(b.clone());
                     let _ = out.send(Message::Bureau(b)).await;
                 }
             }
@@ -387,7 +474,7 @@ pub fn run(config_path: PathBuf, page: Option<String>) -> Result<(), String> {
         tracing::warn!("{} : {e}", config_path.display());
     }
     let page = page.unwrap_or_else(|| super::plugins::desktop::INFO.id.to_string());
-    iced::daemon(
+    let fin = iced::daemon(
         move || Reglages::boot(config_path.clone(), page.clone()),
         Reglages::update,
         Reglages::view,
@@ -401,7 +488,10 @@ pub fn run(config_path: PathBuf, page: Option<String>) -> Result<(), String> {
     .theme(|r: &Reglages, _| r.app.theme.clone())
     .subscription(Reglages::subscription)
     .run()
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string());
+    // Les repères d'« Identifier » ne survivent pas aux Réglages.
+    let _ = control::send(Command::Identify(false));
+    fin
 }
 
 #[cfg(test)]
@@ -453,6 +543,35 @@ mod tests {
             "pas encore de réglages : rien à perdre"
         );
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Ce que le bureau répond se retrouve dans les pages ; arrêté, plus rien
+    /// n'en reste.
+    #[test]
+    fn l_etat_du_bureau_arrive_aux_pages() {
+        let mut bureau = App::boot_with(PathBuf::from("/tmp/hyprdesk-ui-test/config.lua"), true).0;
+        bureau.toasts.active = true;
+        bureau.toasts.dnd = true;
+        bureau.toasts.dnd_until = Some(42);
+        bureau.mfa.installed = true;
+        bureau.panorama.hidden.insert("DP-3".into());
+        let ligne = serde_json::to_string(&bureau.etat_reglages()).unwrap();
+        assert!(!ligne.contains('\n'));
+
+        let mut r = reglages();
+        let recu = Bureau::EnMarche(serde_json::from_str(&ligne).ok());
+        let _ = r.update(Message::Bureau(recu));
+        assert!(!r.app.sans_bureau && r.bandeau().is_none());
+        assert!(r.app.toasts.active && r.app.toasts.dnd && r.app.mfa.installed);
+        assert_eq!(r.app.toasts.dnd_until, Some(42));
+        assert!(r.app.panorama.hidden.contains("DP-3"));
+
+        let _ = r.update(Message::Bureau(Bureau::Arrete));
+        assert!(r.app.sans_bureau && r.bandeau().is_some());
+        assert!(!r.app.toasts.active && !r.app.toasts.dnd && !r.app.mfa.installed);
+        // Un hyprdesk plus ancien répond autre chose : il est là quand même.
+        let _ = r.update(Message::Bureau(Bureau::EnMarche(None)));
+        assert!(r.bandeau().is_none());
     }
 
     /// Un écran annoncé ne crée ni bureau ni barre : la fenêtre note le sien.

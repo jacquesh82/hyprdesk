@@ -1409,7 +1409,8 @@ impl App {
             hypr_source: None,
             preview,
             fenetre,
-            sans_bureau: false,
+            // Tant qu'il n'a pas répondu.
+            sans_bureau: fenetre,
             reglages_lus: false,
             curve_name: String::new(),
             engine_synced: false,
@@ -1443,6 +1444,11 @@ impl App {
     /// (positions d'icônes, modes de bureau), places des fenêtres et
     /// notifications oubliées si la remise les visait, configuration relue.
     pub(in crate::ui) fn after_defaults(&mut self, target: &str) -> Task<Msg> {
+        // Programme des Réglages : l'état remis à zéro est tenu par le bureau.
+        if self.fenetre {
+            let bureau = reglages::au_bureau(control::Command::Defaults(target.to_string()));
+            return Task::batch([bureau, self.load_config()]);
+        }
         let all = target == "all";
         if !self.preview {
             self.layout = Layout::load();
@@ -1515,12 +1521,21 @@ impl App {
             || o.icon_theme != n.icon_theme
             || o.launcher.smartui != n.launcher.smartui
             || o.icon_pack != n.icon_pack;
+        // Ce que la page tire du compositeur se relit une fois que le bureau y a
+        // porté le changement.
+        let apres =
+            || Task::future(tokio::time::sleep(Duration::from_millis(1200))).discard::<Msg>();
+        let touches = (o.keys != n.keys && self.panel.as_ref().is_some_and(|p| p.tab == "keys"))
+            .then(|| apres().chain(self.keys_load()));
+        let options = (o.hypr != n.hypr).then(|| apres().chain(self.load_hypr_current()));
         let theme = self.sync_theme_engine(o.theme != n.theme);
+        let mut tasks = vec![theme];
+        tasks.extend(touches);
+        tasks.extend(options);
         if icones {
-            Task::batch([theme, self.reload_icons()])
-        } else {
-            theme
+            tasks.push(self.reload_icons());
         }
+        Task::batch(tasks)
     }
 
     /// Remplace la config effective en ne refaisant que ce qui a changé : un
@@ -4827,7 +4842,11 @@ impl App {
                     .chain(self.panorama.preview.map(|p| p.win))
                     .collect(),
             ),
-            Msg::Noop | Msg::DrawerFullscreen(..) | Msg::DrawerFloats(..) => Damage::None,
+            Msg::Noop
+            | Msg::DrawerFullscreen(..)
+            | Msg::DrawerFloats(..)
+            // Lu toutes les trois secondes par la fenêtre des Réglages.
+            | Msg::Control(control::Command::SettingsState) => Damage::None,
             // Fantôme de HyprFiles : sa surface seule, à chaque trame.
             Msg::Desk(desktop::DMsg::GhostTick) | Msg::SnapDragTick => Damage::None,
             Msg::SnapDragAt(at) => match self.snap_drag_damage(*at) {
@@ -5024,6 +5043,17 @@ impl App {
                     Task::none()
                 }
                 control::Command::ScreensOff => self.screens_off(),
+                control::Command::Identify(true) => Self::detect_screens().chain(Task::done(
+                    plugins::screens::wrap(plugins::screens::Msg::Identify),
+                )),
+                control::Command::Identify(false) => self.close_identify(),
+                control::Command::SettingsState => {
+                    match serde_json::to_string(&self.etat_reglages()) {
+                        Ok(j) => control::answer_state(&j),
+                        Err(e) => tracing::warn!("{e}"),
+                    }
+                    Task::none()
+                }
                 control::Command::DropQuery(q) => self.desk_drop_query(q),
                 control::Command::DragGhost(q) => self.files_ghost_request(&q),
                 control::Command::FilesSelection(q) => self.panorama_look_files(&q),
@@ -5063,6 +5093,9 @@ impl App {
                 control::Command::Mymfa(a) => match a.as_str() {
                     "lock" => self.mfa_update(mymfa::MMsg::Lock),
                     "setup" => self.mfa_update(mymfa::MMsg::Setup(None)),
+                    a if a.starts_with("setup ") => {
+                        self.mfa_update(mymfa::MMsg::Setup(Some(a[6..].trim().into())))
+                    }
                     "open" => self.mfa_fenetre_open(),
                     "codes" => self.open_search_with(":2fa "),
                     "logins" => self.open_search_with(":mdp "),

@@ -524,7 +524,7 @@ impl App {
         let Some(p) = &self.panel else {
             return Space::new().width(0).height(0).into();
         };
-        if p.tour.is_some() || self.cfg.general.tour_seen {
+        if p.tour.is_some() || self.cfg.general.tour_seen || self.sans_bureau {
             return Space::new().width(0).height(0).into();
         }
         let th = &self.cfg.general.theme;

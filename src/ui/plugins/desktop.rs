@@ -1021,7 +1021,8 @@ impl App {
         let mut col = column![].spacing(10);
         // Services qu'un autre programme tient déjà : LYRA peut aider à
         // laisser la main à hyprdesk.
-        let conflicts = crate::takeover::cached(self.toasts.active, g.clipboard_history);
+        let conflicts =
+            crate::takeover::cached(self.toasts.active || self.sans_bureau, g.clipboard_history);
         if !conflicts.is_empty() {
             col = col.push(self.section("Tenu par un autre programme"));
             col = col.push(
@@ -1248,6 +1249,10 @@ impl App {
                     p.desktop.window_places = n;
                 }
                 Task::none()
+            }
+            Msg::ForgetWindowPlaces if self.fenetre => {
+                crate::ui::reglages::au_bureau(crate::control::Command::ForgetWindowPlaces)
+                    .chain(Task::done(wrap(Msg::WindowPlacesForgotten(Ok(())))))
             }
             Msg::ForgetWindowPlaces => {
                 let reply = self.windows.forget();

@@ -441,6 +441,9 @@ pub struct Toasts {
     pub list: Vec<Toast>,
     /// hyprdesk tient le service (sinon wayle, mako… affichent).
     pub active: bool,
+    /// Copie de l'état du bureau, dans le programme des Réglages : lui seul
+    /// le publie.
+    pub copie: bool,
     /// Historique (les plus récentes d'abord), hors notifications `transient`.
     pub history: Vec<Notification>,
     /// Ne pas déranger : pas de bulle, sauf pour une notification critique.
@@ -593,7 +596,7 @@ pub(super) fn silence_ends(until: i64) -> impl Stream<Item = TMsg> {
 impl Toasts {
     /// Écrit l'état lu par le module de barre et `hyprdesk notifications`.
     fn publish(&self) {
-        if self.active {
+        if self.active && !self.copie {
             let mut state =
                 crate::notifications::render_state(self.dnd, self.dnd_until, &self.history);
             // Les demandes de silence des applications (MLG-479).

@@ -1799,29 +1799,40 @@ impl App {
             iced::widget::Stack::with_children(layers),
             // Disposition des Réglages (MLG-616) : à portée quelle qu'elle soit.
             self.choix_disposition(),
-            self.focusable(
-                button(
-                    text(crate::i18n::tr("Visite guidée"))
-                        .font(self.font)
-                        .size(crate::ui::tokens::ts(12.0))
-                )
-                .padding([4, 10])
-                .style(button::text)
-                .on_press(Msg::Panel(PanelMsg::Tour(super::tour::TourMsg::Start)))
-            ),
-            self.focusable(
-                button(
-                    text(crate::i18n::tr("Assistant"))
-                        .font(self.font)
-                        .size(crate::ui::tokens::ts(12.0))
-                )
-                .padding([4, 10])
-                .style(button::text)
-                .on_press(Msg::Control(crate::control::Command::Wizard))
-            ),
         ]
         .spacing(12)
         .align_y(Alignment::Center);
+        // Visite et assistant se dessinent sur le bureau : arrêté, le programme
+        // des Réglages ne les propose pas.
+        let actions = if self.sans_bureau {
+            actions
+        } else {
+            actions
+                .push(
+                    self.focusable(
+                        button(
+                            text(crate::i18n::tr("Visite guidée"))
+                                .font(self.font)
+                                .size(crate::ui::tokens::ts(12.0)),
+                        )
+                        .padding([4, 10])
+                        .style(button::text)
+                        .on_press(Msg::Panel(PanelMsg::Tour(super::tour::TourMsg::Start))),
+                    ),
+                )
+                .push(
+                    self.focusable(
+                        button(
+                            text(crate::i18n::tr("Assistant"))
+                                .font(self.font)
+                                .size(crate::ui::tokens::ts(12.0)),
+                        )
+                        .padding([4, 10])
+                        .style(button::text)
+                        .on_press(Msg::Control(crate::control::Command::Wizard)),
+                    ),
+                )
+        };
         let titles = column![
             // Le titre nomme le paquet visible, comme une fenêtre macOS nomme
             // son volet (HIG PAT-16) ; « Réglages » reste en surligne.
