@@ -208,6 +208,9 @@ const CARD_WIDTH: f32 = 380.0;
 const POWER_WIDTH: f32 = 310.0;
 const POWER_HEIGHT: f32 = 44.0;
 const LOGO_WIDTH: f32 = 300.0;
+/// Corps du nom « kinesis_desktop » écrit à la place du logo, pour une largeur
+/// de 1 : il tient dans la place du logo.
+const NOM_PAR_LARGEUR: f32 = 0.11;
 /// Le formulaire dans son état le plus haut : identifiant, environnement,
 /// message sur deux lignes, question, réponse, erreur sur deux lignes.
 const FORM_HEIGHT: f32 = 300.0;
@@ -1251,7 +1254,17 @@ impl Greeter {
             _ => Space::new().width(Length::Fill).height(Length::Fill).into(),
         };
         // Logo en haut, à la largeur de la zone de connexion, s'il y tient.
-        let logo: Element<'_, GMsg> = if fit.logo > 0.0 {
+        // kinesis_desktop écrit son nom : l'image porte celui de hyprdesk.
+        let logo: Element<'_, GMsg> = if fit.logo > 0.0 && hyprdesk_i18n::bureau::paquet_kinesis() {
+            text(hyprdesk_i18n::bureau::bureau().nom())
+                .font(iced::Font {
+                    weight: iced::font::Weight::Bold,
+                    ..self.font
+                })
+                .size(fit.logo * NOM_PAR_LARGEUR)
+                .color(Color::WHITE)
+                .into()
+        } else if fit.logo > 0.0 {
             image(self.logo.clone()).width(fit.logo).into()
         } else {
             Space::new().into()

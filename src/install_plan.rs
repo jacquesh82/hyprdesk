@@ -488,7 +488,7 @@ fn has_wrapper() -> bool {
 pub const SESSION_FILE: &str = "/usr/share/wayland-sessions/hyprdesk.desktop";
 
 /// Celle de Kinesis : du paquet kinesis_desktop, sinon de l'installateur de
-/// Kinesis (`session/installer.sh`).
+/// Kinesis (`session/install.sh`).
 pub const SESSION_KINESIS: &str = "/usr/share/wayland-sessions/kinesis_desktop.desktop";
 const SESSION_KINESIS_SOURCES: &str = "/usr/share/wayland-sessions/kinesis-hyprdesk.desktop";
 

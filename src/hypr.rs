@@ -2731,7 +2731,7 @@ pub fn notify(icon: u8, ms: u32, msg: &str) {
                 .name("hyprdesk-notifications".into())
                 .spawn(move || {
                     while let Ok((icon, ms, msg)) = rx.recv() {
-                        if let Err(e) = ipc::notify(icon, ms, "0", &msg) {
+                        if let Err(e) = ipc::request(&notification(icon, ms, &msg)) {
                             tracing::warn!("{}", crate::tr!("notification Hyprland : {e}", e = e));
                         }
                     }
@@ -2744,8 +2744,23 @@ pub fn notify(icon: u8, ms: u32, msg: &str) {
     }
 }
 
+/// La demande `notify` : le message va jusqu'au bout de la ligne et s'affiche
+/// tel quel, guillemets compris s'il en avait (ceux d'`ipc::notify`).
+fn notification(icon: u8, ms: u32, msg: &str) -> String {
+    let msg = msg.split_whitespace().collect::<Vec<_>>().join(" ");
+    format!("notify {} {ms} 0 {msg}", icon.min(4))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn notification_sans_guillemets() {
+        assert_eq!(
+            super::notification(1, 6000, "hyprdesk : créée —\n « /a b »"),
+            "notify 1 6000 0 hyprdesk : créée — « /a b »"
+        );
+    }
+
     #[test]
     fn glisse_par_la_barre_de_titre() {
         let d = |address: &str, at, dropped| super::TitleDrag {

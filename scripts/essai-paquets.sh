@@ -91,6 +91,11 @@ if [ -d "$k" ]; then
         [ -x "$f" ] || ko "$f, nommé par la session ou le portail, absent"
     done
     [ "$(readlink -f /usr/bin/kinesis)" = "$k/kinesis" ] || ko "commande kinesis absente"
+    # La session n'emploie que des options que ce Kinesis connaît.
+    "$k/kinesis" --help > /tmp/aide 2>&1
+    for o in $(sed -n 's/^exec "$dossier\/kinesis"//p' "$k/session" | grep -oE -e '--[a-z-]+'); do
+        grep -qwF -e "$o" /tmp/aide || ko "la session emploie $o, que Kinesis n'a pas"
+    done
     [ -f /etc/pam.d/kinesis_desktop-lock ] || ko "/etc/pam.d/kinesis_desktop-lock absent"
     case " $attendus " in
         *" hyprdesk "*) ;;

@@ -66,9 +66,9 @@ scripts/package.sh --conteneur --bureaux --kinesis ../mindlog.kinesis
 
 Les paquets arrivent dans `dist/`. `--conteneur` compile dans Debian 13
 (Docker), pour qu'ils servent aussi à des distributions plus anciennes ;
-`--bureaux` laisse de côté les applications. L'installateur de Kinesis (`session/installer.sh`) pose lui aussi
+`--bureaux` laisse de côté les applications. L'installateur de Kinesis (`session/install.sh`) pose lui aussi
 `kinesis-portals.conf` : retirez ce qu'il a posé avant d'installer le paquet
-(`sudo session/installer.sh --retirer`).
+(`sudo session/install.sh --remove`).
 
 ## Ce qui est posé
 

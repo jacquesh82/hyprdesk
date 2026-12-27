@@ -66,9 +66,9 @@ scripts/package.sh --conteneur --bureaux --kinesis ../mindlog.kinesis
 
 The packages land in `dist/`. `--conteneur` builds in Debian 13 (Docker), so
 that they also serve older distributions; `--bureaux` leaves the applications
-out. Kinesis's own installer (`session/installer.sh`) also installs
+out. Kinesis's own installer (`session/install.sh`) also installs
 `kinesis-portals.conf`: remove what it installed before you install the package
-(`sudo session/installer.sh --retirer`).
+(`sudo session/install.sh --remove`).
 
 ## What gets installed
 
