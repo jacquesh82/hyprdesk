@@ -901,6 +901,8 @@ impl App {
         let mut create = Task::none();
         p.surface = match reuse {
             Some(id) => id,
+            // Programme des Réglages : la fenêtre porte le volet.
+            None if self.fenetre => win,
             None => {
                 let id = Id::unique();
                 let monitor = self.surfaces.get(&win).cloned().unwrap_or_default();
@@ -948,6 +950,10 @@ impl App {
             start: std::time::Instant::now(),
             dur: self.motion_duration(),
         });
+        // La fenêtre du programme paraît d'elle-même, sans fondu à suivre.
+        if self.fenetre {
+            self.panel_fade = None;
+        }
         self.desk.selected = None;
         let themes = Task::perform(
             async {
@@ -1055,6 +1061,16 @@ impl App {
     }
 
     pub(in crate::ui) fn save(&self) -> Task<Msg> {
+        // Programme des Réglages ouvert sur un fichier illisible : écrire
+        // remplacerait tous les réglages par ceux de cette seule page.
+        if self.fenetre && !self.reglages_lus {
+            crate::hypr::notify(
+                4,
+                6000,
+                crate::i18n::tr("hyprdesk : réglages non enregistrés — settings.lua est illisible"),
+            );
+            return Task::none();
+        }
         let (s, path) = (self.settings.clone(), self.config_path.clone());
         let revision = crate::storage::revision();
         self.settings_revision
@@ -1359,6 +1375,12 @@ impl App {
     // -- Vue -----------------------------------------------------------------------
 
     pub(super) fn panel_width(&self) -> f32 {
+        // Dans sa fenêtre, le volet la remplit : pas de marge autour de lui.
+        if self.fenetre
+            && let Some(p) = &self.panel
+        {
+            return self.size_of(p.win).width + 2.0 * DRAWER_GAP;
+        }
         self.drawer_width(self.panel.as_ref().map(|p| p.win), DRAWER_W)
     }
 
@@ -1942,6 +1964,19 @@ impl App {
         .padding(24)
         .width(self.panel_width() - 2.0 * DRAWER_GAP)
         .height(Length::Fill);
+        if self.fenetre {
+            let fond = color(self.cfg.general.theme.bg, 1.0);
+            return container(card)
+                .id(iced::widget::Id::new(PANEL_ID))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .style(move |_| container::Style {
+                    background: Some(fond.into()),
+                    text_color: Some(fg),
+                    ..Default::default()
+                })
+                .into();
+        }
         // Sans flou de Hyprland, la transparence rend le tiroir illisible.
         // La surface de lecture du thème (MLG-282) est fondue dans le
         // tiroir entier : un rectangle à part, sous le contenu seul, se

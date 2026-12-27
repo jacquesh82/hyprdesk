@@ -629,6 +629,9 @@ impl App {
 
     /// Crée, recrée ou ferme les surfaces de barre selon la config et les écrans.
     pub(in crate::ui) fn sync_bars(&mut self) -> Task<Msg> {
+        if self.fenetre {
+            return Task::none();
+        }
         // `"primary"` dans la liste : l'écran principal, quel que soit son nom.
         let primary = self.primary_monitor();
         let want: Vec<String> = match &self.cfg.bar {

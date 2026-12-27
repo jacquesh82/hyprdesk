@@ -58,6 +58,7 @@ pub mod preview;
 mod problem;
 pub(crate) mod quicklook;
 mod quicklook_demon;
+pub mod reglages;
 mod screens_off;
 mod search;
 mod selectable;
@@ -822,6 +823,13 @@ pub struct App {
     hypr_source: Option<Arc<crate::hyprsrc::Source>>,
     /// Aperçu ou essais : rien n'est écrit dans les fichiers de Hyprland.
     preview: bool,
+    /// Programme des Réglages (`reglages.rs`, MLG-797) : l'interface seule. Le
+    /// bureau, à part, tient la session et applique ce qui est enregistré.
+    fenetre: bool,
+    /// Programme des Réglages, bureau arrêté.
+    sans_bureau: bool,
+    /// `settings.lua` a été lu : `settings` en vient, il peut être récrit.
+    reglages_lus: bool,
     /// Nom de la courbe d'animation en cours de création.
     curve_name: String,
     /// Première synchronisation avec le moteur de thème faite.
@@ -1190,8 +1198,39 @@ impl App {
         Self::boot_with(config_path, false)
     }
 
-    fn boot_with(config_path: PathBuf, preview: bool) -> (Self, Task<Msg>) {
-        let mut app = App {
+    /// Le programme des Réglages (`reglages.rs`) : la configuration et les
+    /// applications, rien de ce que tient le bureau.
+    fn boot_fenetre(config_path: PathBuf) -> (Self, Task<Msg>) {
+        let mut app = Self::neuve(config_path, false, true);
+        // Lus avant d'ouvrir : un réglage changé aussitôt s'ajoute à ceux du
+        // fichier. Illisibles, rien ne s'enregistre ([`Self::save`]).
+        match config::lua::load_settings_only(&app.config_path) {
+            Ok(c) => {
+                app.settings = DeskSettings::from_config(&c);
+                app.reglages_lus = true;
+            }
+            Err(e) => tracing::warn!("{}", crate::tr!("settings.lua : {e}", e = e)),
+        }
+        let t = Task::batch([app.load_config(), Self::applications()]);
+        (app, t)
+    }
+
+    /// Applications installées, lues hors du fil de l'interface.
+    fn applications() -> Task<Msg> {
+        Task::perform(
+            async {
+                tokio::task::spawn_blocking(launch::installed_apps)
+                    .await
+                    .unwrap_or_default()
+            },
+            Msg::Apps,
+        )
+    }
+
+    fn neuve(config_path: PathBuf, preview: bool, fenetre: bool) -> Self {
+        // Ni fenêtres, ni couleurs d'écran, ni état du bureau à tenir.
+        let seule = preview || fenetre;
+        App {
             lua: LuaHandle::spawn(),
             config_path,
             cfg: Arc::new(Config::default()),
@@ -1229,7 +1268,7 @@ impl App {
             desk: desktop::State::default(),
             snap_drag: None,
             // État réel : une instance précédente a pu le laisser chargé.
-            hyprbars_on: !preview && crate::hyprbars::loaded(),
+            hyprbars_on: !seule && crate::hyprbars::loaded(),
             hyprbars_look: None,
             focus_applied: Vec::new(),
             cursor: HashMap::new(),
@@ -1255,7 +1294,7 @@ impl App {
             theme: make_theme(&Config::default()),
             key_report: Default::default(),
             in_submap: false,
-            windows: if preview {
+            windows: if seule {
                 crate::windows::WindowManager::disabled()
             } else {
                 crate::windows::WindowManager::spawn()
@@ -1277,7 +1316,7 @@ impl App {
             key_conflict_later: false,
             tour_win: None,
             wizard: None,
-            tips: (!preview).then(|| crate::tips::State::load(&crate::tips::state_path())),
+            tips: (!seule).then(|| crate::tips::State::load(&crate::tips::state_path())),
             search: None,
             icon_menu: None,
             switcher: None,
@@ -1320,7 +1359,7 @@ impl App {
             mods: keyboard::Modifiers::default(),
             light_ddc_at: None,
             audio: bar::Audio::default(),
-            ws_modes: if preview {
+            ws_modes: if seule {
                 HashMap::new()
             } else {
                 Layout::load()
@@ -1329,7 +1368,7 @@ impl App {
                     .filter_map(|(w, m)| Some((w.clone(), DesktopMode::parse(m)?)))
                     .collect()
             },
-            persist_modes: !preview,
+            persist_modes: !seule,
             applied: HashMap::new(),
             nobar: HashSet::new(),
             window_gaps: Vec::new(),
@@ -1338,7 +1377,7 @@ impl App {
             click_monitor: None,
             lyra_rule: None,
             identify: Vec::new(),
-            gamma: if preview {
+            gamma: if seule {
                 crate::colors::Gamma::disabled()
             } else {
                 crate::colors::Gamma::spawn()
@@ -1369,18 +1408,18 @@ impl App {
             hypr_current: Default::default(),
             hypr_source: None,
             preview,
+            fenetre,
+            sans_bureau: false,
+            reglages_lus: false,
             curve_name: String::new(),
             engine_synced: false,
             tray_suivi: crate::tray::Suivi::default(),
-        };
-        let apps = Task::perform(
-            async {
-                tokio::task::spawn_blocking(launch::installed_apps)
-                    .await
-                    .unwrap_or_default()
-            },
-            Msg::Apps,
-        );
+        }
+    }
+
+    fn boot_with(config_path: PathBuf, preview: bool) -> (Self, Task<Msg>) {
+        let mut app = Self::neuve(config_path, preview, false);
+        let apps = Self::applications();
         // Watcher de la zone de notification pris dès le démarrage, avant
         // tout relevé : ni verrou ni écran éteint ne le retardent (MLG-440).
         let tray = app.tray_sync();
@@ -1466,6 +1505,24 @@ impl App {
         ])
     }
 
+    /// Suite d'[`Self::install_config`] dans le programme des Réglages :
+    /// l'apparence de la fenêtre et les images de ses pages. Raccourcis,
+    /// veille, composants, règles et fichiers de Hyprland sont au bureau.
+    fn config_en_fenetre(&mut self, old: &Config) -> Task<Msg> {
+        let (o, n) = (&old.general, &self.cfg.general);
+        let icones = self.icons_gen == 0
+            || old.icons != self.cfg.icons
+            || o.icon_theme != n.icon_theme
+            || o.launcher.smartui != n.launcher.smartui
+            || o.icon_pack != n.icon_pack;
+        let theme = self.sync_theme_engine(o.theme != n.theme);
+        if icones {
+            Task::batch([theme, self.reload_icons()])
+        } else {
+            theme
+        }
+    }
+
     /// Remplace la config effective en ne refaisant que ce qui a changé : un
     /// réglage modifié en direct, ou un rechargement identique, ne fait ni
     /// clignoter les icônes ni repartir le diaporama.
@@ -1502,6 +1559,9 @@ impl App {
         if crate::wallpaper_fx::set(crate::wallpaper_fx::Treatment::of(&self.cfg.general)) {
             self.walls.clear();
             self.shown.clear();
+        }
+        if self.fenetre {
+            return self.config_en_fenetre(&old);
         }
         let mut tasks = Vec::new();
         if !self.preview && (self.icons_gen == 0 || crate::desktop_context::changed(o, n)) {
@@ -1920,6 +1980,9 @@ impl App {
     /// Submap « hyprdesk » active si et seulement si le bureau est affiché
     /// et que la suspension des raccourcis est demandée.
     fn sync_submap(&mut self) -> Task<Msg> {
+        if self.fenetre {
+            return Task::none();
+        }
         // Dès qu'une fenêtre est ouverte depuis le bureau, ses raccourcis
         // habituels doivent pouvoir agir sur elle.
         let want = self.visible
@@ -1940,6 +2003,9 @@ impl App {
     /// qu'un écran est en plein bureau, les valeurs d'avant rendues en sortant
     /// (hors du fil de l'interface). Comme Hyprbars, les options de Hyprland sont globales.
     fn sync_desktop_focus(&mut self) -> Task<Msg> {
+        if self.fenetre {
+            return Task::none();
+        }
         if self.preview {
             return Task::none();
         }
@@ -1977,6 +2043,9 @@ impl App {
     /// Hyprbars : chargé en plein bureau si l'option est active, déchargé
     /// sinon (hors du fil de l'interface).
     fn sync_hyprbars(&mut self) -> Task<Msg> {
+        if self.fenetre {
+            return Task::none();
+        }
         // Aperçu et tests : lancés depuis une session Hyprland, ils y
         // chargeraient le plugin, que le démon n'attend pas et laisserait.
         // Sans greffon, rien à compiler ni à charger.
@@ -2089,6 +2158,9 @@ impl App {
 
     /// Hyprbars chargé : étiquettes mises à jour (seulement les différences).
     fn sync_bar_tags(&mut self) -> Task<Msg> {
+        if self.fenetre {
+            return Task::none();
+        }
         if !self.hyprbars_on {
             return Task::none();
         }
@@ -2148,6 +2220,9 @@ impl App {
     /// Écrit l'état de l'écran de verrouillage (valeurs résolues, part de
     /// chaque écran pour une scène étalée). À chaque config et changement d'écrans.
     fn sync_lock_state(&self) -> Task<Msg> {
+        if self.fenetre {
+            return Task::none();
+        }
         let primary = self.primary_monitor();
         let ws = self
             .monitors
@@ -2201,6 +2276,9 @@ impl App {
     /// des tiroirs ouverts : réglages, assistant, fenêtre de LYRA ; sinon, les
     /// marges de Hyprland et le plein écran entier reviennent.
     fn sync_window_gaps(&mut self) -> Task<Msg> {
+        if self.fenetre {
+            return Task::none();
+        }
         // launcher-only : le dock en bas ; réglages ouverts, quel que soit le
         // mode : le tiroir à droite.
         let panel_on = self.panel.as_ref().map(|p| p.win);
@@ -2515,6 +2593,9 @@ impl App {
     /// (plein bureau) ou rendues, clavier ; le fondu ne joue que quand le
     /// bureau apparaît ou disparaît partout à la fois.
     fn sync_modes(&mut self) -> Task<Msg> {
+        if self.fenetre {
+            return Task::none();
+        }
         use DesktopMode::{FullDesktop as Full, LauncherOnly as Launcher, NoDesktop as No};
         let mut tasks: Vec<Task<Msg>> = Vec::new();
         // Arrivée sur un workspace (ou un écran) à mode imposé : la règle
@@ -2710,6 +2791,10 @@ impl App {
 
     /// Zone réservée par les barres sur l'écran d'une surface (gauche, haut, droite, bas).
     fn reserved(&self, id: Id) -> (f32, f32, f32, f32) {
+        // La fenêtre des Réglages n'a pas de barre à contourner.
+        if self.fenetre {
+            return Default::default();
+        }
         self.monitor(id).map(|m| m.reserved).unwrap_or_default()
     }
 
@@ -2719,6 +2804,9 @@ impl App {
     /// zone utile ; elles font partie du bureau (raccourcis actifs) jusqu'à
     /// la sortie du mode, où elles reprennent leur configuration d'origine.
     fn stash_workspace(&mut self, m: &Monitor) -> Task<Msg> {
+        if self.fenetre {
+            return Task::none();
+        }
         if m.workspace.is_empty() || m.workspace.starts_with("special:") {
             return Task::none();
         }
@@ -2767,6 +2855,9 @@ impl App {
     }
 
     fn restore_stash(&mut self, monitor: Option<&str>) -> Task<Msg> {
+        if self.fenetre {
+            return Task::none();
+        }
         Self::window_result(self.windows.restore(monitor))
     }
 
@@ -3301,6 +3392,10 @@ impl App {
         } else {
             Task::none()
         };
+        // Programme des Réglages : fermer le volet, c'est quitter.
+        if self.fenetre {
+            return end.chain(iced::exit());
+        }
         let from = self
             .panel_fade
             .map(|f| f.value(Instant::now()))
@@ -3369,6 +3464,9 @@ impl App {
     /// Mode du workspace de l'écran visé (celui du clic, sinon l'actif) ;
     /// les autres écrans gardent le leur.
     fn set_mode(&mut self, mode: DesktopMode) -> Task<Msg> {
+        if self.fenetre {
+            return Task::none();
+        }
         let Some(ws) = self
             .target_monitor()
             .and_then(|n| self.monitors.iter().find(|m| m.name == n))
@@ -5619,6 +5717,7 @@ impl App {
                         .load(std::sync::atomic::Ordering::Acquire)
                 {
                     self.settings = s;
+                    self.reglages_lus = true;
                 }
                 Task::none()
             }
@@ -5660,9 +5759,13 @@ impl App {
                 }
                 // Config lue sur le disque (enregistrée) : les fichiers de
                 // Hyprland générés par hyprdesk la suivent (rien si à jour).
-                let files = self.sync_genfiles(&cfg);
-                // Accessibilité portée aux applications (GSettings, MLG-483).
-                let a11y = self.sync_a11y_desktop(&cfg);
+                // Le programme des Réglages les laisse au bureau.
+                let (files, a11y) = if self.fenetre {
+                    (Task::none(), Task::none())
+                } else {
+                    // Accessibilité portée aux applications (GSettings, MLG-483).
+                    (self.sync_genfiles(&cfg), self.sync_a11y_desktop(&cfg))
+                };
                 // Réglages → Écrans ouvert : la mise à l'échelle des
                 // applications relue (`config set app_scaling`, MLG-372),
                 // le temps que Hyprland relise system.lua.
@@ -7131,6 +7234,52 @@ impl App {
         }
     }
 
+    /// Ce que les pages des Réglages suivent tant qu'elles sont affichées :
+    /// dans le tiroir du bureau comme dans leur programme (`reglages.rs`).
+    fn abonnements_reglages(&self) -> Vec<Subscription<Msg>> {
+        let mut subs = Vec::new();
+        // Confidentialité et sécurité ouvert (MLG-485) : qui se sert de la
+        // caméra, du micro ou de l'écran, relevé toutes les 3 s.
+        if self.panel.as_ref().is_some_and(|p| p.tab == "privacy") {
+            subs.push(
+                iced::time::every(Duration::from_secs(3))
+                    .map(|_| plugins::privacy::wrap(plugins::privacy::Msg::Tick)),
+            );
+        }
+        // Capture d'un raccourci : chaque touche, sans modificateurs appliqués.
+        if self
+            .panel
+            .as_ref()
+            .is_some_and(|p| p.keys.capture.is_some())
+        {
+            subs.push(iced::event::listen_with(|e, _, _| match e {
+                Event::Keyboard(keyboard::Event::KeyPressed {
+                    key,
+                    physical_key,
+                    modifiers,
+                    ..
+                }) => Some(plugins::keys::wrap(plugins::keys::Msg::CaptureKey(
+                    key,
+                    physical_key,
+                    modifiers,
+                ))),
+                _ => None,
+            }));
+        }
+        if self.screens_pending.is_some() {
+            subs.push(iced::time::every(Duration::from_secs(1)).map(|_| Msg::ScreensTick));
+        }
+        // Couleurs des écrans ouvertes : problèmes des tables et programmes
+        // gênants revus (un wlsunset lancé après coup apparaît, killswitch).
+        if self.panel.as_ref().is_some_and(|p| p.tab == "colors") {
+            subs.push(
+                iced::time::every(Duration::from_secs(3))
+                    .map(|_| plugins::colors::wrap(plugins::colors::Msg::Status)),
+            );
+        }
+        subs
+    }
+
     fn subscription(&self) -> Subscription<Msg> {
         let mut subs = vec![
             Subscription::run(control::server_stream).map(Msg::Control),
@@ -7286,14 +7435,6 @@ impl App {
             // historique ; n'émet rien.
             subs.push(Subscription::run(crate::perfmon_veille::boucle).map(|()| Msg::Noop));
         }
-        // Confidentialité et sécurité ouvert (MLG-485) : qui se sert de la
-        // caméra, du micro ou de l'écran, relevé toutes les 3 s.
-        if self.panel.as_ref().is_some_and(|p| p.tab == "privacy") {
-            subs.push(
-                iced::time::every(Duration::from_secs(3))
-                    .map(|_| plugins::privacy::wrap(plugins::privacy::Msg::Tick)),
-            );
-        }
         // Modes Concentration programmés (MLG-479) : relevés toutes les 30 s
         // tant que hyprdesk tient le service de notifications.
         if self.toasts.active {
@@ -7361,26 +7502,6 @@ impl App {
                 _ => None,
             }));
         }
-        // Capture d'un raccourci : chaque touche, sans modificateurs appliqués.
-        if self
-            .panel
-            .as_ref()
-            .is_some_and(|p| p.keys.capture.is_some())
-        {
-            subs.push(iced::event::listen_with(|e, _, _| match e {
-                Event::Keyboard(keyboard::Event::KeyPressed {
-                    key,
-                    physical_key,
-                    modifiers,
-                    ..
-                }) => Some(plugins::keys::wrap(plugins::keys::Msg::CaptureKey(
-                    key,
-                    physical_key,
-                    modifiers,
-                ))),
-                _ => None,
-            }));
-        }
         // Volume : suivi des événements de PipeWire plutôt qu'un wpctl toutes
         // les 2 s (MLG-134).
         if !self.raised.is_empty() || self.cfg.bar.is_some() || self.screens_off.is_some() {
@@ -7417,17 +7538,7 @@ impl App {
         if !self.rot.is_empty() {
             subs.push(iced::time::every(Duration::from_secs(1)).map(|_| Msg::Rotate));
         }
-        if self.screens_pending.is_some() {
-            subs.push(iced::time::every(Duration::from_secs(1)).map(|_| Msg::ScreensTick));
-        }
-        // Couleurs des écrans ouvertes : problèmes des tables et programmes
-        // gênants revus (un wlsunset lancé après coup apparaît, killswitch).
-        if self.panel.as_ref().is_some_and(|p| p.tab == "colors") {
-            subs.push(
-                iced::time::every(Duration::from_secs(3))
-                    .map(|_| plugins::colors::wrap(plugins::colors::Msg::Status)),
-            );
-        }
+        subs.extend(self.abonnements_reglages());
         subs.push(self.chat_subscription());
         // Applications relues quand leurs dossiers changent : un lanceur
         // ajouté par le portail DynamicLauncher (MLG-430), une application

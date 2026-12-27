@@ -8010,3 +8010,8 @@
 "injection : clavier et pointeur virtuels de Kinesis" = "input: Kinesis's virtual keyboard and pointer"
 "écran tactile non proposé (Kinesis n'en a pas de virtuel)" = "touchscreen not offered (Kinesis has no virtual one)"
 "Kinesis, qui affiche l'écran de connexion" = "Kinesis, which shows the login screen"
+"fenêtre des Réglages : {e}" = "Settings window: {e}"
+"usage : {nom} [page[/onglet] | ?mots]\n\n  screens        ouvre la page Écrans\n  ?mots          ouvre la recherche sur ces mots" = "usage: {nom} [page[/tab] | ?words]\n\n  screens        opens the Screens page\n  ?words         opens the search on these words"
+"hyprdesk : réglages non enregistrés — settings.lua est illisible" = "hyprdesk: settings not saved — settings.lua cannot be read"
+"Démarrer" = "Start"
+"hyprdesk est arrêté : vos changements sont enregistrés, il les appliquera à son prochain démarrage." = "hyprdesk is stopped: your changes are saved, it will apply them the next time it starts."

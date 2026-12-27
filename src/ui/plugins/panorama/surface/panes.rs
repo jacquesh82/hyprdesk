@@ -543,6 +543,9 @@ impl App {
     /// Zone de saisie de chaque surface (trous de la vidéo) et place de la
     /// fenêtre vidéo ; n'envoie rien si rien n'a changé.
     pub(in crate::ui) fn sync_pip(&mut self) -> Task<Msg> {
+        if self.fenetre {
+            return Task::none();
+        }
         let mut tasks = Vec::new();
         // Mode capture (vidéo sur tout le Panorama) quitté dès qu'une zone
         // l'accueille : profil Raccourcis, page avec lecteur…

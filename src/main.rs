@@ -904,6 +904,42 @@ fn index_cli(args: &[String]) -> ExitCode {
     }
 }
 
+/// `hyprdesk-settings [page[/onglet] | ?mots]` : la fenêtre des Réglages.
+fn reglages(config_path: PathBuf, args: &[String]) -> ExitCode {
+    let nom = ui::reglages::nom();
+    match args.first().map(String::as_str) {
+        Some("-h" | "--help") => {
+            println!(
+                "{}",
+                hyprdesk::tr!(
+                    "usage : {nom} [page[/onglet] | ?mots]\n\n  screens        ouvre la page Écrans\n  ?mots          ouvre la recherche sur ces mots",
+                    nom = nom
+                )
+            );
+            return ExitCode::SUCCESS;
+        }
+        Some("-V" | "--version") => {
+            println!("{nom} {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
+        Some(o) if o.starts_with('-') => {
+            eprintln!("{}", hyprdesk::tr!("option inconnue : {o}", o = o));
+            return ExitCode::from(2);
+        }
+        _ => {}
+    }
+    init_tracing();
+    render::init(&config_path, false);
+    let page = (!args.is_empty()).then(|| args.join(" "));
+    match ui::reglages::run(config_path, page) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{}", hyprdesk::tr!("fenêtre des Réglages : {e}", e = e));
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     // Processus sans fenêtre qui tient les fichiers copiés (presse-papiers,
@@ -936,6 +972,11 @@ fn main() -> ExitCode {
     } else {
         false
     };
+    // Les Réglages dans leur programme (MLG-797) : le même binaire, sous le nom
+    // `hyprdesk-settings` ou `kinesis-settings`.
+    if ui::reglages::appele_par_son_nom(std::env::args_os().next().as_deref()) {
+        return reglages(config_path, &args);
+    }
     let cmd = args.first().map(String::as_str).unwrap_or("daemon");
     // Moteur de l'interface (rendu, carte graphique, fils), préparé tant
     // qu'il n'y a qu'un fil.
@@ -958,6 +999,10 @@ fn main() -> ExitCode {
                 hyprdesk::tr!("hyprdesk {p0}", p0 = env!("CARGO_PKG_VERSION"))
             );
             ExitCode::SUCCESS
+        }
+        // Le programme des Réglages, sans son lien (`hyprdesk settings window`).
+        "settings" if args.get(1).map(String::as_str) == Some("window") => {
+            reglages(config_path, &args[2..])
         }
         // Fenêtre myMFA en application (lancée par le démon via Hyprland).
         "mymfa" if args.get(1).map(String::as_str) == Some("window") => {

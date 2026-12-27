@@ -791,6 +791,9 @@ impl App {
 
     /// Crée ou ferme les surfaces et poignées selon la config et les écrans.
     pub(in crate::ui) fn sync_panorama(&mut self) -> Task<Msg> {
+        if self.fenetre {
+            return Task::none();
+        }
         let want = self.panorama_monitors();
         let mut tasks: Vec<Task<Msg>> = Vec::new();
         // Paquet coupé : plus de lecture (vidéo, radio) ni d'aperçu ; les
@@ -1597,6 +1600,9 @@ impl App {
     /// Halo de LYRA vocale : affiché pendant la conversation (« Lyra »
     /// entendu, réflexion, réponse) sur les écrans choisis (Réglages).
     pub(in crate::ui) fn sync_halo(&mut self) -> Task<Msg> {
+        if self.fenetre {
+            return Task::none();
+        }
         let c = &self.cfg.general.panorama;
         let talking = c.voice
             && matches!(

@@ -329,6 +329,9 @@ impl App {
 
     /// Une surface de lanceur par écran où le bureau est affiché.
     pub(in crate::ui) fn sync_launchers(&mut self) -> Task<UiMsg> {
+        if self.fenetre {
+            return Task::none();
+        }
         use iced_layershell::reexport::{
             Anchor, KeyboardInteractivity, Layer, NewLayerShellSettings, OutputOption,
         };

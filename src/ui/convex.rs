@@ -47,6 +47,9 @@ impl App {
     }
 
     pub(super) fn sync_convex_frames(&mut self) -> Task<Msg> {
+        if self.fenetre {
+            return Task::none();
+        }
         let want: Vec<_> = if self.convex_options().is_some() {
             self.bar_surfaces
                 .values()

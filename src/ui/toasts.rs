@@ -1526,6 +1526,9 @@ impl App {
         Task::none()
     }
     fn sync_convex_toasts(&mut self) -> Task<Msg> {
+        if self.fenetre {
+            return Task::none();
+        }
         let n = self.toasts.list.len();
         let duration = self.bar_duration(self.convex_options().map_or(180, |o| o.duration as u64));
         if n == 0 {
@@ -1644,6 +1647,9 @@ impl App {
     }
 
     pub(super) fn sync_toasts(&mut self) -> Task<Msg> {
+        if self.fenetre {
+            return Task::none();
+        }
         // Plus de bulle : la pile rend le clavier, quel que soit le style
         // (HIG ENT-01).
         if self.toasts.list.is_empty() && self.toasts.keyboard {

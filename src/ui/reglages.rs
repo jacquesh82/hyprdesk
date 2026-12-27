@@ -1,0 +1,502 @@
+//! Les Réglages dans leur propre programme (MLG-797) : `hyprdesk-settings` sur
+//! Hyprland, `kinesis-settings` sur Kinesis.
+//!
+//! Les pages sont celles du tiroir (`panel.rs`, `plugins/`), dans une fenêtre
+//! ordinaire. L'[`App`] qui les porte ne tient que les Réglages
+//! (`App::fenetre`) : ni bureau, ni barre, ni raccourcis, ni veille. Un
+//! réglage changé est écrit dans `settings.lua` ; le bureau, qui surveille ce
+//! fichier, l'applique. Bureau arrêté, la fenêtre s'ouvre quand même et le dit.
+//!
+//! Une seule fenêtre par session : un second lancement montre la première, sur
+//! la page demandée.
+
+use std::io::Write as _;
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use iced::futures::{SinkExt as _, Stream};
+use iced::widget::{Space, button, column, container, row};
+use iced::window::Id;
+use iced::{Alignment, Element, Length, Size, Subscription, Task, keyboard};
+
+use super::panel::PanelMsg;
+use super::{App, Msg, color, engine, hypr, listen, watch_stream};
+use crate::control::{self, Command};
+use crate::i18n::text;
+
+/// Taille d'ouverture : la navigation et une page y tiennent côte à côte.
+const TAILLE: Size = Size::new(1080.0, 780.0);
+/// En dessous, la navigation passe en icônes seules, puis plus rien ne tient.
+const TAILLE_MIN: Size = Size::new(420.0, 480.0);
+/// Relevé du bureau : en marche ou arrêté.
+const PRESENCE: Duration = Duration::from_secs(3);
+
+/// Nom du programme, qui est aussi sa classe de fenêtre et sa commande.
+pub fn nom() -> &'static str {
+    match hyprdesk_i18n::bureau::bureau() {
+        hyprdesk_i18n::bureau::Bureau::Hyprdesk => "hyprdesk-settings",
+        hyprdesk_i18n::bureau::Bureau::Kinesis => "kinesis-settings",
+    }
+}
+
+/// Le programme a été lancé sous le nom des Réglages (lien vers `hyprdesk`).
+pub fn appele_par_son_nom(argv0: Option<&std::ffi::OsStr>) -> bool {
+    argv0
+        .and_then(|a| std::path::Path::new(a).file_name())
+        .is_some_and(|n| n == "hyprdesk-settings" || n == "kinesis-settings")
+}
+
+#[derive(Debug, Clone)]
+enum Message {
+    Ui(Box<Msg>),
+    /// Le bureau tourne-t-il ?
+    Bureau(bool),
+    /// Une autre commande demande une page à cette fenêtre.
+    Demande(String),
+    /// Lance le bureau arrêté.
+    Lancer,
+}
+
+fn ui(m: Msg) -> Message {
+    Message::Ui(Box::new(m))
+}
+
+struct Reglages {
+    app: App,
+    win: Id,
+    /// `None` : pas encore relevé, la fenêtre n'en dit rien.
+    bureau: Option<bool>,
+}
+
+impl Reglages {
+    fn boot(config_path: PathBuf, page: String) -> (Self, Task<Message>) {
+        let (win, ouvrir) = iced::window::open(iced::window::Settings {
+            size: TAILLE,
+            min_size: Some(TAILLE_MIN),
+            platform_specific: iced::window::settings::PlatformSpecific {
+                application_id: nom().into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let (mut app, charger) = App::boot_fenetre(config_path);
+        // La fenêtre tient la place d'un écran : les pages demandent l'écran
+        // qu'elles règlent, connu dès la première réponse du compositeur.
+        app.surfaces.insert(win, String::new());
+        app.sizes.insert(win, TAILLE);
+        let montrer = app.update_inner(Msg::Control(Command::Settings(page)));
+        (
+            Self {
+                app,
+                win,
+                bureau: None,
+            },
+            Task::batch([
+                ouvrir.discard(),
+                charger.map(ui),
+                montrer.map(ui),
+                releve_bureau(),
+            ]),
+        )
+    }
+
+    fn update(&mut self, m: Message) -> Task<Message> {
+        match m {
+            Message::Ui(m) => self.ui(*m).map(ui),
+            Message::Bureau(b) => {
+                // Le thème choisi pendant l'arrêt est posé par la fenêtre.
+                self.app.sans_bureau = !b;
+                self.bureau = Some(b);
+                Task::none()
+            }
+            Message::Demande(page) => {
+                premier_plan();
+                if page.is_empty() {
+                    return Task::none();
+                }
+                self.ui(Msg::Control(Command::Settings(page))).map(ui)
+            }
+            Message::Lancer => {
+                let exe = std::env::current_exe()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_else(|_| hyprdesk_i18n::bureau::bureau().nom().into());
+                let commande = format!(
+                    "{} --config {} start",
+                    crate::launch::sh_quote(&exe),
+                    crate::launch::sh_quote(&self.app.config_path.to_string_lossy())
+                );
+                if let Err(e) = hypr::exec(&commande) {
+                    tracing::warn!("{commande} : {e}");
+                }
+                Task::none()
+            }
+        }
+    }
+
+    fn ui(&mut self, m: Msg) -> Task<Msg> {
+        match m {
+            Msg::Closed(id) if id == self.win => iced::exit(),
+            // L'état du compositeur sert aux pages ; ce que le bureau en fait
+            // (surfaces, règles, fenêtres) reste au bureau.
+            Msg::Hypr(hypr::Update::Monitors(liste)) => self.ecrans(liste),
+            Msg::Hypr(hypr::Update::Workspaces(liste)) => {
+                self.app.workspaces = liste;
+                Task::none()
+            }
+            Msg::Hypr(hypr::Update::Clients(liste, _)) => {
+                self.app.clients = liste;
+                Task::none()
+            }
+            Msg::Hypr(_) => Task::none(),
+            // Une page ouverte par la recherche ou par une autre page.
+            Msg::Control(Command::Settings(_)) => self.app.update_inner(m),
+            // Le reste s'adresse au bureau : mire, assistant, visite…
+            Msg::Control(c) => au_bureau(c),
+            Msg::OpenAssistant => au_bureau(Command::Assistant),
+            Msg::AskLyra(origine, texte) => au_bureau(Command::Ask(origine, texte)),
+            Msg::Panel(PanelMsg::Tour(super::tour::TourMsg::Start)) => au_bureau(Command::Tour),
+            // Le menu d'édition du bureau est une surface à lui.
+            Msg::EditMenu(..) => Task::none(),
+            // Échap ne ferme pas une fenêtre : il vide la recherche.
+            Msg::Key(_, keyboard::Key::Named(keyboard::key::Named::Escape))
+                if self.echap_libre() =>
+            {
+                if self
+                    .app
+                    .panel
+                    .as_ref()
+                    .is_some_and(|p| !p.search.is_empty())
+                {
+                    self.app.update_inner(Msg::Panel(PanelMsg::SearchClear))
+                } else {
+                    Task::none()
+                }
+            }
+            m => self.app.update_inner(m),
+        }
+    }
+
+    /// Échap n'est attendu par rien dans la page : ni capture d'un raccourci,
+    /// ni valeur d'un curseur en cours de saisie.
+    fn echap_libre(&self) -> bool {
+        self.app
+            .panel
+            .as_ref()
+            .is_some_and(|p| p.keys.capture.is_none() && p.slider.is_none())
+    }
+
+    /// Écrans relus : la fenêtre règle celui qui a le focus.
+    fn ecrans(&mut self, liste: Vec<hypr::Monitor>) -> Task<Msg> {
+        let Some(m) = liste.iter().find(|m| m.focused).or_else(|| liste.first()) else {
+            return Task::none();
+        };
+        self.app.surfaces.insert(self.win, m.name.clone());
+        self.app.monitors = liste;
+        App::detect_screens()
+    }
+
+    fn view(&self, id: Id) -> Element<'_, Message> {
+        if id != self.win {
+            return Space::new().into();
+        }
+        let page = self.app.view_surface(id).map(ui);
+        match self.bandeau() {
+            Some(b) => column![b, page].into(),
+            None => page,
+        }
+    }
+
+    /// Bureau arrêté : ce que deviennent les changements, et de quoi le lancer.
+    fn bandeau(&self) -> Option<Element<'_, Message>> {
+        if self.bureau != Some(false) {
+            return None;
+        }
+        let th = &self.app.cfg.general.theme;
+        let (fg, accent) = (color(th.fg, 1.0), color(th.accent, 0.18));
+        let taille = super::tokens::ts(13.0);
+        Some(
+            container(
+                row![
+                    text("hyprdesk est arrêté : vos changements sont enregistrés, il les appliquera à son prochain démarrage.")
+                        .font(self.app.font)
+                        .size(taille)
+                        .color(fg)
+                        .width(Length::Fill),
+                    button(text("Démarrer").font(self.app.font).size(taille))
+                        .padding([6, 14])
+                        .on_press(Message::Lancer),
+                ]
+                .spacing(16)
+                .align_y(Alignment::Center),
+            )
+            .padding([10, 24])
+            .width(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(accent.into()),
+                ..Default::default()
+            })
+            .into(),
+        )
+    }
+
+    fn subscription(&self) -> Subscription<Message> {
+        let mut subs = vec![
+            Subscription::run(hypr::stream).map(Msg::Hypr),
+            Subscription::run_with(self.app.config_path.clone(), |p: &PathBuf| {
+                watch_stream(p.as_path())
+            })
+            .map(|_| Msg::ConfigChanged),
+            Subscription::run(engine::stream).map(|_| Msg::ThemeEngineChanged),
+            Subscription::run(super::plugins::index::status_stream),
+            Subscription::run(crate::launch::apps_changes).map(Msg::Apps),
+            iced::window::resize_events().map(|(id, s)| Msg::Resized(id, s)),
+            iced::window::close_events().map(Msg::Closed),
+            iced::event::listen_with(listen),
+        ];
+        subs.extend(self.app.abonnements_reglages());
+        if self.app.animating() {
+            subs.push(iced::time::every(Duration::from_millis(16)).map(|_| Msg::Frame));
+        }
+        Subscription::batch([
+            Subscription::batch(subs).map(ui),
+            Subscription::run(demandes),
+            Subscription::run(presence),
+        ])
+    }
+}
+
+/// Confie une commande au bureau ; arrêté, elle est sans objet.
+fn au_bureau(c: Command) -> Task<Msg> {
+    Task::perform(
+        async move { tokio::task::spawn_blocking(move || control::send(c)).await },
+        |r| {
+            if let Ok(Err(e)) = r {
+                tracing::warn!("{e}");
+            }
+            Msg::Noop
+        },
+    )
+}
+
+/// Le bureau répond-il sur sa socket ?
+async fn bureau_en_marche() -> bool {
+    tokio::task::spawn_blocking(|| control::send(Command::Status).is_ok())
+        .await
+        .unwrap_or(false)
+}
+
+fn releve_bureau() -> Task<Message> {
+    Task::perform(bureau_en_marche(), Message::Bureau)
+}
+
+/// L'état du bureau, dit quand il change.
+fn presence() -> impl Stream<Item = Message> {
+    iced::stream::channel(
+        1,
+        async |mut out: iced::futures::channel::mpsc::Sender<Message>| {
+            let mut vu = None;
+            loop {
+                tokio::time::sleep(PRESENCE).await;
+                let b = bureau_en_marche().await;
+                if vu != Some(b) {
+                    vu = Some(b);
+                    let _ = out.send(Message::Bureau(b)).await;
+                }
+            }
+        },
+    )
+}
+
+// -- Une seule fenêtre par session -------------------------------------------
+
+fn socket() -> PathBuf {
+    crate::single::lock_path().with_file_name("hyprdesk-settings.sock")
+}
+
+/// Demande la page à la fenêtre déjà ouverte.
+fn demander(page: &str) -> std::io::Result<()> {
+    let mut s = UnixStream::connect(socket())?;
+    s.set_write_timeout(Some(Duration::from_secs(2)))?;
+    s.write_all(format!("{page}\n").as_bytes())
+}
+
+/// Les pages demandées par les lancements suivants.
+fn demandes() -> impl Stream<Item = Message> {
+    iced::stream::channel(
+        4,
+        async |mut out: iced::futures::channel::mpsc::Sender<Message>| {
+            use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, BufReader};
+            let chemin = socket();
+            // Le verrou est tenu : une socket restée là est celle d'une
+            // fenêtre qui n'est plus.
+            let _ = std::fs::remove_file(&chemin);
+            let ecoute = match tokio::net::UnixListener::bind(&chemin) {
+                Ok(l) => l,
+                Err(e) => {
+                    tracing::warn!("{} : {e}", chemin.display());
+                    return;
+                }
+            };
+            while let Ok((s, _)) = ecoute.accept().await {
+                let mut ligne = String::new();
+                let lu = tokio::time::timeout(
+                    Duration::from_secs(2),
+                    BufReader::new(s.take(4096)).read_line(&mut ligne),
+                )
+                .await;
+                if matches!(lu, Ok(Ok(_))) {
+                    let _ = out.send(Message::Demande(ligne.trim().to_string())).await;
+                }
+            }
+        },
+    )
+}
+
+/// Amène la fenêtre au premier plan : sous Wayland, le compositeur seul le peut.
+fn premier_plan() {
+    std::thread::spawn(|| {
+        let adresse = hyprpanel_core::ipc::query_json("clients")
+            .ok()
+            .and_then(|v| {
+                v.as_array()?.iter().find_map(|c| {
+                    (c["class"].as_str() == Some(nom()))
+                        .then(|| c["address"].as_str().map(str::to_string))
+                        .flatten()
+                })
+            });
+        if let Some(a) = adresse
+            && let Err(e) = hypr::focus_window(&a)
+        {
+            tracing::warn!("{e}");
+        }
+    });
+}
+
+/// Ouvre la fenêtre sur `page` (`screens`, `screens/ecran`, `?mots`), ou la
+/// montre si elle est déjà ouverte.
+pub fn run(config_path: PathBuf, page: Option<String>) -> Result<(), String> {
+    let verrou = socket().with_extension("lock");
+    let _garde = match crate::single::acquire(&verrou) {
+        Ok(g) => g,
+        Err(_) => return demander(page.as_deref().unwrap_or("")).map_err(|e| e.to_string()),
+    };
+    // Ouverte avant tout premier lancement du bureau : lui laisser son bureau
+    // de départ, que des réglages déjà enregistrés empêcheraient.
+    if let Err(e) = crate::config::ensure_exists(&config_path) {
+        tracing::warn!("{} : {e}", config_path.display());
+    }
+    let page = page.unwrap_or_else(|| super::plugins::desktop::INFO.id.to_string());
+    iced::daemon(
+        move || Reglages::boot(config_path.clone(), page.clone()),
+        Reglages::update,
+        Reglages::view,
+    )
+    .settings(iced::Settings {
+        fonts: crate::fonts::bundled(),
+        default_font: crate::fonts::DEFAULT,
+        ..Default::default()
+    })
+    .title(|_: &Reglages, _| crate::i18n::tr("Réglages").to_string())
+    .theme(|r: &Reglages, _| r.app.theme.clone())
+    .subscription(Reglages::subscription)
+    .run()
+    .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reglages() -> Reglages {
+        let (r, _) = Reglages::boot(
+            PathBuf::from("/tmp/hyprdesk-reglages-essai/hyprdesk.lua"),
+            "screens".into(),
+        );
+        r
+    }
+
+    #[test]
+    fn nom_du_lien() {
+        let par = |s: &str| appele_par_son_nom(Some(std::ffi::OsStr::new(s)));
+        assert!(par("/usr/bin/hyprdesk-settings"));
+        assert!(par("kinesis-settings"));
+        assert!(!par("/usr/bin/hyprdesk"));
+        assert!(!appele_par_son_nom(None));
+    }
+
+    /// La fenêtre s'ouvre sur la page demandée, sans attendre le compositeur,
+    /// et la page prend toute sa largeur.
+    #[test]
+    fn ouverte_sur_la_page_demandee() {
+        let r = reglages();
+        let p = r.app.panel.as_ref().expect("les Réglages sont ouverts");
+        assert_eq!((p.win, p.surface), (r.win, r.win));
+        assert_eq!(r.app.size_of(r.win), TAILLE);
+        assert!(r.app.panel_width() > TAILLE.width);
+    }
+
+    /// `settings.lua` illisible : la fenêtre s'ouvre, mais n'écrit rien par
+    /// dessus. Corrigé, il redevient modifiable.
+    #[test]
+    fn un_fichier_illisible_n_est_pas_recrit() {
+        let d = std::env::temp_dir().join(format!("hyprdesk-reglages-{}", std::process::id()));
+        let config = d.join("hyprdesk.lua");
+        let fichier = crate::config::lua::settings_path(&config);
+        std::fs::create_dir_all(fichier.parent().unwrap()).unwrap();
+        std::fs::write(&fichier, "ceci n'est pas du Lua (").unwrap();
+        let ouvrir = || Reglages::boot(config.clone(), "desktop".into()).0;
+        assert!(!ouvrir().app.reglages_lus);
+        std::fs::remove_file(&fichier).unwrap();
+        assert!(
+            ouvrir().app.reglages_lus,
+            "pas encore de réglages : rien à perdre"
+        );
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Un écran annoncé ne crée ni bureau ni barre : la fenêtre note le sien.
+    #[test]
+    fn un_ecran_ne_cree_aucune_surface() {
+        let mut r = reglages();
+        let ecran = |nom: &str, focused| hypr::Monitor {
+            name: nom.into(),
+            dpms_off: false,
+            width: 1920,
+            height: 1080,
+            workspace: "1".into(),
+            base: String::new(),
+            focused,
+            reserved: (0.0, 40.0, 0.0, 0.0),
+            x: 0.0,
+            y: 0.0,
+            scale: 1.0,
+        };
+        let _ = r.ui(Msg::Hypr(hypr::Update::Monitors(vec![
+            ecran("DP-1", false),
+            ecran("DP-2", true),
+        ])));
+        assert_eq!(r.app.surfaces.len(), 1);
+        assert_eq!(r.app.surfaces[&r.win], "DP-2");
+        assert!(r.app.bar_surfaces.is_empty());
+        // La place réservée à la barre ne rogne pas la fenêtre.
+        assert_eq!(r.app.size_of(r.win), TAILLE);
+    }
+
+    /// Échap vide la recherche et laisse la fenêtre ouverte.
+    #[test]
+    fn echap_ne_ferme_pas() {
+        let mut r = reglages();
+        let echap = || {
+            Msg::Key(
+                Id::unique(),
+                keyboard::Key::Named(keyboard::key::Named::Escape),
+            )
+        };
+        let _ = r.ui(Msg::Panel(PanelMsg::Search("écran".into())));
+        let _ = r.ui(echap());
+        assert_eq!(r.app.panel.as_ref().map(|p| p.search.as_str()), Some(""));
+        let _ = r.ui(echap());
+        assert!(r.app.panel.is_some() && r.app.panel_fade.is_none());
+    }
+}

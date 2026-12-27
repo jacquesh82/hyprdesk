@@ -52,6 +52,9 @@ impl App {
 
     /// Plus de glisser actif : le fantôme se ferme.
     pub(in crate::ui) fn sync_drag_ghost(&mut self) -> Task<Msg> {
+        if self.fenetre {
+            return Task::none();
+        }
         let active = self.desk.drag.as_ref().is_some_and(|d| d.active);
         match self.desk.ghost {
             Some(g) if !active => {

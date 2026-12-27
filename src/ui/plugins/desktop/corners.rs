@@ -325,6 +325,9 @@ impl App {
 
     /// Crée ou retire les surfaces des coins : écrans, plein écran, réglages.
     pub(in crate::ui) fn sync_corners(&mut self) -> Task<Msg> {
+        if self.fenetre {
+            return Task::none();
+        }
         let g = &self.cfg.general;
         let actions: Vec<(Corner, String)> =
             Corner::ALL.iter().map(|c| (*c, action(g, *c))).collect();

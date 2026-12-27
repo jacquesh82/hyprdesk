@@ -216,6 +216,9 @@ impl App {
     /// LYRA présentée comme le tiroir des réglages (règle Hyprland sur sa
     /// classe `lyra`), recalculée si l'écran principal ou sa zone réservée change.
     pub(in crate::ui) fn sync_lyra_drawer(&mut self) -> Task<UiMsg> {
+        if self.fenetre {
+            return Task::none();
+        }
         let on = self.cfg.plugin_on("assistant")
             && self.cfg.general.assistant_mode == AssistantMode::Window
             && assistant::lyra_installed();
