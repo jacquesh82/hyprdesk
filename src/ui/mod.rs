@@ -6664,6 +6664,14 @@ impl App {
                 {
                     return self.wizard_update(wizard::WMsg::Finish);
                 }
+                // Tab la parcourt ; Entrée et Espace vont à ses commandes.
+                if self.wizard.as_ref().is_some_and(|w| w.win == id) {
+                    return if key == keyboard::Key::Named(keyboard::key::Named::Tab) {
+                        self.wizard_tab(self.mods.shift(), self.mods.control())
+                    } else {
+                        Task::none()
+                    };
+                }
                 // Carte myMFA : Échap l'annule ; Entrée referme « Coffre prêt » ; Tab
                 // passe du mot de passe à sa confirmation et retour.
                 if self.mfa_dialog.is_some()

@@ -159,7 +159,10 @@ manager.
 
 On the first launch, a visual setup wizard walks through the essentials:
 language, screens, keyboard, and default apps. Each choice applies at once;
-the Close button of its header, or Esc, leaves it at any step. Customization
+the Close button of its header, or Esc, leaves it at any step. Without a
+mouse: Enter goes to the next step, Tab reaches each control of the page and
+Space or Enter activates it, Ctrl + Tab goes from the page to the buttons and
+the steps. Customization
 waits: theme and wallpaper, bar, desktop, performance, and sleep keep their
 defaults. The **Assistant** button of Settings or `hyprdesk wizard` reopen
 the wizard with every step.

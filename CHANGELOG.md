@@ -137,6 +137,12 @@ and this project adheres to
 
 ### Fixed
 
+- **The setup wizard works from the keyboard** — only Esc did anything. Tab
+  and Shift + Tab now reach every control of the page, Ctrl + Tab goes from the
+  page to the buttons and the steps, Space or Enter activates, the arrows set
+  a slider or a list, and Enter alone means *Next* (MLG-806).
+- The keyboard focus ring sometimes stayed on the previous control until the
+  next event, in the wizard, Settings and the bar (MLG-806).
 - **Notifications without quotes** — the short messages hyprdesk hands to the
   compositor (“example configuration created”) no longer appear between quotation
   marks (MLG-793).

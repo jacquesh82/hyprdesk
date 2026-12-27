@@ -579,12 +579,29 @@ pub(in crate::ui) fn group<'a>(
     Element::new(Group {
         id: widget::Id::new(id),
         child: child.into(),
+        enter: None,
+    })
+}
+
+/// Une surface entière, nommée `id` pour y borner le focus ([`step`]) :
+/// Entrée y vaut le bouton principal, `enter`, tant qu'aucune commande ne l'a
+/// prise. Tenue enfoncée, elle ne vaut que le premier appui.
+pub(in crate::ui) fn dialog<'a>(
+    id: &'static str,
+    child: impl Into<Element<'a, Msg>>,
+    enter: Msg,
+) -> Element<'a, Msg> {
+    Element::new(Group {
+        id: widget::Id::new(id),
+        child: child.into(),
+        enter: Some(enter),
     })
 }
 
 struct Group<'a, R = Renderer> {
     id: widget::Id,
     child: Element<'a, Msg, Theme, R>,
+    enter: Option<Msg>,
 }
 
 impl<R: renderer::Renderer> Widget<Msg, Theme, R> for Group<'_, R> {
@@ -614,9 +631,13 @@ impl<R: renderer::Renderer> Widget<Msg, Theme, R> for Group<'_, R> {
         operation: &mut dyn widget::Operation,
     ) {
         operation.container(Some(&self.id), layout.bounds());
-        self.child
-            .as_widget_mut()
-            .operate(&mut tree.children[0], layout, renderer, operation);
+        // Le contenu par `traverse` : c'est là que `scope` reconnaît la
+        // surface qu'il borne.
+        operation.traverse(&mut |operation| {
+            self.child
+                .as_widget_mut()
+                .operate(&mut tree.children[0], layout, renderer, operation);
+        });
     }
 
     fn update(
@@ -640,6 +661,17 @@ impl<R: renderer::Renderer> Widget<Msg, Theme, R> for Group<'_, R> {
             shell,
             viewport,
         );
+        if let Some(message) = &self.enter
+            && let Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                key: Key::Named(Named::Enter),
+                repeat: false,
+                ..
+            }) = event
+            && !shell.is_event_captured()
+        {
+            shell.publish(message.clone());
+            shell.capture_event();
+        }
     }
 
     fn draw(
@@ -1079,6 +1111,7 @@ mod tests {
             Element::new(Group {
                 id: widget::Id::new(id),
                 child: iced::widget::Column::with_children((0..n).map(|_| command())).into(),
+                enter: None,
             })
         };
         let mut el: Element<'_, Msg, Theme, ()> =

@@ -90,3 +90,8 @@ leurs interfaces puis les redessine, comme `Action::Reload`.
 - Code d'origine : MIT © waycrate/exwlshelleventloop — texte dans `LICENSE` ;
 - Modifications hyprdesk : décrites ci-dessus ;
 - Redistribution sous MIT.
+
+Correction : une opération de widget (focus au clavier, défilement) demande
+un nouveau dessin (`src/multi_window.rs`, MLG-806). L'original l'applique sans
+rien redessiner : quand elle arrivait après le dessin demandé par son message,
+l'anneau de focus restait à l'ancienne place jusqu'à l'événement suivant.
