@@ -280,6 +280,7 @@ overrides:
       - tesseract-ocr-fra
       - tesseract-ocr-eng
       - restic
+      - cosign
       - cups
       - cups-client
       - cups-ipp-utils
@@ -471,6 +472,7 @@ overrides:
       - "tesseract-data-fra: Texte en direct, français"
       - "tesseract-data-eng: Texte en direct, anglais"
       - "restic: Sauvegarde du dossier personnel (Réglages → Sauvegarde)"
+      - "cosign: signature des releases (obligatoire pour la mise à jour automatique)"
       - "wvkbd: clavier virtuel"
       - "fprintd: empreinte digitale au verrouillage"
       - "pavucontrol: réglages du son avancés"

@@ -228,9 +228,13 @@ Installed from a cloned repository, hyprdesk also checks GitHub for a newer
 release on its own, once a day by default (Settings → About → hyprdesk
 updates, or `self_update` and `self_update_hours`). By default it shows a
 notification whose **Update** button opens `scripts/update.sh` in a
-terminal; `install` runs `update.sh --yes` in the background instead (the
-administrator password may be asked for, hyprdesk restarts at the end, and
-the outcome arrives as a notification); `off` turns the check off.
+terminal; `install` runs `update.sh --yes --release X.Y.Z` in the background
+instead (the administrator password may be asked for, hyprdesk restarts at
+the end, and the outcome arrives as a notification); `off` turns the check
+off. With `install`, nothing is pulled or installed unless
+[cosign](https://docs.sigstore.dev/) confirms that the release is signed, and
+for that very commit: without cosign, hyprdesk only tells you about the new
+version.
 `hyprdesk self-update` checks by hand (exit code `10`: update available),
 `--install` runs `update.sh`.
 

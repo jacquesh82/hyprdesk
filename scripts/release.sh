@@ -20,6 +20,11 @@
 #                               quand cosign est installé, obligatoire avec
 #                               HYPRDESK_REQUIRE_SIGNATURE=1. Code 1 : refusé
 #                               (à appeler AVANT toute élévation).
+#   release_verify_commit <v> <commit>
+#                             → la release v<v> est signée, et par une
+#                               exécution de ci.yml sur ce commit-là : les
+#                               scripts du dépôt à ce commit sont ceux de la
+#                               release. cosign obligatoire. Code 1 : refusé
 #   release_pkg_install <pm> <fichier…> → installe les paquets vérifiés, d'un
 #                               coup (une seule autorisation)
 #   release_pkg_extract <fichier> <pm> <dossier>
@@ -80,6 +85,39 @@ release_pkg_url() {
 # Message d'un refus, sur la sortie d'erreur (hd_run le garde au journal).
 release_refuse() { echo "paquet refusé : $*" >&2; return 1; }
 
+# release_signature <version> <dossier> [options de cosign] : le SHA256SUMS du
+# dossier est signé par le workflow ci.yml de ce dépôt, sur ce tag.
+release_signature() {
+    local version="$1" dir="$2"
+    shift 2
+    curl -fsSL --proto '=https' --max-time 60 -o "$dir/SHA256SUMS.sigstore.json" \
+        "https://github.com/$RELEASE_REPO/releases/download/v${version}/SHA256SUMS.sigstore.json" \
+        || release_refuse "signature SHA256SUMS.sigstore.json absente de la release v$version" || return 1
+    cosign verify-blob \
+        --bundle "$dir/SHA256SUMS.sigstore.json" \
+        --certificate-identity "https://github.com/$RELEASE_REPO/.github/workflows/ci.yml@refs/tags/v${version}" \
+        --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+        "$@" "$dir/SHA256SUMS" >&2 \
+        || release_refuse "signature de SHA256SUMS invalide (ni ce dépôt, ni ce tag${1:+, ou pas ce commit})"
+}
+
+release_verify_commit() {
+    local version="$1" commit="$2" dir rc=0
+    [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || release_refuse "commit « $commit »" || return 1
+    command -v cosign >/dev/null 2>&1 \
+        || release_refuse "cosign absent : la signature de la release v$version ne peut pas être vérifiée" || return 1
+    dir="$(mktemp -d)" || return 1
+    if curl -fsSL --proto '=https' --max-time 60 -o "$dir/SHA256SUMS" \
+        "https://github.com/$RELEASE_REPO/releases/download/v${version}/SHA256SUMS"; then
+        release_signature "$version" "$dir" --certificate-github-workflow-sha "$commit" || rc=1
+    else
+        release_refuse "SHA256SUMS absent de la release v$version" || rc=1
+    fi
+    rm -rf -- "$dir"
+    ((rc == 0)) || return 1
+    echo "signature vérifiée : release v$version construite par ci.yml au commit $commit"
+}
+
 release_verify() {
     local version="$1" file="$2" dir name base want got
     dir="$(dirname "$file")"
@@ -94,14 +132,7 @@ release_verify() {
     [[ "$got" == "$want" ]] || release_refuse "empreinte de $name : $got, attendue $want" || return 1
     echo "empreinte vérifiée : $name ($got)"
     if command -v cosign >/dev/null 2>&1; then
-        curl -fsSL --proto '=https' --max-time 60 -o "$dir/SHA256SUMS.sigstore.json" "$base/SHA256SUMS.sigstore.json" \
-            || release_refuse "signature SHA256SUMS.sigstore.json absente de la release v$version" || return 1
-        cosign verify-blob \
-            --bundle "$dir/SHA256SUMS.sigstore.json" \
-            --certificate-identity "https://github.com/$RELEASE_REPO/.github/workflows/ci.yml@refs/tags/v${version}" \
-            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-            "$dir/SHA256SUMS" >&2 \
-            || release_refuse "signature de SHA256SUMS invalide (ni ce dépôt, ni ce tag)" || return 1
+        release_signature "$version" "$dir" || return 1
         echo "signature vérifiée : SHA256SUMS signé par le workflow ci.yml du tag v$version"
     elif [[ "${HYPRDESK_REQUIRE_SIGNATURE:-0}" == 1 ]]; then
         release_refuse "HYPRDESK_REQUIRE_SIGNATURE=1 et cosign absent : la signature ne peut pas être vérifiée"

@@ -137,6 +137,11 @@ and this project adheres to
 
 ### Fixed
 
+- **Security: automatic updates require a signature** — with *Install by
+  itself*, hyprdesk pulled the latest code and ran its scripts before checking
+  anything. It now moves to the commit of the release only, once `cosign` has
+  confirmed that the release is signed for that commit; without `cosign`, it
+  tells you about the new version instead of installing it (MLG-804).
 - **Notifications without quotes** — the short messages hyprdesk hands to the
   compositor (“example configuration created”) no longer appear between quotation
   marks (MLG-793).

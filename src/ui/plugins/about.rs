@@ -136,7 +136,7 @@ fn mode_detail(m: crate::self_update::Mode) -> &'static str {
             "Une notification quand une nouvelle version paraît sur GitHub ; « Mettre à jour » ouvre la fenêtre de la mise à jour, qui en montre l'avancement et le bilan."
         }
         Mode::Install => {
-            "La nouvelle version s'installe seule, en arrière-plan (scripts/update.sh --yes) : le mot de passe administrateur peut être demandé, et hyprdesk redémarre à la fin. Le compte rendu arrive en notification."
+            "La nouvelle version s'installe seule, en arrière-plan, une fois sa signature vérifiée (cosign) : le mot de passe administrateur peut être demandé, et hyprdesk redémarre à la fin. Le compte rendu arrive en notification."
         }
         Mode::Off => {
             "Aucun relevé : « Vérifier maintenant » et ./scripts/update.sh restent disponibles."
@@ -616,6 +616,12 @@ impl App {
         };
         col = col.push(self.field("", "self_update", column(Mode::ALL.map(choice)).spacing(6)));
         col = col.push(small(crate::i18n::tr(mode_detail(mode)).to_string(), dim));
+        if mode == Mode::Install && !crate::self_update::can_verify() {
+            col = col.push(small(
+                crate::i18n::tr(crate::self_update::NO_VERIFIER).to_string(),
+                crate::ui::tone::warning(),
+            ));
+        }
         if mode != Mode::Off {
             let (list, cur) = intervals(self.cfg.general.self_update_hours);
             col = col.push(

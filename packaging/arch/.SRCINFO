@@ -82,6 +82,7 @@ pkgbase = hyprdesk
 	optdepends = tesseract-data-fra: Live Text, French
 	optdepends = tesseract-data-eng: Live Text, English
 	optdepends = restic: Backup of the home folder (Settings → Backup)
+	optdepends = cosign: release signatures (required for automatic updates)
 	optdepends = wvkbd: on-screen keyboard
 	optdepends = fprintd: fingerprint at the lock screen
 	optdepends = pavucontrol: advanced sound settings
