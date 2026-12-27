@@ -72,7 +72,7 @@ const SETTING_TRIAL: Trial = Trial::Setting {
 /// Le texte d'un point. kinesis_desktop vient d'un paquet, sans les scripts :
 /// le sien ne renvoie pas à `uninstall.sh`.
 fn corps(it: &Item) -> &'static str {
-    if it.pkg == "history" && hyprdesk_i18n::bureau::paquet_kinesis() {
+    if it.pkg == "history" && hyprdesk_compositeur::bureau::paquet_kinesis() {
         return "Chaque changement s'enregistre aussitôt, après une copie de l'état précédent (Général → Historique).";
     }
     it.body

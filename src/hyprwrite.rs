@@ -18,7 +18,7 @@ pub struct Change {
 /// Session Hyprland à vérifier ; jamais pendant les tests (ils ne doivent
 /// pas recharger le Hyprland de la session qui les lance).
 fn in_session() -> bool {
-    !cfg!(test) && std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
+    !cfg!(test) && crate::compositeur::session::ouverte()
 }
 
 fn put(path: &Path, content: Option<&str>) -> std::io::Result<()> {
@@ -29,11 +29,6 @@ fn put(path: &Path, content: Option<&str>) -> std::io::Result<()> {
             _ => Ok(()),
         },
     }
-}
-
-fn reload() {
-    let _ = std::process::Command::new("hyprctl").arg("reload").output();
-    std::thread::sleep(std::time::Duration::from_millis(300));
 }
 
 /// Écrit `changes` (rien si tout est déjà identique) ; recharge Hyprland et
@@ -73,7 +68,7 @@ pub fn write_checked(changes: &[Change]) -> Result<usize, String> {
     if !session {
         return Ok(todo.len());
     }
-    reload();
+    crate::compositeur::hyprctl::recharger_et_attendre();
     let fresh: Vec<String> = crate::hyprcheck::config_errors()
         .into_iter()
         .filter(|e| !before.contains(e))
@@ -82,7 +77,7 @@ pub fn write_checked(changes: &[Change]) -> Result<usize, String> {
         for &i in &todo {
             let _ = put(&changes[i].path, olds[i].as_deref());
         }
-        reload();
+        crate::compositeur::hyprctl::recharger_et_attendre();
         return Err(crate::tr!(
             "configuration laissée telle quelle : Hyprland signalait {e}",
             e = fresh.join(" ; ")

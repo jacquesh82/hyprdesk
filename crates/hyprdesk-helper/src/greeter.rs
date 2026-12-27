@@ -25,7 +25,7 @@ use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use hyprdesk_i18n::bureau::{self, Bureau, bureau};
+use hyprdesk_compositeur::bureau::{self, Bureau, bureau};
 
 pub const CONFIG: &str = "/etc/greetd/config.toml";
 /// Profil de l'écran (lisible par l'utilisateur `greeter`).

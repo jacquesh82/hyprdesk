@@ -1,0 +1,12 @@
+[package]
+name = "hyprdesk-compositeur"
+version = "0.5.2"
+edition = "2024"
+rust-version = "1.99"
+license = "GPL-3.0-or-later"
+description = "Le compositeur qui porte le bureau : hyprdesk sur Hyprland, kinesis_desktop sur Kinesis"
+publish = false
+
+# Aucune dépendance : les applications autonomes et leurs miroirs publics la
+# prennent sans rien tirer d'autre.
+[dependencies]

@@ -1515,7 +1515,7 @@ pub fn remove_all(
 /// référence pas le fragment généré (§8 : le moteur n'édite jamais
 /// hyprland.conf / hyprland.lua lui-même).
 pub fn include_missing_warning(roots: &Roots, fragment: &str) -> Option<String> {
-    let bureau = hyprdesk_i18n::bureau::bureau();
+    let bureau = hyprdesk_compositeur::bureau::bureau();
     for name in ["hyprland.conf", bureau.fichier()] {
         let path = roots.config.join(bureau.dossier()).join(name);
         if path.is_file() {

@@ -10,15 +10,11 @@
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
 use std::time::Duration;
 
 /// Réponse de Hyprland à `command` ; `None` hors de Hyprland.
 fn request(command: &str) -> Option<Vec<u8>> {
-    let runtime = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?);
-    let instance = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")?;
-    let socket = runtime.join("hypr").join(instance).join(".socket.sock");
-    let mut stream = UnixStream::connect(socket).ok()?;
+    let mut stream = UnixStream::connect(hyprdesk_compositeur::session::prise()?).ok()?;
     let wait = Some(Duration::from_millis(300));
     stream.set_read_timeout(wait).ok()?;
     stream.set_write_timeout(wait).ok()?;

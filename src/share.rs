@@ -234,7 +234,10 @@ fn requires(src: &str) -> Vec<String> {
 
 /// Chemins `…/.config/hypr/<chemin>` cités dans une source (scripts…).
 fn cited_in_config(src: &str) -> Vec<String> {
-    let mark = format!("/.config/{}/", hyprdesk_i18n::bureau::bureau().dossier());
+    let mark = format!(
+        "/.config/{}/",
+        hyprdesk_compositeur::bureau::bureau().dossier()
+    );
     let mut out = Vec::new();
     for (i, _) in src.match_indices(&mark) {
         let tail: String = src[i + mark.len()..]

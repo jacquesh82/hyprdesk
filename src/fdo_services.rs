@@ -337,7 +337,7 @@ pub async fn collect(settings: Settings) -> Vec<Service> {
             label,
             what: iface.into(),
             // Kinesis confie la capture au portail wlr, avec le partage.
-            ours: !(crate::compositeur::kinesis()
+            ours: !(!crate::compositeur::actuel().partage_par_xdph()
                 && iface == crate::portal_screenshot::SCREENSHOT
                 && matches!(&holder, Holder::Other(qui) if qui == "wlr")),
             off: false,
@@ -354,13 +354,13 @@ pub async fn collect(settings: Settings) -> Vec<Service> {
         crate::portal_screencast::SCREENCAST,
     )
     .is_some_and(|p| p.nom == crate::filechooser::portal_name());
-    out.push(if crate::compositeur::kinesis() {
-        partage_kinesis(portails.iter().any(|p| p.nom == "wlr"), relayé)
-    } else {
+    out.push(if crate::compositeur::actuel().partage_par_xdph() {
         avec_relais(
             screencast_service(&crate::portal_relance::état_du_partage()),
             relayé,
         )
+    } else {
+        partage_kinesis(portails.iter().any(|p| p.nom == "wlr"), relayé)
     });
     out.push(Service {
         off: !settings.global_menu,

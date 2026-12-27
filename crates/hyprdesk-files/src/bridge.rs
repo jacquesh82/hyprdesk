@@ -146,7 +146,7 @@ pub fn ghost_line(paths: &[PathBuf]) -> String {
 /// Le bureau affiche (ou retire, `paths` vide) l'icône des éléments glissés
 /// hors de la fenêtre. Sans réponse attendue ; sans hyprdesk, rien.
 pub fn show_ghost(paths: &[PathBuf]) {
-    let Some(socket) = hyprdesk_socket() else {
+    let Some(socket) = hyprdesk_compositeur::session::prise_du_bureau() else {
         return;
     };
     // Un seul fil d'envoi : afficher puis retirer arrivent dans cet ordre.
@@ -242,7 +242,9 @@ pub fn clear_selection() {
 
 /// Une ligne au démon, sa réponse lue et ignorée.
 fn send_line(line: &str) {
-    let Some(mut stream) = hyprdesk_socket().and_then(|s| UnixStream::connect(s).ok()) else {
+    let Some(mut stream) =
+        hyprdesk_compositeur::session::prise_du_bureau().and_then(|s| UnixStream::connect(s).ok())
+    else {
         return;
     };
     let _ = stream.set_write_timeout(Some(WAIT));
@@ -252,20 +254,13 @@ fn send_line(line: &str) {
     let _ = stream.read(&mut [0; 64]);
 }
 
-/// Socket de commande du démon hyprdesk de la session Hyprland.
-fn hyprdesk_socket() -> Option<PathBuf> {
-    let runtime = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?);
-    let instance = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")?;
-    Some(runtime.join("hypr").join(instance).join("hyprdesk.sock"))
-}
-
 /// Demande au bureau ce qu'il fait de `paths` lâchés sous le pointeur ;
 /// `Ok(None)` s'il n'en veut pas (pas de bureau sous le pointeur), `Err`
 /// sans hyprdesk.
 pub fn ask_desktop(paths: &[PathBuf], keys: Keys) -> io::Result<Option<DeskTarget>> {
     let line = query_line(paths, keys)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no local path"))?;
-    let socket = hyprdesk_socket()
+    let socket = hyprdesk_compositeur::session::prise_du_bureau()
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no Hyprland session"))?;
     let mut stream = UnixStream::connect(socket)?;
     stream.set_read_timeout(Some(WAIT))?;

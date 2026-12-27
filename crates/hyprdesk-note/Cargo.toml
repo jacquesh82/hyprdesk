@@ -35,6 +35,8 @@ ui = [
 ]
 
 [dependencies]
+# Hyprland ou Kinesis : la session, son hyprctl, le bureau qui tourne.
+hyprdesk-compositeur = { path = "../hyprdesk-compositeur" }
 libc = "0.2"
 # Gros fichiers (MLG-711) : sauts de ligne et recherche en flux.
 memchr = "2"

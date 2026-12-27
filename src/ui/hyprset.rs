@@ -980,7 +980,7 @@ impl App {
             return;
         }
         std::thread::spawn(move || {
-            let _ = std::process::Command::new("hyprctl")
+            let _ = crate::compositeur::hyprctl::commande()
                 .args(["setcursor", &theme, &size.to_string()])
                 .output();
         });
