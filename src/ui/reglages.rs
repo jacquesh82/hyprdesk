@@ -36,9 +36,9 @@ const ATTENTE: Duration = Duration::from_millis(1500);
 
 /// Nom du programme, qui est aussi sa classe de fenêtre et sa commande.
 pub fn nom() -> &'static str {
-    match hyprdesk_i18n::bureau::bureau() {
-        hyprdesk_i18n::bureau::Bureau::Hyprdesk => "hyprdesk-settings",
-        hyprdesk_i18n::bureau::Bureau::Kinesis => "kinesis-settings",
+    match hyprdesk_compositeur::bureau::bureau() {
+        hyprdesk_compositeur::bureau::Bureau::Hyprdesk => "hyprdesk-settings",
+        hyprdesk_compositeur::bureau::Bureau::Kinesis => "kinesis-settings",
     }
 }
 
@@ -208,7 +208,7 @@ pub const BASCULE: &str = "--toggle";
 fn commande(config: &std::path::Path, page: &str) -> String {
     let exe = std::env::current_exe()
         .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| hyprdesk_i18n::bureau::bureau().nom().into());
+        .unwrap_or_else(|_| hyprdesk_compositeur::bureau::bureau().nom().into());
     let mut c = format!(
         "{} --config {} settings window",
         crate::launch::sh_quote(&exe),
@@ -307,7 +307,7 @@ impl Reglages {
             Message::Lancer => {
                 let exe = std::env::current_exe()
                     .map(|p| p.to_string_lossy().into_owned())
-                    .unwrap_or_else(|_| hyprdesk_i18n::bureau::bureau().nom().into());
+                    .unwrap_or_else(|_| hyprdesk_compositeur::bureau::bureau().nom().into());
                 let commande = format!(
                     "{} --config {} start",
                     crate::launch::sh_quote(&exe),
