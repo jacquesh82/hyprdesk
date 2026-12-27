@@ -137,6 +137,10 @@ and this project adheres to
 
 ### Fixed
 
+- **Animations redraw only what moves** — every frame of a fade, of the dock's
+  magnifier or of the Panorama's charts redrew every surface of every screen.
+  Opening Exposé now draws 47 surface frames instead of 117, with the animated
+  surface as smooth as before (MLG-805).
 - **Notifications without quotes** — the short messages hyprdesk hands to the
   compositor (“example configuration created”) no longer appear between quotation
   marks (MLG-793).
