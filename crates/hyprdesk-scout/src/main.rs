@@ -40,6 +40,7 @@ mod portal;
 mod preview;
 mod searching;
 mod status;
+mod tab_scroll;
 mod terminal;
 mod theme;
 mod tour;

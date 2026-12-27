@@ -1519,6 +1519,7 @@ impl App {
             Message::Resize(id, size) => {
                 if let Some(browser) = self.browsers.get_mut(&id) {
                     browser.size = size;
+                    return reveal_tabs(id, browser);
                 }
             }
             Message::Modifiers(id, modifiers) => {
@@ -2571,12 +2572,11 @@ impl App {
             .collect::<Vec<_>>();
         tab.thumbnail_range = 0..0;
         let thumbs = self.update_thumbnails(id, tab);
-        Task::batch(
-            tasks
-                .into_iter()
-                .chain(loads)
-                .chain([thumbs, self.update_preview(id, browser, false)]),
-        )
+        Task::batch(tasks.into_iter().chain(loads).chain([
+            thumbs,
+            self.update_preview(id, browser, false),
+            reveal_tabs(id, browser),
+        ]))
     }
 
     fn push_tab(
@@ -3810,6 +3810,15 @@ pub const THUMB_LARGE: u32 = 256;
 
 /// Icônes de la liste à partir desquelles une image y montre sa vignette.
 pub const ROW_THUMBNAILS: f32 = 32.;
+
+/// Fait défiler la barre d'onglets de chaque volet jusqu'à l'onglet ouvert.
+fn reveal_tabs(id: window::Id, browser: &Browser) -> Task<Message> {
+    Task::batch(
+        browser.panes.iter().enumerate().map(|(index, pane)| {
+            crate::tab_scroll::reveal(id, index, pane.active, pane.tabs.len())
+        }),
+    )
+}
 
 fn focus_input(id: String) -> Task<Message> {
     operation::focus(id.clone()).chain(operation::select_all(id))

@@ -83,7 +83,8 @@ impl App {
                     );
                     browser.panes.push(Pane::new(vec![tab], 0));
                     let second = browser.panes[1].tab_mut();
-                    return self.load(id, second, 0);
+                    let load = self.load(id, second, 0);
+                    return Task::batch([load, reveal_tabs(id, browser)]);
                 }
             }
             TabAction::Sort(sort) => {
