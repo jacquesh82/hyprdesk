@@ -320,13 +320,18 @@ impl Screen {
                 q(&self.name)
             );
         }
-        let mut f = vec![
-            format!("output = {}", q(&self.name)),
+        let mut f = vec![format!("output = {}", q(&self.name))];
+        // Sans ce champ, Hyprland répond « ok » mais laisse éteint un écran
+        // désactivé auparavant.
+        if live {
+            f.push("disabled = false".into());
+        }
+        f.extend([
             format!("mode = {}", q(&self.mode())),
             format!("position = \"{}x{}\"", self.x, self.y),
             format!("scale = {}", scale_str(self.scale)),
             format!("transform = {}", self.transform),
-        ];
+        ]);
         if !self.mirror.is_empty() {
             f.push(format!("mirror = {}", q(&self.mirror)));
         }
@@ -936,7 +941,21 @@ mod tests {
         assert!(!s.lua().contains("bitdepth"));
         // Version de Hyprland sans ces champs : rien d'ajouté, même à chaud.
         let ancien = &bureau()[1];
-        assert_eq!(ancien.lua_live(), ancien.lua());
+        assert_eq!(
+            ancien.lua_live().replace("disabled = false, ", ""),
+            ancien.lua()
+        );
+    }
+
+    #[test]
+    fn reactiver_un_ecran_a_chaud() {
+        let mut s = bureau().remove(0);
+        s.enabled = false;
+        assert!(s.lua_live().contains("disabled = true"));
+        s.enabled = true;
+        assert!(s.lua_live().contains("disabled = false"));
+        // Dans le fichier, relu en entier, l'absence du champ suffit.
+        assert!(!s.lua().contains("disabled"));
     }
 
     #[test]

@@ -223,7 +223,7 @@ pub fn close(c: &IdleCfg) -> Result<String, String> {
                         .and_then(|l| l.into_iter().find(|s| &s.name == m))
                         && let Some(p) = saved_path(m)
                     {
-                        let _ = crate::policy::write_private(&p, s.lua().as_bytes());
+                        let _ = crate::policy::write_private(&p, s.lua_live().as_bytes());
                     }
                     ipc::eval(&format!(
                         "hl.monitor({{ output = \"{}\", disabled = true }})",
@@ -281,7 +281,7 @@ pub fn open() -> Result<String, String> {
         } else if !s.enabled {
             // Désactivé sans ligne gardée : mode préféré, placé automatiquement.
             ipc::eval(&format!(
-                "hl.monitor({{ output = \"{}\", mode = \"preferred\", position = \"auto\", scale = \"auto\" }})",
+                "hl.monitor({{ output = \"{}\", disabled = false, mode = \"preferred\", position = \"auto\", scale = \"auto\" }})",
                 ipc::lua_escape(&s.name)
             ))
             .map_err(|e| e.to_string())?;
