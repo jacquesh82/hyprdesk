@@ -82,6 +82,14 @@ fn main() -> std::process::ExitCode {
     {
         return choose(roots);
     }
+    // « Afficher dans le dossier » des autres applications (MLG-789) : le
+    // service que lance le bus, sans fenêtre, et ce qui le pose.
+    if arguments
+        .first()
+        .is_some_and(|arg| arg == hyprdesk_files::show::OPTION)
+    {
+        return dbus::command(&arguments[1..]);
+    }
     let detach = arguments.first().is_some_and(|arg| arg == "--detach");
     if detach {
         arguments.remove(0);

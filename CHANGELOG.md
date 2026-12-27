@@ -26,6 +26,12 @@ and this project adheres to
   tools installed. What erases data asks you to type the name of the volume, and
   the disk of the running system cannot be changed. UDisks2 does the work and
   asks for authentication (MLG-787).
+- **HyprFiles: Show in folder from other applications** — a browser or a chat
+  application asks the session bus, not the default file manager, and Nautilus,
+  Dolphin or Thunar answered. When HyprFiles is the chosen file manager,
+  hyprdesk now hands it these requests, whether it is open or not, and gives
+  them back when you choose another one. Without hyprdesk:
+  `hyprdesk-scout --show-in-folder on` (MLG-789).
 - **HyprFiles: a Location column** — search results, recent files and the trash
   show the folder of each item in list view. Click its header to sort by
   folder; a path that is too long keeps its end, the whole of it shows on

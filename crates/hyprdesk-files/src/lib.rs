@@ -17,7 +17,9 @@
 //! - [`search`] : langage de recherche de HyprFiles, repris par HyprNote
 //!   (MLG-724) ;
 //! - [`chooser`] : HyprFiles en dialogue Ouvrir / Enregistrer du portail
-//!   (MLG-597).
+//!   (MLG-597) ;
+//! - [`show`] : « Afficher dans le dossier » des autres applications
+//!   (MLG-789).
 
 pub mod bridge;
 pub mod chooser;
@@ -26,6 +28,7 @@ pub mod icons;
 pub mod recent;
 pub mod search;
 pub mod selection;
+pub mod show;
 pub mod transfer;
 pub mod uri;
 

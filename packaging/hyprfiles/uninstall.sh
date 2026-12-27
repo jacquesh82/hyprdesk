@@ -16,6 +16,9 @@ id=io.github.jacquesh82.HyprFiles
 if [[ -L "$bin_dir/hyprfiles" && $(readlink -- "$bin_dir/hyprfiles") == hyprdesk-scout ]]; then
     rm -f -- "$bin_dir/hyprfiles"
 fi
+if [[ -x "$bin_dir/hyprdesk-scout" ]]; then
+    XDG_DATA_HOME="$(realpath -- "$data_dir")" "$(realpath -- "$bin_dir")/hyprdesk-scout" --show-in-folder off || true
+fi
 rm -f -- "$bin_dir/hyprdesk-scout" "$data_dir/applications/$id.desktop" \
     "$data_dir/icons/hicolor/scalable/apps/$id.svg" "$data_dir/metainfo/$id.metainfo.xml" \
     "$data_dir/licenses/hyprdesk-scout/OFL-Mindlog.txt"
