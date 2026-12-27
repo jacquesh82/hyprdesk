@@ -63,6 +63,9 @@ pub(super) struct Etat {
     silence_demandes: Vec<(String, String)>,
     silence_partage: bool,
     partage_ecran: bool,
+    /// Les raccourcis du bureau affiché sont en place : la capture d'une
+    /// combinaison les rend.
+    raccourcis_bureau: bool,
     historique: Vec<crate::notifications::Notification>,
     coffre: crate::mymfa::State,
     /// Écrans dont le Panorama est escamoté.
@@ -72,6 +75,42 @@ pub(super) struct Etat {
 }
 
 impl App {
+    /// Côté bureau : les Réglages s'ouvrent dans leur programme.
+    pub(super) fn reglages_en_fenetre(&self) -> bool {
+        self.cfg.general.settings_window && !self.fenetre && !self.preview
+    }
+
+    /// Côté bureau : lance le programme des Réglages sur `page`. Déjà ouvert,
+    /// il se montre sur cette page ; [`BASCULE`] le ferme s'il a le focus.
+    pub(super) fn ouvrir_reglages(&mut self, page: &str) -> Task<Msg> {
+        // Un tiroir resté ouvert (réglage changé entre-temps) laisse la place.
+        let fermer = if self.panel_open() {
+            let fermer = self.close_panel();
+            if page == BASCULE {
+                return fermer;
+            }
+            fermer
+        } else {
+            Task::none()
+        };
+        let commande = commande(&self.config_path, page);
+        let lancer = Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    hypr::exec(&commande).map_err(|e| format!("{commande} : {e}"))
+                })
+                .await
+            },
+            |r| {
+                if let Ok(Err(e)) = r {
+                    tracing::warn!("{e}");
+                }
+                Msg::Noop
+            },
+        );
+        Task::batch([fermer, lancer])
+    }
+
     /// Côté bureau : la réponse à `settings-state`.
     pub(super) fn etat_reglages(&self) -> Etat {
         let t = &self.toasts;
@@ -84,6 +123,7 @@ impl App {
             silence_demandes: t.inhibitors.clone(),
             silence_partage: t.share_auto,
             partage_ecran: t.share_on,
+            raccourcis_bureau: self.in_submap,
             historique: t.history.clone(),
             coffre: self.mfa.clone(),
             panorama_caches: self.panorama.hidden.iter().cloned().collect(),
@@ -106,6 +146,7 @@ impl App {
         t.share_auto = e.silence_partage;
         t.share_on = e.partage_ecran;
         t.history = e.historique;
+        self.in_submap = e.raccourcis_bureau;
         self.mfa = e.coffre;
         self.panorama.hidden = e.panorama_caches.into_iter().collect();
         let Some(p) = self.panel.as_mut() else {
@@ -142,8 +183,33 @@ enum Message {
     Bureau(Bureau),
     /// Une autre commande demande une page à cette fenêtre.
     Demande(String),
+    /// Bouton ou raccourci des Réglages, la fenêtre étant ouverte : elle a le
+    /// focus (`true`), elle se ferme ; sinon elle se montre.
+    Bascule(bool),
     /// Lance le bureau arrêté.
     Lancer,
+}
+
+/// « Page » demandée par le bouton et le raccourci des Réglages : ouvrir, ou
+/// fermer la fenêtre qui a déjà le focus.
+pub const BASCULE: &str = "--toggle";
+
+/// Commande qui ouvre les Réglages sur `page` : ce binaire, sans dépendre du
+/// lien `hyprdesk-settings`.
+fn commande(config: &std::path::Path, page: &str) -> String {
+    let exe = std::env::current_exe()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| hyprdesk_i18n::bureau::bureau().nom().into());
+    let mut c = format!(
+        "{} --config {} settings window",
+        crate::launch::sh_quote(&exe),
+        crate::launch::sh_quote(&config.to_string_lossy())
+    );
+    if !page.is_empty() {
+        c.push(' ');
+        c.push_str(&crate::launch::sh_quote(page));
+    }
+    c
 }
 
 fn ui(m: Msg) -> Message {
@@ -202,6 +268,19 @@ impl Reglages {
                     _ => self.app.recevoir_etat(Etat::default()).map(ui),
                 }
             }
+            Message::Demande(page) if page == BASCULE => Task::perform(
+                async {
+                    tokio::task::spawn_blocking(a_le_focus)
+                        .await
+                        .unwrap_or(false)
+                },
+                Message::Bascule,
+            ),
+            Message::Bascule(true) => self.app.close_panel().map(ui),
+            Message::Bascule(false) => {
+                premier_plan();
+                Task::none()
+            }
             Message::Demande(page) => {
                 premier_plan();
                 if page.is_empty() {
@@ -228,7 +307,7 @@ impl Reglages {
 
     fn ui(&mut self, m: Msg) -> Task<Msg> {
         match m {
-            Msg::Closed(id) if id == self.win => iced::exit(),
+            Msg::Closed(id) if id == self.win => self.app.close_panel(),
             // L'état du compositeur sert aux pages ; ce que le bureau en fait
             // (surfaces, règles, fenêtres) reste au bureau.
             Msg::Hypr(hypr::Update::Monitors(liste)) => self.ecrans(liste),
@@ -397,8 +476,11 @@ fn presence() -> impl Stream<Item = Message> {
 
 // -- Une seule fenêtre par session -------------------------------------------
 
+/// À côté du verrou du bureau. Pas plus longue que `hyprdesk.sock` : le
+/// dossier porte la signature de la session, et un chemin de socket n'a que
+/// 107 caractères.
 fn socket() -> PathBuf {
-    crate::single::lock_path().with_file_name("hyprdesk-settings.sock")
+    crate::single::lock_path().with_file_name("reglages.sock")
 }
 
 /// Demande la page à la fenêtre déjà ouverte.
@@ -440,6 +522,12 @@ fn demandes() -> impl Stream<Item = Message> {
     )
 }
 
+/// La fenêtre des Réglages est la fenêtre active.
+fn a_le_focus() -> bool {
+    hyprpanel_core::ipc::query_json("activewindow")
+        .is_ok_and(|w| w["class"].as_str() == Some(nom()))
+}
+
 /// Amène la fenêtre au premier plan : sous Wayland, le compositeur seul le peut.
 fn premier_plan() {
     std::thread::spawn(|| {
@@ -473,7 +561,9 @@ pub fn run(config_path: PathBuf, page: Option<String>) -> Result<(), String> {
     if let Err(e) = crate::config::ensure_exists(&config_path) {
         tracing::warn!("{} : {e}", config_path.display());
     }
-    let page = page.unwrap_or_else(|| super::plugins::desktop::INFO.id.to_string());
+    let page = page
+        .filter(|p| p != BASCULE)
+        .unwrap_or_else(|| super::plugins::desktop::INFO.id.to_string());
     let fin = iced::daemon(
         move || Reglages::boot(config_path.clone(), page.clone()),
         Reglages::update,
@@ -513,6 +603,73 @@ mod tests {
         assert!(par("kinesis-settings"));
         assert!(!par("/usr/bin/hyprdesk"));
         assert!(!appele_par_son_nom(None));
+    }
+
+    /// Un affichage essayé et pas encore gardé est rétabli quand la fenêtre se
+    /// ferme, d'où que vienne la fermeture : le délai partirait avec elle.
+    #[test]
+    fn fermer_retablit_l_affichage_pas_encore_garde() {
+        let ecran = |nom: &str| crate::screens::Screen {
+            name: nom.into(),
+            description: String::new(),
+            enabled: true,
+            width: 1600,
+            height: 900,
+            refresh: 60.0,
+            modes: Vec::new(),
+            x: 0,
+            y: 0,
+            scale: 1.0,
+            transform: 0,
+            mirror: String::new(),
+            vrr: false,
+            color: Default::default(),
+        };
+        for fermeture in [
+            |r: &Reglages| Message::Ui(Box::new(Msg::Closed(r.win))),
+            |_: &Reglages| Message::Bascule(true),
+        ] {
+            let mut r = reglages();
+            r.app.screens = vec![ecran("essai")];
+            let echeance = std::time::Instant::now() + Duration::from_secs(15);
+            r.app.screens_pending = Some((vec![ecran("avant")], echeance));
+            let m = fermeture(&r);
+            let _ = r.update(m);
+            assert!(r.app.screens_pending.is_none());
+            assert_eq!(r.app.screens[0].name, "avant");
+        }
+    }
+
+    /// Le bureau ouvre la fenêtre par sa propre commande ; la page, que le
+    /// lanceur compose avec les mots cherchés, reste un seul argument.
+    #[test]
+    fn commande_d_ouverture() {
+        let config = std::path::Path::new("/tmp/mon dossier/hyprdesk.lua");
+        let c = commande(config, "screens/ecran?la nuit");
+        assert!(
+            c.ends_with(
+                " --config '/tmp/mon dossier/hyprdesk.lua' settings window 'screens/ecran?la nuit'"
+            ),
+            "{c}"
+        );
+        assert!(commande(config, "").ends_with(" settings window"));
+        assert!(socket().file_name().unwrap().len() <= "hyprdesk.sock".len());
+    }
+
+    /// Un aperçu, un essai ou la fenêtre elle-même n'en lance pas une autre ;
+    /// le réglage coupé, les Réglages restent dans le tiroir.
+    #[test]
+    fn qui_ouvre_la_fenetre() {
+        let mut bureau = App::boot_with(PathBuf::from("/tmp/hyprdesk-ui-test/config.lua"), true).0;
+        assert!(bureau.cfg.general.settings_window);
+        assert!(!bureau.reglages_en_fenetre(), "aperçu");
+        assert!(!reglages().app.reglages_en_fenetre(), "la fenêtre");
+        bureau.preview = false;
+        assert!(bureau.reglages_en_fenetre());
+        std::sync::Arc::make_mut(&mut bureau.cfg)
+            .general
+            .settings_window = false;
+        assert!(!bureau.reglages_en_fenetre());
     }
 
     /// La fenêtre s'ouvre sur la page demandée, sans attendre le compositeur,

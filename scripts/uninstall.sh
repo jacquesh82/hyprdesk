@@ -530,6 +530,11 @@ hd_section "🗑" "Fichiers" "Files"
 # Les binaires du bureau (scripts/deps.sh, HYPRDESK_BINARIES, MLG-442), ceux
 # que install.sh pose en compilation.
 for b in "${HYPRDESK_BINARIES[@]}"; do rm_path "$BIN_DIR/$b"; done
+# Les Réglages en programme (MLG-799) : le lien, l'entrée de menu, l'icône.
+if [[ -L "$BIN_DIR/$HYPRDESK_REGLAGES" ]]; then
+    rm_path "$BIN_DIR/$HYPRDESK_REGLAGES" "$DATA/applications/$HYPRDESK_REGLAGES.desktop" \
+        "$DATA/icons/hicolor/scalable/apps/$HYPRDESK_REGLAGES.svg"
+fi
 # Applications autonomes posées pour l'utilisateur : chacune par son script
 # (binaire, commande, entrée .desktop, icône, licences) ; les notes restent.
 for a in "${HYPRDESK_APPS[@]}"; do

@@ -175,6 +175,7 @@ pub enum Msg {
     Autostart(bool),
     AutostartEntry(String, bool),
     DesktopFiles(bool),
+    SettingsWindow(bool),
     ComponentRestart(String),
     FloatLaunched(bool),
     /// Focus en plein bureau, enregistré ; `FocusLive` : appliqué pendant le
@@ -299,6 +300,11 @@ impl App {
                 "Fichiers du dossier Bureau et Corbeille",
                 "desktop_files",
                 self.focusable(self.toggle(g.desktop_files).on_toggle(|v| wrap(Msg::DesktopFiles(v)))),
+            ),
+            self.field(
+                "Réglages dans leur propre fenêtre (sinon dans un tiroir du bureau)",
+                "settings_window",
+                self.focusable(self.toggle(g.settings_window).on_toggle(|v| wrap(Msg::SettingsWindow(v)))),
             ),
             self.field(
                 "Bureau resté affiché : fenêtres ouvertes flottantes et centrées",
@@ -1335,6 +1341,10 @@ impl App {
             }
             Msg::Autostart(v) => {
                 self.settings.autostart = Some(v);
+                self.commit()
+            }
+            Msg::SettingsWindow(v) => {
+                self.settings.settings_window = Some(v);
                 self.commit()
             }
             Msg::DesktopFiles(v) => {

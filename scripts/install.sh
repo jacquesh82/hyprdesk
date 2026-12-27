@@ -524,6 +524,7 @@ if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
     BINS_STALE="$(hyprdesk_bins_differ "${CARGO_TARGET_DIR:-target}/release" "$BIN_DIR" | tr '\n' ' ')"
     [[ -z "$BINS_STALE" ]] || { hd_die_line "$(t "binaires différents de la compilation :" "binaries differ from the build:") $BINS_STALE"; false; }
     hd_ok "$(t "${#HYPRDESK_BINARIES[@]} binaires posés dans" "${#HYPRDESK_BINARIES[@]} binaries installed in") ${BIN_DIR/#$HOME/\~} : ${HYPRDESK_BINARIES[*]}"
+    hyprdesk_reglages_place "$BIN_DIR"
     # Commit de la compilation, pour update.sh (seconde ligne « modifie » :
     # arbre de travail modifié, compilé tel quel).
     INSTALL_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/hyprdesk"
@@ -536,7 +537,7 @@ else
     # que le paquet fournit y est retiré.
     while IFS= read -r b; do
         hd_note "$(t "ancienne copie retirée : $BIN_DIR/$b (le paquet fait foi)" "old copy removed: $BIN_DIR/$b (the package is the reference)")"
-    done < <(hyprdesk_bins_clear_user "$BIN_DIR")
+    done < <(hyprdesk_bins_clear_user "$BIN_DIR"; hyprdesk_reglages_remove "$BIN_DIR")
     BINS_ABSENT="$(hyprdesk_bins_missing /usr/bin | tr '\n' ' ')"
     [[ -z "$BINS_ABSENT" ]] \
         || hd_warn "$(t "absents du paquet, dans /usr/bin :" "missing from the package, in /usr/bin:") $BINS_ABSENT"

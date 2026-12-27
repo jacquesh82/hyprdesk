@@ -1076,7 +1076,7 @@ d'applications qu'ouvre son bouton est le paquet `launcher` :
   - en `launcher-only`, un clic donne le focus à la fenêtre ;
   - en `full-desktop`, la fenêtre choisie revient seule par-dessus le bureau,
     et les autres restent de côté ;
-  - ⚙ ouvre les réglages dans leur propre couche.
+  - ⚙ ouvre les Réglages dans leur fenêtre (`settings_window = false` : dans un tiroir du bureau).
 
 ## 4. Les trois modes du bureau
 

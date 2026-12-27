@@ -10,6 +10,17 @@ and this project adheres to
 
 ### Added
 
+- **Settings in their own window: `hyprdesk-settings`** — Settings are now a
+  program with an ordinary window that moves, resizes and sits in the taskbar
+  like any other, with its own entry and icon in the application menu. The bar,
+  the launcher, the shortcut and `hyprdesk settings [page]` all open it, on the
+  right page; a second call brings the same window forward. It also opens when
+  the desktop is stopped: changes are saved and applied at the next start, and a
+  “Start” button launches it. A screen change that was not confirmed is undone
+  when the window closes. The drawer is still there: Settings → Desktop →
+  “Settings in their own window”, or `hyprdesk config set settings_window off`.
+  `hyprdesk-settings` is the `hyprdesk` program under a second name, so it takes
+  no extra space (MLG-797, MLG-798, MLG-799).
 - **kinesis_desktop: the desktop on Kinesis, in its own package** — hyprdesk is
   the desktop on Hyprland; on the Kinesis compositor it is `kinesis_desktop`,
   with its own package, session, command and dependencies. The package brings

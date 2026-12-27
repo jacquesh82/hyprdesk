@@ -3407,9 +3407,10 @@ impl App {
         } else {
             Task::none()
         };
-        // Programme des Réglages : fermer le volet, c'est quitter.
+        // Programme des Réglages : fermer le volet, c'est quitter. Personne ne
+        // rétablirait plus un affichage pas encore gardé : il l'est maintenant.
         if self.fenetre {
-            return end.chain(iced::exit());
+            return end.chain(self.screens_revert()).chain(iced::exit());
         }
         let from = self
             .panel_fade
@@ -5154,6 +5155,18 @@ impl App {
                         Task::done(Msg::Panel(PanelMsg::Tour(tour::TourMsg::Start))),
                     ])
                 }
+                // Les Réglages dans leur programme (MLG-799).
+                control::Command::Settings(page) if self.reglages_en_fenetre() => {
+                    self.ouvrir_reglages(&page)
+                }
+                control::Command::ToggleSettings if self.reglages_en_fenetre() => {
+                    self.ouvrir_reglages(reglages::BASCULE)
+                }
+                control::Command::Focus(kind)
+                    if kind == "settings" && self.reglages_en_fenetre() =>
+                {
+                    self.ouvrir_reglages("")
+                }
                 // Les réglages s'ouvrent sans changer le mode du bureau.
                 control::Command::Settings(tab) if tab.starts_with('?') => {
                     // « ?mots » : Réglages ouverts sur la recherche.
@@ -5177,13 +5190,27 @@ impl App {
                 control::Command::Settings(tab) => {
                     let s = Task::none();
                     let o = self.open_panel();
+                    // « paquet/onglet?mots » : la page d'un résultat du
+                    // lanceur, ses mots surlignés.
+                    let (tab, mots) = tab.split_once('?').unwrap_or((tab.as_str(), ""));
                     // « paquet/onglet » ; paquet inconnu : l'onglet Bureau.
-                    let (pkg, sub) = tab.split_once('/').unwrap_or((tab.as_str(), ""));
+                    let (pkg, sub) = tab.split_once('/').unwrap_or((tab, ""));
                     let tab = plugins::find(pkg).map_or("desktop", |p| p.id);
                     if let Some(sub) = plugins::find_tab(tab, sub) {
                         self.subtabs.insert(tab, sub);
                         // Un onglet avancé demandé par son nom s'affiche.
                         self.adv_reveal(tab, Some(sub), None);
+                    }
+                    let trouve = settings_search::search(mots, |id| self.cfg.plugin_on(id))
+                        .into_iter()
+                        .find(|e| e.page == tab && (sub.is_empty() || e.tab == Some(sub)));
+                    if let Some(e) = trouve {
+                        return Task::batch([
+                            s,
+                            o,
+                            Task::done(Msg::Panel(PanelMsg::Search(mots.to_string())))
+                                .chain(Task::done(Msg::Panel(PanelMsg::SearchOpen(e)))),
+                        ]);
                     }
                     Task::batch([s, o, Task::done(Msg::Panel(PanelMsg::Tab(tab)))])
                 }
@@ -5734,6 +5761,7 @@ impl App {
                 back.chain(focus)
             }
             // Les réglages s'ouvrent sans changer le mode du bureau.
+            Msg::OpenPanel if self.reglages_en_fenetre() => self.ouvrir_reglages(reglages::BASCULE),
             Msg::OpenPanel => self.toggle_panel(),
             Msg::On(monitor, inner) => {
                 self.click_monitor = Some(monitor);

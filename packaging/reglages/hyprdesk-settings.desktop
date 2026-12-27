@@ -1,0 +1,33 @@
+[Desktop Entry]
+Type=Application
+Name=hyprdesk Settings
+Name[fr]=Réglages de hyprdesk
+GenericName=Settings
+GenericName[fr]=Réglages
+Comment=Screens, keyboard, shortcuts, theme and everything else in the hyprdesk desktop
+Comment[fr]=Écrans, clavier, raccourcis, thème et tout le reste du bureau hyprdesk
+Keywords=preferences;options;screen;keyboard;shortcut;theme;wallpaper;sound;network;
+Keywords[fr]=préférences;options;paramètres;écran;clavier;raccourci;thème;fond;son;réseau;
+Exec=hyprdesk-settings
+TryExec=hyprdesk-settings
+Icon=hyprdesk-settings
+Terminal=false
+Categories=Settings;DesktopSettings;
+StartupNotify=true
+StartupWMClass=hyprdesk-settings
+Actions=screens;theme;keys;
+
+[Desktop Action screens]
+Name=Screens
+Name[fr]=Écrans
+Exec=hyprdesk-settings screens
+
+[Desktop Action theme]
+Name=Theme
+Name[fr]=Thème
+Exec=hyprdesk-settings theme
+
+[Desktop Action keys]
+Name=Shortcuts
+Name[fr]=Raccourcis
+Exec=hyprdesk-settings keys

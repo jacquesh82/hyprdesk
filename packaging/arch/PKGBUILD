@@ -163,6 +163,13 @@ package_hyprdesk() {
   for b in hyprdesk-lock hyprdesk-greeter hyprdesk-polkit hyprdesk-portal hyprdesk-theme-engine hyprdesk-index hyprdesk-screensaver; do
     [[ ! -x "target/release/$b" ]] || install -Dm0755 -t "$pkgdir/usr/bin/" "target/release/$b"
   done
+  # Les Réglages en programme (MLG-799) : hyprdesk sous un second nom, son
+  # entrée de menu et son icône.
+  if [[ -f packaging/reglages/hyprdesk-settings.desktop ]]; then
+    ln -s hyprdesk "$pkgdir/usr/bin/hyprdesk-settings"
+    install -Dm0644 -t "$pkgdir/usr/share/applications/" packaging/reglages/hyprdesk-settings.desktop
+    install -Dm0644 -t "$pkgdir/usr/share/icons/hicolor/scalable/apps/" packaging/reglages/hyprdesk-settings.svg
+  fi
   # Backend de portail : sa déclaration et son activation D-Bus, Exec sur
   # /usr/bin (comme scripts/package.sh). Une version qui a encore son unité
   # systemd (jusqu'à la 0.4) l'installe aussi : l'activation la nomme.

@@ -5267,7 +5267,7 @@
 "raccourci | none — le centre de notifications s'ouvre et prend le clavier (CTRL + F8)" = "shortcut | none — the notification center opens and takes the keyboard (CTRL + F8)"
 "raccourci | none — le volet des Réglages s'ouvre et prend le clavier (CTRL + F6)" = "shortcut | none — the Settings drawer opens and takes the keyboard (CTRL + F6)"
 "  focus <surface>  le clavier va à une surface du shell : bar (barre), dock, notifications," = "  focus <surface>  the keyboard goes to a shell surface: bar, dock, notifications,"
-"                    settings (volet des Réglages) ; rien ne se referme, le mode ne change pas" = "                    settings (the Settings drawer); nothing closes, the mode does not change"
+"                    settings (Réglages) ; rien ne se referme, le mode ne change pas" = "                    settings (the Settings drawer); nothing closes, the mode does not change"
 # Forcer une application à quitter : la boîte, son raccourci et sa commande (HIG ENT-10).
 "Forcer à quitter" = "Force Quit"
 "Forcer une application à quitter" = "Force an application to quit"
@@ -8015,3 +8015,5 @@
 "hyprdesk : réglages non enregistrés — settings.lua est illisible" = "hyprdesk: settings not saved — settings.lua cannot be read"
 "Démarrer" = "Start"
 "hyprdesk est arrêté : vos changements sont enregistrés, il les appliquera à son prochain démarrage." = "hyprdesk is stopped: your changes are saved, it will apply them the next time it starts."
+"Réglages dans leur propre fenêtre (sinon dans un tiroir du bureau)" = "Settings in their own window (otherwise in a desktop drawer)"
+"on | off — les Réglages s'ouvrent dans leur fenêtre ; off : dans le tiroir du bureau" = "on | off — Settings open in their own window; off: in the desktop drawer"

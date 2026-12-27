@@ -750,6 +750,7 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
             "index_autostart",
             "autostart",
             "desktop_files",
+            "settings_window",
             "float_launched",
             "window_profile",
             "full_desktop_style",
@@ -937,6 +938,9 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
     }
     if let Some(v) = opt_bool(t, "desktop_files", CTX)? {
         g.desktop_files = v;
+    }
+    if let Some(v) = opt_bool(t, "settings_window", CTX)? {
+        g.settings_window = v;
     }
     if let Some(v) = opt_bool(t, "float_launched", CTX)? {
         g.float_launched = v;

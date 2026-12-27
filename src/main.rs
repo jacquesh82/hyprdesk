@@ -922,7 +922,7 @@ fn reglages(config_path: PathBuf, args: &[String]) -> ExitCode {
             println!("{nom} {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
         }
-        Some(o) if o.starts_with('-') => {
+        Some(o) if o.starts_with('-') && o != ui::reglages::BASCULE => {
             eprintln!("{}", hyprdesk::tr!("option inconnue : {o}", o = o));
             return ExitCode::from(2);
         }
@@ -2592,6 +2592,10 @@ fn main() -> ExitCode {
                         println!("{r}");
                     }
                     ExitCode::SUCCESS
+                }
+                // Bureau arrêté : la fenêtre des Réglages s'ouvre sans lui.
+                Err(_) if matches!(other, "settings" | "toggle-settings") => {
+                    reglages(config_path, &args[1..])
                 }
                 Err(e) => {
                     eprintln!("{}", hyprdesk::tr!("hyprdesk : {e}", e = e));
