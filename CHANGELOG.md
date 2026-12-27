@@ -138,6 +138,11 @@ and this project adheres to
   folder exceeds), and an incomplete search says so instead of "No results".
   While it runs, a magnifier glides over small cards.
   Direct search, the former default, can be chosen again in Settings → Plugins.
+- **Installer: an older package no longer takes over a build from source** —
+  with a hyprdesk package installed next to `~/.local/bin/hyprdesk`,
+  `systemctl --user start hyprdesk` ran the package's version, which refused
+  the current settings: no bar, no icons. The installer now keeps its own
+  `hyprdesk.service`, disabled, in front of the package's.
 - **HyprTerm: a silent graphics card no longer freezes every window** — after
   a suspend, the NVIDIA driver may never finish the work it was given, and
   HyprTerm waited for it without a limit, with all its windows, the keyboard
