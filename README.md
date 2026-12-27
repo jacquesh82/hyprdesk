@@ -266,7 +266,7 @@ In both modes, the file dialog, default apps, and portals follow hyprdesk.
 Run the installer again (`--mode full|hyprland`) to switch; going back to
 *inside Hyprland* gives back your previous login manager. The assistant then
 asks for your language, keyboard, and integrations. By default it installs
-the desktop with its six applications, each one its own checkbox
+the desktop with its applications, each one its own checkbox
 (`--no-hyprterm`, `--no-apps`…); LYRA and myMFA stay off until you pick them.
 
 Under Wayland the assistant is a hyprdesk window. On a first install, the
