@@ -1198,8 +1198,8 @@ impl App {
         Self::boot_with(config_path, false)
     }
 
-    /// Le programme des Réglages (`reglages.rs`) : la configuration et les
-    /// applications, rien de ce que tient le bureau.
+    /// Le programme des Réglages (`reglages.rs`) : la configuration et le
+    /// thème, rien de ce que tient le bureau.
     fn boot_fenetre(config_path: PathBuf) -> (Self, Task<Msg>) {
         let mut app = Self::neuve(config_path, false, true);
         // Lus avant d'ouvrir : un réglage changé aussitôt s'ajoute à ceux du
@@ -1211,7 +1211,7 @@ impl App {
             }
             Err(e) => tracing::warn!("{}", crate::tr!("settings.lua : {e}", e = e)),
         }
-        let t = Task::batch([app.load_config(), Self::applications()]);
+        let t = app.load_config().chain(engine::lecture());
         (app, t)
     }
 
@@ -1523,8 +1523,10 @@ impl App {
             || o.icon_pack != n.icon_pack;
         // Ce que la page tire du compositeur se relit une fois que le bureau y a
         // porté le changement.
-        let apres =
-            || Task::future(tokio::time::sleep(Duration::from_millis(1200))).discard::<Msg>();
+        let apres = || {
+            Task::future(async { tokio::time::sleep(Duration::from_millis(1200)).await })
+                .discard::<Msg>()
+        };
         let touches = (o.keys != n.keys && self.panel.as_ref().is_some_and(|p| p.tab == "keys"))
             .then(|| apres().chain(self.keys_load()));
         let options = (o.hypr != n.hypr).then(|| apres().chain(self.load_hypr_current()));

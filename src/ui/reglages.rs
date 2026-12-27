@@ -31,6 +31,8 @@ const TAILLE: Size = Size::new(1080.0, 780.0);
 const TAILLE_MIN: Size = Size::new(420.0, 480.0);
 /// Relevé du bureau : en marche ou arrêté, et ce que les pages en montrent.
 const PRESENCE: Duration = Duration::from_secs(3);
+/// La fenêtre attend sa configuration et son thème pour s'afficher, pas plus.
+const ATTENTE: Duration = Duration::from_millis(1500);
 
 /// Nom du programme, qui est aussi sa classe de fenêtre et sa commande.
 pub fn nom() -> &'static str {
@@ -94,9 +96,14 @@ impl App {
             Task::none()
         };
         let commande = commande(&self.config_path, page);
+        let page = page.to_string();
         let lancer = Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
+                    // Déjà ouverte : elle répond aussitôt, sans rien lancer.
+                    if demander(&page).is_ok() {
+                        return Ok(());
+                    }
                     hypr::exec(&commande).map_err(|e| format!("{commande} : {e}"))
                 })
                 .await
@@ -180,6 +187,8 @@ fn relever() -> Bureau {
 #[derive(Debug, Clone)]
 enum Message {
     Ui(Box<Msg>),
+    /// Affiche la fenêtre : la configuration est lue, ou elle tarde trop.
+    Ouvrir,
     Bureau(Bureau),
     /// Une autre commande demande une page à cette fenêtre.
     Demande(String),
@@ -219,6 +228,8 @@ fn ui(m: Msg) -> Message {
 struct Reglages {
     app: App,
     win: Id,
+    /// L'ouverture, tant qu'elle n'a pas eu lieu.
+    ouvrir: Option<Task<Message>>,
     /// `None` : pas encore relevé, la fenêtre n'en dit rien.
     bureau: Option<bool>,
 }
@@ -244,11 +255,15 @@ impl Reglages {
             Self {
                 app,
                 win,
+                ouvrir: Some(ouvrir.discard()),
                 bureau: None,
             },
             Task::batch([
-                ouvrir.discard(),
-                charger.map(ui),
+                charger.map(ui).chain(Task::done(Message::Ouvrir)),
+                Task::perform(async { tokio::time::sleep(ATTENTE).await }, |()| {
+                    Message::Ouvrir
+                }),
+                App::applications().map(ui),
                 montrer.map(ui),
                 Task::perform(releve(), Message::Bureau),
             ]),
@@ -258,6 +273,7 @@ impl Reglages {
     fn update(&mut self, m: Message) -> Task<Message> {
         match m {
             Message::Ui(m) => self.ui(*m).map(ui),
+            Message::Ouvrir => self.ouvrir.take().unwrap_or_else(Task::none),
             Message::Bureau(b) => {
                 // Le thème choisi pendant l'arrêt est posé par la fenêtre.
                 self.app.sans_bureau = b == Bureau::Arrete;

@@ -162,7 +162,7 @@ impl App {
 
 /// Le thème en vigueur au moteur, sans rien y écrire ni toucher aux réglages.
 /// Aucun thème actif : la palette des réglages, déjà posée, reste.
-fn lecture() -> Task<Msg> {
+pub(super) fn lecture() -> Task<Msg> {
     Task::perform(
         async { tokio::task::spawn_blocking(|| bridge::active(&Roots::from_env())).await },
         |r| match r {
