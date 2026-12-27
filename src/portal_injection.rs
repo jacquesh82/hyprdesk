@@ -1140,7 +1140,7 @@ mod tests {
         }
         println!("reçu par le client d'essai : {reçu:?}");
         let curseur = || {
-            let o = std::process::Command::new("hyprctl")
+            let o = crate::compositeur::hyprctl::commande()
                 .arg("cursorpos")
                 .output()
                 .unwrap();

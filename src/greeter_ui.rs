@@ -1255,20 +1255,21 @@ impl Greeter {
         };
         // Logo en haut, à la largeur de la zone de connexion, s'il y tient.
         // kinesis_desktop écrit son nom : l'image porte celui de hyprdesk.
-        let logo: Element<'_, GMsg> = if fit.logo > 0.0 && hyprdesk_i18n::bureau::paquet_kinesis() {
-            text(hyprdesk_i18n::bureau::bureau().nom())
-                .font(iced::Font {
-                    weight: iced::font::Weight::Bold,
-                    ..self.font
-                })
-                .size(fit.logo * NOM_PAR_LARGEUR)
-                .color(Color::WHITE)
-                .into()
-        } else if fit.logo > 0.0 {
-            image(self.logo.clone()).width(fit.logo).into()
-        } else {
-            Space::new().into()
-        };
+        let logo: Element<'_, GMsg> =
+            if fit.logo > 0.0 && hyprdesk_compositeur::bureau::paquet_kinesis() {
+                text(hyprdesk_compositeur::bureau::bureau().nom())
+                    .font(iced::Font {
+                        weight: iced::font::Weight::Bold,
+                        ..self.font
+                    })
+                    .size(fit.logo * NOM_PAR_LARGEUR)
+                    .color(Color::WHITE)
+                    .into()
+            } else if fit.logo > 0.0 {
+                image(self.logo.clone()).width(fit.logo).into()
+            } else {
+                Space::new().into()
+            };
         let logo = container(logo)
             .width(Length::Fill)
             .height(Length::Fill)

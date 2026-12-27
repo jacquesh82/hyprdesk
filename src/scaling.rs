@@ -133,7 +133,7 @@ fn hyprctl(args: &[&str]) -> Option<String> {
     if cfg!(test) {
         return None;
     }
-    let o = std::process::Command::new("hyprctl")
+    let o = crate::compositeur::hyprctl::commande()
         .args(args)
         .output()
         .ok()?;

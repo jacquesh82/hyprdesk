@@ -436,7 +436,8 @@ daemon, its command line, and the dedicated binaries in `src/bin/`
 `hyprdesk-store`, `hyprdesk-note`, `hyprdesk-calc`, `hyprdesk-disk`), the file index
 (`hyprdesk-index`), and the libraries they share, such as `hyprdesk-files`
 (file objects, icons, search), `hyprdesk-theme-client` (the palette for other
-apps), `hyprdesk-auth` (PAM, fprintd), and `hyprdesk-i18n` (translations).
+apps), `hyprdesk-auth` (PAM, fprintd), `hyprdesk-i18n` (translations), and
+`hyprdesk-compositeur` (what tells Hyprland from Kinesis).
 The [development guide](docs/ADVANCED.md#development) and the
 [contributing guide](CONTRIBUTING.md) cover builds, checks, and pull
 requests.

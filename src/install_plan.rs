@@ -437,19 +437,12 @@ fn lock_pid(lock: &str) -> Option<u32> {
 
 /// Le Hyprland de cette session, d'après `$XDG_RUNTIME_DIR/hypr/<signature>/hyprland.lock`.
 fn hyprland_launch() -> Option<Launch> {
-    // Kinesis n'a pas de veilleur, et n'en demande pas.
-    if crate::compositeur::kinesis() {
+    if !crate::compositeur::actuel().veilleur() {
         return None;
     }
-    let sig = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok()?;
-    let run = std::env::var("XDG_RUNTIME_DIR").ok()?;
-    let lock = std::fs::read_to_string(
-        std::path::Path::new(&run)
-            .join("hypr")
-            .join(&sig)
-            .join("hyprland.lock"),
-    )
-    .ok()?;
+    let lock =
+        std::fs::read_to_string(crate::compositeur::session::dossier()?.join("hyprland.lock"))
+            .ok()?;
     let cmdline = std::fs::read(format!("/proc/{}/cmdline", lock_pid(&lock)?)).ok()?;
     let session_id = std::env::var("XDG_SESSION_DESKTOP")
         .ok()

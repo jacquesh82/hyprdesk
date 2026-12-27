@@ -46,7 +46,7 @@ fn main() -> std::process::ExitCode {
     };
     // Langue : HYPRDESK_LANG, sinon le réglage `language` de hyprdesk s'il
     // est installé, sinon l'environnement.
-    let config = hyprdesk_i18n::bureau::dossier_config().join("hyprdesk.lua");
+    let config = hyprdesk_compositeur::bureau::dossier_config().join("hyprdesk.lua");
     hyprdesk_i18n::init_cli(&config);
     let args = match cli::parse(std::env::args_os().skip(1)) {
         Ok(cli::Cli::Run(a)) => a,

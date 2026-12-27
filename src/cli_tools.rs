@@ -286,10 +286,10 @@ fn hyprland_check(config_path: &Path, json: bool) -> Result<String, String> {
         return serde_json::to_string_pretty(&v).map_err(|e| e.to_string());
     }
     if f.is_empty() {
-        return Ok(if crate::compositeur::kinesis() {
-            crate::i18n::tr("Rien à signaler : Kinesis a lu sa configuration sans erreur.")
-        } else {
+        return Ok(if crate::compositeur::actuel().menage() {
             crate::i18n::tr("Rien à signaler : hyprland.lua est en ordre.")
+        } else {
+            crate::i18n::tr("Rien à signaler : Kinesis a lu sa configuration sans erreur.")
         }
         .to_string());
     }

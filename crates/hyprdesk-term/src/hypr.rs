@@ -112,18 +112,6 @@ impl Scene {
     }
 }
 
-#[cfg(unix)]
-fn socket() -> Option<std::path::PathBuf> {
-    let sig = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")?;
-    let run = std::env::var_os("XDG_RUNTIME_DIR")?;
-    Some(
-        std::path::PathBuf::from(run)
-            .join("hypr")
-            .join(sig)
-            .join(".socket.sock"),
-    )
-}
-
 /// Une requête JSON (`j/<commande>`) sur la socket de commande.
 #[cfg(unix)]
 async fn ask(command: &str) -> Option<Vec<u8>> {
@@ -153,7 +141,7 @@ pub async fn focus(address: String) {
 #[cfg(unix)]
 async fn request(command: String) -> Option<Vec<u8>> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let path = socket()?;
+    let path = hyprdesk_compositeur::session::prise()?;
     let exchange = async {
         let mut s = tokio::net::UnixStream::connect(path).await.ok()?;
         s.write_all(command.as_bytes()).await.ok()?;

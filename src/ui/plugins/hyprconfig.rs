@@ -641,7 +641,7 @@ impl App {
                 .into();
         };
         match &st.repos {
-            None if crate::compositeur::kinesis() => {
+            None if !crate::compositeur::actuel().greffons() => {
                 col = col.push(
                     text("Kinesis n'a pas de greffon : ses barres de titre et ses effets sont les siens.")
                         .font(self.font)

@@ -114,6 +114,12 @@ and this project adheres to
 
 ### Changed
 
+- **One place for what tells the two desktops apart** — hyprdesk (Hyprland) and
+  kinesis_desktop (Kinesis) share their code; the session, its sockets, its
+  `hyprctl` and what each compositor can do now come from a single crate, used
+  by the desktop and by the applications. kinesis_desktop always runs the
+  `hyprctl` of its own package, even from a service that does not have the
+  session's PATH.
 - **Settings → Backup** is now split in four tabs: Overview, Restore,
   Destinations, Folders and frequency. Folders to back up are picked in the
   file dialog, several at once, instead of typed (MLG-781).

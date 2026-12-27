@@ -431,7 +431,7 @@ impl App {
             pid: None,
             kill: None,
             // Hors Hyprland, pas de fenêtres à réunir : la liste d'abord.
-            vue_procs: if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+            vue_procs: if hyprdesk_compositeur::session::ouverte() {
                 VueProcs::Applications
             } else {
                 VueProcs::Liste

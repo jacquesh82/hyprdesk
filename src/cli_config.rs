@@ -2984,7 +2984,7 @@ pub fn run(config_path: &Path, args: &[String]) -> Result<String, String> {
                     arg = arg
                 ));
             }
-            let live = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some();
+            let live = crate::compositeur::session::ouverte();
             let backup =
                 crate::defaults::apply(config_path, &plan, crate::defaults::Apply { live })?;
             crate::defaults::notify_daemon(target);

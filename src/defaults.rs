@@ -571,7 +571,7 @@ fn reset_held(
             )
             .map_err(|e| crate::tr!("monitors.lua : {e}", e = e))?;
             if opts.live {
-                let _ = std::process::Command::new("hyprctl").arg("reload").output();
+                crate::compositeur::hyprctl::recharger();
             }
             Ok(())
         }

@@ -5,6 +5,7 @@
 depot   jacquesh82/hyprindex
 paquet  hyprdesk-index
 membre  crates/hyprdesk-index
+membre  crates/hyprdesk-compositeur
 membre  crates/hyprdesk-i18n
 membre  crates/hyprdesk-preview
 chemin  locales/en.toml

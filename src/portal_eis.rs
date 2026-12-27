@@ -1027,7 +1027,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
         let curseur = || {
-            let o = std::process::Command::new("hyprctl")
+            let o = crate::compositeur::hyprctl::commande()
                 .arg("cursorpos")
                 .output()
                 .unwrap();

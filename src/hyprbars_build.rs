@@ -223,7 +223,7 @@ fn safe(abi: &str) -> bool {
 
 /// ABI du Hyprland qui tourne (`None` : version trop ancienne pour la dire).
 pub fn running_abi() -> Option<String> {
-    let o = Command::new("hyprctl")
+    let o = crate::compositeur::hyprctl::commande()
         .args(["-j", "version"])
         .output()
         .ok()?;

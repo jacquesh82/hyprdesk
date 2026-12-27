@@ -610,7 +610,7 @@ fn passe_xdph(attente: Duration) {
 /// Kinesis : xdph est le portail d'Hyprland, et le partage y passe par wlr.
 pub fn poser_le_sélecteur(socle: &Path) -> Option<String> {
     use crate::portal_screencast as sc;
-    if cfg!(test) || crate::compositeur::actuel() == crate::compositeur::Compositeur::Kinesis {
+    if cfg!(test) || !crate::compositeur::actuel().partage_par_xdph() {
         return None;
     }
     let conf = sc::chemin_conf();

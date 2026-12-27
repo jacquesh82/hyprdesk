@@ -319,7 +319,7 @@ pub fn parse_monitors(json: &str) -> Vec<Screen> {
 
 /// Écrans de la session (vide hors de Hyprland).
 pub fn screens() -> Vec<Screen> {
-    std::process::Command::new("hyprctl")
+    crate::compositeur::hyprctl::commande()
         .args(["monitors", "-j"])
         .output()
         .ok()

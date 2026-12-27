@@ -1106,7 +1106,7 @@ pub fn icc_in_use(monitor: &str) -> Option<String> {
     if let Some(p) = icc_for(monitor) {
         return Some(p);
     }
-    let base = hyprdesk_i18n::bureau::dossier_config();
+    let base = hyprdesk_compositeur::bureau::dossier_config();
     let quoted = format!("\"{monitor}\"");
     for e in std::fs::read_dir(&base).ok()?.flatten() {
         let path = e.path();
