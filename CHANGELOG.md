@@ -142,6 +142,8 @@ and this project adheres to
   anything. It now moves to the commit of the release only, once `cosign` has
   confirmed that the release is signed for that commit; without `cosign`, it
   tells you about the new version instead of installing it (MLG-804).
+- `scripts/update.sh` stopped without a word when hyprdesk was not installed;
+  it now offers to install it, as intended (MLG-804).
 - **Notifications without quotes** — the short messages hyprdesk hands to the
   compositor (“example configuration created”) no longer appear between quotation
   marks (MLG-793).

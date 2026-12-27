@@ -161,7 +161,8 @@ fi
 # Binaire de la session : compilé (~/.local/bin) ou du paquet (/usr/bin).
 INSTALLED_BIN="$BIN_DIR/hyprdesk"
 [[ "$FROM_SOURCE" == 1 && -x "$INSTALLED_BIN" ]] || INSTALLED_BIN=/usr/bin/hyprdesk
-INSTALLED_V="$("$INSTALLED_BIN" --version 2>/dev/null | sed -n 's/^hyprdesk //p')"
+# Absent (127) : version inconnue, l'installation est proposée plus bas.
+INSTALLED_V="$("$INSTALLED_BIN" --version 2>/dev/null | sed -n 's/^hyprdesk //p')" || INSTALLED_V=""
 # Les binaires du dépôt, là où l'installation les pose (MLG-442).
 BINS_DIR="$BIN_DIR"
 [[ "$FROM_SOURCE" == 1 ]] || BINS_DIR=/usr/bin
@@ -297,7 +298,7 @@ fi
 # n'est plus celle de sa compilation (sinon Hyprland refuse le plugin). La
 # version ne suffit pas : un paquet recompilé garde la sienne.
 HYPRBARS_NEW=""
-if [[ "$(hyprdesk_compositeur)" != kinesis && -d "/var/cache/hyprpm/$USER/hyprland-plugins" ]] && command -v hyprpm >/dev/null 2>&1; then
+if [[ "$(hyprdesk_compositeur)" != kinesis && -d "/var/cache/hyprpm/${USER:-$(id -un)}/hyprland-plugins" ]] && command -v hyprpm >/dev/null 2>&1; then
     HB_RUN="$(hyprdesk_hyprland_abi || true)"
     HB_BUILT="$(cat "$STATE_DIR/hyprbars-hyprland" 2>/dev/null || true)"
     # hyprdesk compile lui-même Hyprbars pour chaque ABI, sans root
