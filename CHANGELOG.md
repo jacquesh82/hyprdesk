@@ -137,6 +137,9 @@ and this project adheres to
 
 ### Fixed
 
+- **Notifications without quotes** — the short messages hyprdesk hands to the
+  compositor (“example configuration created”) no longer appear between quotation
+  marks (MLG-793).
 - **HyprNote: code blocks of the preview use a monospace font** — they were
   shown in the text font.
 - **HyprFiles: NVMe volumes are listed** — UDisks2 does not always tie them to a
