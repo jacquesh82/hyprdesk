@@ -69,3 +69,23 @@ demarrage_poser() {
         *) cat -- "$1" ;;
     esac
 }
+
+# demarrage_unite_autre <programme> [dossier…] : la première hyprdesk.service
+# du système (celle d'un paquet) qui lance un autre programme ; code 1 sans
+# elle. Retirer l'unit de ~/.config/systemd/user la découvrirait : un
+# « systemctl --user start hyprdesk » lancerait une vieille version, qui
+# refuse la configuration d'aujourd'hui (ni barre, ni icônes).
+demarrage_unite_autre() {
+    local prog="$1" d
+    shift
+    (($#)) || set -- /etc/systemd/user /usr/local/lib/systemd/user /usr/lib/systemd/user
+    for d in "$@"; do
+        [[ -f "$d/hyprdesk.service" ]] || continue
+        # systemd ne lit que la première trouvée.
+        awk -F'[= ]' -v p="$prog" '$1 == "ExecStart" && $2 == p { ok = 1 } END { exit !ok }' \
+            "$d/hyprdesk.service" && return 1
+        printf '%s\n' "$d/hyprdesk.service"
+        return 0
+    done
+    return 1
+}

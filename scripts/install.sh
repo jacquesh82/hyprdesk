@@ -1343,8 +1343,16 @@ if ((!UNIT)) && grep -v '^[[:space:]]*--' "$HYPR_CONF" | grep -F -- "$START_CMD"
     if ((SYSTEMD_USER)); then
         systemctl --user disable hyprdesk.service >/dev/null 2>&1 || true
     fi
-    rm -f "$UNIT_DIR/hyprdesk.service"
-    if [[ -d "$UNIT_DIR/hyprdesk.service.d" ]] && ! rmdir "$UNIT_DIR/hyprdesk.service.d" 2>/dev/null; then
+    if ((SYSTEMD_USER)) && [[ "${FROM_SOURCE:-0}" == 1 ]] && UNIT_AUTRE="$(demarrage_unite_autre "$BIN")"; then
+        # Un paquet installé à côté de la compilation : son unit lancerait
+        # l'autre version. La nôtre reste devant, désactivée.
+        mkdir -p "$UNIT_DIR"
+        install -m644 assets/hyprdesk.service "$UNIT_DIR/hyprdesk.service"
+        hd_note "$(t "$UNIT_AUTRE lance une autre version : hyprdesk.service, désactivé, vise $BIN" "$UNIT_AUTRE starts another version: hyprdesk.service, disabled, points to $BIN")"
+    else
+        rm -f "$UNIT_DIR/hyprdesk.service"
+    fi
+    if [[ ! -e "$UNIT_DIR/hyprdesk.service" && -d "$UNIT_DIR/hyprdesk.service.d" ]] && ! rmdir "$UNIT_DIR/hyprdesk.service.d" 2>/dev/null; then
         hd_note "$(t "réglages gardés mais sans effet : $UNIT_DIR/hyprdesk.service.d (une variable se pose par hl.env dans hyprland.lua)" "settings kept but no longer used: $UNIT_DIR/hyprdesk.service.d (set a variable with hl.env in hyprland.lua)")"
     fi
     if ((SYSTEMD_USER)); then systemctl --user daemon-reload; fi
