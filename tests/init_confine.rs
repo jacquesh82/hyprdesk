@@ -23,6 +23,10 @@ const PERMIS: &[(&str, &str)] = &[
         "sa part de processeur, sinon repli",
     ),
     (
+        "crates/hyprdesk-scout/src/dbus.rs",
+        "détache HyprFiles du service du bus, sinon lancement direct",
+    ),
+    (
         "src/hyprcheck.rs",
         "reconnaît d'anciennes lignes de hyprland.lua, ne lance rien",
     ),
