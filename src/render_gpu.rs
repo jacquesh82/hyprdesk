@@ -13,6 +13,8 @@
 //!   à la suite (leurs écrans restent utilisables). Absente au démarrage
 //!   (réservée aux VM par vfio-pci), Hyprland retombe sur les autres.
 //!   Pris en compte au démarrage suivant de Hyprland.
+//! - **Kinesis** rend sur la carte où l'écran est branché : rien à choisir, et
+//!   il écrit lui-même laquelle dans le dossier de sa session ([`CARTE`]).
 //! - **hyprdesk** suit par défaut la carte de rendu de Hyprland (pas de
 //!   recopie entre cartes pour ses surfaces) : `HYPRDESK_WGPU_PCI` désigne
 //!   l'adaptateur à wgpu (copie locale d'iced_wgpu).
@@ -155,12 +157,18 @@ pub fn renderer_node_in_log(log: &str) -> Option<String> {
     })
 }
 
-/// Carte de rendu de la session Hyprland en cours (adresse PCI).
+/// Fichier de la session Kinesis : le nœud de sa carte de rendu, sur une
+/// ligne (`/dev/dri/renderD128`).
+pub const CARTE: &str = "carte";
+
+/// Carte de rendu de la session en cours, Hyprland ou Kinesis (adresse PCI).
 pub fn hyprland_current() -> Option<String> {
-    let sig = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok()?;
-    let run = std::env::var("XDG_RUNTIME_DIR").ok()?;
-    let log = std::fs::read_to_string(Path::new(&run).join("hypr").join(sig).join("hyprland.log"))
-        .ok()?;
+    let dossier = crate::compositeur::dossier()?;
+    if crate::compositeur::kinesis() {
+        let carte = std::fs::read_to_string(dossier.join(CARTE)).ok()?;
+        return slot_of_node(carte.trim().rsplit('/').next()?);
+    }
+    let log = std::fs::read_to_string(dossier.join("hyprland.log")).ok()?;
     slot_of_node(&renderer_node_in_log(&log)?)
 }
 

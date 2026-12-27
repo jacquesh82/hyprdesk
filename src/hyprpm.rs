@@ -110,8 +110,12 @@ pub fn loaded() -> Vec<String> {
         .collect()
 }
 
-/// Relevé complet (bloquant : lance hyprpm et hyprctl).
+/// Relevé complet (bloquant : lance hyprpm et hyprctl). Rien sur Kinesis, qui
+/// n'a pas de greffon.
 pub fn read(config_path: &std::path::Path) -> State {
+    if crate::compositeur::kinesis() {
+        return State::default();
+    }
     let repos = crate::launch::executable("hyprpm").then(|| {
         Command::new("hyprpm")
             .arg("list")

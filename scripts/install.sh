@@ -290,6 +290,12 @@ source scripts/release.sh
 source scripts/install-plan.sh
 # shellcheck source=demarrage.sh disable=SC1091
 source scripts/demarrage.sh
+# Sur Kinesis (QUO-17) : sa session ouvre hyprdesk, il n'a pas de greffon, et
+# hyprland.lua n'est pas lu. Rien n'y est donc écrit.
+COMPOSITEUR="$(hyprdesk_compositeur)"
+if [[ "$COMPOSITEUR" == kinesis ]]; then
+    HYPRBARS=0 AUTOSTART=0 LOCK_KEY=0
+fi
 t() { hyprdesk_t "$@"; }
 
 # Environnement de la session transmis à systemd avant d'y lancer un service :
@@ -674,7 +680,15 @@ if [[ "$MODE" == full ]]; then
         "la session « hyprdesk » déclarée dans /usr/share/wayland-sessions, bureaux hyprdesk:Hyprland." \
         "the “hyprdesk” session declared in /usr/share/wayland-sessions, hyprdesk:Hyprland desktops."
     SESSION_STATE="$(hyprdesk_session_state)"
-    if [[ "$SESSION_STATE" == a-jour ]]; then
+    if [[ "$COMPOSITEUR" == kinesis ]]; then
+        # Celle d'Hyprland ne mènerait nulle part ici.
+        if [[ -e /usr/share/wayland-sessions/kinesis_desktop.desktop || -e /usr/share/wayland-sessions/kinesis-hyprdesk.desktop ]]; then
+            hd_ok "$(t "session « kinesis_desktop » en place" "“kinesis_desktop” session in place")"
+        else
+            hd_warn "$(t "session « kinesis_desktop » absente : le paquet kinesis_desktop la pose" \
+                         "“kinesis_desktop” session missing: the kinesis_desktop package installs it")"
+        fi
+    elif [[ "$SESSION_STATE" == a-jour ]]; then
         hd_ok "$(t "session « hyprdesk » à jour (Hyprland par start-hyprland)" "“hyprdesk” session up to date (Hyprland through start-hyprland)")"
     elif hd_sudo_ready "$(t "déclarer la session « hyprdesk »" "declare the “hyprdesk” session")" \
         && hd_run "$(t "session « hyprdesk »" "“hyprdesk” session") (/usr/share/wayland-sessions)" \
@@ -710,6 +724,19 @@ else
     else
         hd_warn "$(t "préférences du portail non posées : à refaire avec le paquet" \
                      "portal preferences not installed: again with the package")"
+    fi
+fi
+
+# Celles de Kinesis, lues avant celles de hyprdesk dans sa session : le partage
+# d'écran au portail wlr. L'installateur de Kinesis pose les mêmes.
+if [[ "$COMPOSITEUR" == kinesis && ! -e /usr/share/xdg-desktop-portal/kinesis-portals.conf ]]; then
+    if hd_sudo_ready "$(t "poser les préférences du portail de Kinesis" "install Kinesis's portal preferences")" \
+        && hd_run "$(t "préférences du portail" "portal preferences") (Kinesis)" \
+            hyprdesk_root install -D -o root -g root -m0644 assets/kinesis-portals.conf /usr/share/xdg-desktop-portal/kinesis-portals.conf; then
+        hd_ok "$(t "partage d'écran au portail wlr" "screen sharing through the wlr portal")"
+    else
+        hd_warn "$(t "préférences du portail de Kinesis non posées : le partage d'écran attendra" \
+                     "Kinesis's portal preferences not installed: screen sharing will wait")"
     fi
 fi
 
@@ -1158,6 +1185,8 @@ case "$START_STATE" in
     absent | utilisateur) UNIT=1 ;;
     ancien | vide) [[ "$AUTOSTART" == 1 ]] || UNIT=1 ;;
 esac
+# La session de Kinesis lance hyprdesk start : un service le doublerait.
+[[ "$COMPOSITEUR" == kinesis ]] && UNIT=0
 plan_step service \
     "hyprdesk start relance hyprdesk s'il s'arrête, avec ou sans systemd." \
     "hyprdesk start restarts hyprdesk if it stops, with or without systemd."
@@ -1339,7 +1368,7 @@ fi
 
 # L'unit des versions d'avant s'en va en dernier, la ligne en place : une
 # installation interrompue laisse toujours de quoi démarrer.
-if ((!UNIT)) && grep -v '^[[:space:]]*--' "$HYPR_CONF" | grep -F -- "$START_CMD" >/dev/null; then
+if ((!UNIT)) && [[ -f "$HYPR_CONF" ]] && grep -v '^[[:space:]]*--' "$HYPR_CONF" | grep -F -- "$START_CMD" >/dev/null; then
     if ((SYSTEMD_USER)); then
         systemctl --user disable hyprdesk.service >/dev/null 2>&1 || true
     fi
@@ -1587,14 +1616,16 @@ HYPR_RUN=""
 if [[ "$IN_SESSION" == 1 ]]; then
     # Hyprland de la session en cours : hyprdesk refuse de démarrer sous 0.57.
     HYPR_RUN="$(hyprdesk_hyprland_running || true)"
-    check 1 "Hyprland ${HYPR_RUN:-?} en cours (0.57 ou plus)" "running Hyprland ${HYPR_RUN:-?} (0.57 or newer)" \
+    [[ "$COMPOSITEUR" == kinesis ]] || check 1 "Hyprland ${HYPR_RUN:-?} en cours (0.57 ou plus)" "running Hyprland ${HYPR_RUN:-?} (0.57 or newer)" \
         "mettez Hyprland à jour, puis reconnectez-vous : hyprdesk démarrera" "update Hyprland, then log out and back in: hyprdesk will start" \
         hyprdesk_version_ge "${HYPR_RUN:-0}" 0.57
     check 1 "hyprdesk en marche (il répond)" "hyprdesk running (it answers)" \
         "voir pourquoi : $JOURNAL" "see why: $JOURNAL" "$BIN" status
     # Le $(…) doit être évalué par le bash -c appelé, pas par ce script.
+    NOM_COMPOSITEUR=Hyprland
+    [[ "$COMPOSITEUR" == kinesis ]] && NOM_COMPOSITEUR=Kinesis
     # shellcheck disable=SC2016
-    check 1 "Hyprland sans erreur de configuration" "Hyprland config without errors" \
+    check 1 "$NOM_COMPOSITEUR sans erreur de configuration" "$NOM_COMPOSITEUR config without errors" \
         "erreurs signalées par : hyprctl configerrors" "errors listed by: hyprctl configerrors" \
         bash -c '[[ -z "$(hyprctl configerrors 2>/dev/null | grep -v "^$")" ]]'
 fi
@@ -1668,7 +1699,10 @@ fi
 
 # Ce qu'il reste à faire pour que hyprdesk tourne.
 HYPR_INST="$(hyprdesk_hyprland_installed || true)"
-if [[ "$IN_SESSION" == 0 ]]; then
+if [[ "$COMPOSITEUR" == kinesis ]]; then
+    [[ "$IN_SESSION" == 1 ]] \
+        || todo "$(t "ouvrez la session « kinesis_desktop » : le bureau s'y lance tout seul" "log in to the “kinesis_desktop” session: the desktop starts by itself")"
+elif [[ "$IN_SESSION" == 0 ]]; then
     todo "$(t "ouvrez une session Hyprland : hyprdesk s'y lance tout seul" "log in to a Hyprland session: hyprdesk starts by itself")"
 elif [[ -n "$HYPR_INST" && -n "$HYPR_RUN" && "$HYPR_INST" != "$HYPR_RUN" ]]; then
     todo "$(t "reconnectez-vous : la session tourne en Hyprland $HYPR_RUN, $HYPR_INST est installé" \

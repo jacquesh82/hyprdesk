@@ -38,13 +38,7 @@ fn config_hyprdesk() -> std::path::PathBuf {
     if let Some(p) = std::env::var_os("HYPRDESK_CONFIG") {
         return p.into();
     }
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
-        })
-        .join("hypr")
-        .join("hyprdesk.lua")
+    hyprdesk_i18n::bureau::dossier_config().join("hyprdesk.lua")
 }
 
 fn main() -> ExitCode {

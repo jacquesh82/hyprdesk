@@ -193,7 +193,7 @@ fn facts(config_path: &std::path::Path) -> Facts {
         })
         .collect();
     files.sort_by(|a, b| (a.1, &a.0).cmp(&(b.1, &b.0)));
-    let adopted = std::fs::read_to_string(dir.join("hyprland.lua"))
+    let adopted = std::fs::read_to_string(dir.join(crate::compositeur::fichier()))
         .map(|s| {
             s.lines()
                 .filter(|l| l.trim_start().starts_with(crate::adopt::MARK.trim_end()))
@@ -517,12 +517,17 @@ impl App {
                 .into();
         };
         let Some(dir) = &st.dir else {
-            return col
-                .push(small(
-                    crate::i18n::tr("hyprdesk n'est pas installé depuis un dépôt cloné : ses mises à jour passent par celles du système. Après un git clone, ./scripts/install.sh active ce relevé.").to_string(),
-                    dim,
-                ))
-                .into();
+            // kinesis_desktop ne vient que de son paquet (MLG-793).
+            let texte = if hyprdesk_i18n::bureau::paquet_kinesis() {
+                crate::i18n::tr(
+                    "hyprdesk n'est pas installé depuis un dépôt cloné : ses mises à jour passent par celles du système.",
+                )
+            } else {
+                crate::i18n::tr(
+                    "hyprdesk n'est pas installé depuis un dépôt cloné : ses mises à jour passent par celles du système. Après un git clone, ./scripts/install.sh active ce relevé.",
+                )
+            };
+            return col.push(small(texte.to_string(), dim)).into();
         };
         let s = &st.state;
         let available = s.available();

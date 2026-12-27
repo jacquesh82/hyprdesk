@@ -39,6 +39,37 @@ install the same release: **Gentoo**, with OpenRC or systemd
 [`packaging/arch/PKGBUILD`](../packaging/arch/PKGBUILD) builds the release
 tag with `makepkg -si`. hyprdesk is not on the AUR yet.
 
+## Two desktops, two packages
+
+The same code makes two desktops, each with its compositor and its package:
+
+| | `hyprdesk` | `kinesis_desktop` |
+| --- | --- | --- |
+| Compositor | Hyprland, from the distribution | Kinesis, in the package |
+| Session | “hyprdesk” | “kinesis_desktop” |
+| Programs | `/usr/bin` | `/usr/lib/kinesis_desktop`, `kinesis_desktop` and `kinesis` commands |
+| Screen sharing | `xdg-desktop-portal-hyprland` | `xdg-desktop-portal-wlr` |
+| X11 applications | through Hyprland's package | `xwayland`, recommended |
+| Night light | `hyprsunset` | not yet |
+
+They share no file: both install side by side, and the login screen offers both
+sessions. On Debian and Ubuntu, where a package name cannot hold a `_`, the
+second one is `kinesis-desktop`.
+
+`kinesis_desktop` is not in the releases yet. It is built from this repository
+and from [Kinesis](https://github.com/lelabnet-creator/mindlog.kinesis)'s:
+
+```bash
+git clone https://github.com/lelabnet-creator/mindlog.kinesis ../mindlog.kinesis
+scripts/package.sh --conteneur --bureaux --kinesis ../mindlog.kinesis
+```
+
+The packages land in `dist/`. `--conteneur` builds in Debian 13 (Docker), so
+that they also serve older distributions; `--bureaux` leaves the applications
+out. Kinesis's own installer (`session/installer.sh`) also installs
+`kinesis-portals.conf`: remove what it installed before you install the package
+(`sudo session/installer.sh --retirer`).
+
 ## What gets installed
 
 The package puts its binaries in `/usr/bin`, a

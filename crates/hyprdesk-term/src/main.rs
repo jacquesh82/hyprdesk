@@ -46,12 +46,7 @@ fn main() -> std::process::ExitCode {
     };
     // Langue : HYPRDESK_LANG, sinon le réglage `language` de hyprdesk s'il
     // est installé, sinon l'environnement.
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(std::path::PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".config")))
-        .unwrap_or_default()
-        .join("hypr/hyprdesk.lua");
+    let config = hyprdesk_i18n::bureau::dossier_config().join("hyprdesk.lua");
     hyprdesk_i18n::init_cli(&config);
     let args = match cli::parse(std::env::args_os().skip(1)) {
         Ok(cli::Cli::Run(a)) => a,

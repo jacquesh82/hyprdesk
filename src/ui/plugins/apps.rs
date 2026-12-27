@@ -347,7 +347,7 @@ impl App {
                 for (label, nom) in &e.répondants {
                     let label = crate::i18n::tr(label);
                     let (marque, ligne, c) = match nom.as_deref() {
-                        Some(crate::filechooser::PORTAL_ID) => {
+                        Some(n) if n == crate::filechooser::portal_name() => {
                             ("✓", crate::tr!("{l} : hyprdesk", l = label), dim)
                         }
                         Some(n) => (

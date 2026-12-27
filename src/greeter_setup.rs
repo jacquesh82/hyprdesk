@@ -80,8 +80,9 @@ pub struct Status {
     /// gnome-keyring : ligne posée, module installé.
     pub pam_keyring: bool,
     pub keyring_module: bool,
-    /// Hyprland disponible pour porter l'écran (sinon cage).
+    /// Hyprland disponible pour porter l'écran (sinon Kinesis, sinon cage).
     pub hyprland: bool,
+    pub kinesis: bool,
     /// ffmpeg présent : les fonds vidéo de l'écran jouent (sinon le fond
     /// livré s'affiche).
     pub ffmpeg: bool,
@@ -98,7 +99,7 @@ impl Status {
     /// Tout est en place pour basculer sur greetd sans risque.
     pub fn ready(&self) -> bool {
         self.greetd
-            && (self.hyprland || self.cage)
+            && (self.hyprland || self.kinesis || self.cage)
             && self.greeter_user
             && self.binary.is_some()
             && self.ours
@@ -184,6 +185,7 @@ pub fn status() -> Status {
         mymfa_module: mymfa_module(),
         keyring_module: keyring_module(),
         hyprland: matches!(compositor(), Some(Compositor::Hyprland(_))),
+        kinesis: matches!(compositor(), Some(Compositor::Kinesis(_))),
         ffmpeg: crate::doctor::has("ffmpeg"),
         mpv: crate::doctor::has("mpv"),
         gnome_keyring: crate::mymfa::gnome_keyring_in_use(),

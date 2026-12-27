@@ -234,10 +234,10 @@ fn requires(src: &str) -> Vec<String> {
 
 /// Chemins `…/.config/hypr/<chemin>` cités dans une source (scripts…).
 fn cited_in_config(src: &str) -> Vec<String> {
-    const MARK: &str = "/.config/hypr/";
+    let mark = format!("/.config/{}/", hyprdesk_i18n::bureau::bureau().dossier());
     let mut out = Vec::new();
-    for (i, _) in src.match_indices(MARK) {
-        let tail: String = src[i + MARK.len()..]
+    for (i, _) in src.match_indices(&mark) {
+        let tail: String = src[i + mark.len()..]
             .chars()
             .take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/'))
             .collect();
@@ -263,7 +263,7 @@ fn plain_rel(rel: &Path) -> bool {
 /// `hyprdesk.lua` et `hyprdesk/` sont emportés à part.
 pub fn hypr_files(dir: &Path) -> Vec<String> {
     let mut seen: std::collections::BTreeSet<String> = Default::default();
-    let mut queue: Vec<String> = vec!["hyprland.lua".into()];
+    let mut queue: Vec<String> = vec![crate::compositeur::fichier().into()];
     queue.extend(
         crate::history::TRACKED
             .iter()

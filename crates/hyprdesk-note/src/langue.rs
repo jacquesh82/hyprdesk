@@ -14,7 +14,10 @@ pub fn choisir() {
         let config = var("XDG_CONFIG_HOME")
             .map(std::path::PathBuf::from)
             .or_else(|| var("HOME").map(|h| std::path::Path::new(&h).join(".config")))?;
-        let src = std::fs::read_to_string(config.join("hypr/hyprdesk/settings.lua")).ok()?;
+        // Le bureau de cette session : hyprdesk, ou kinesis_desktop.
+        let kinesis = var("HYPRLAND_INSTANCE_SIGNATURE").is_some_and(|s| s.starts_with("kinesis"));
+        let dossier = config.join(if kinesis { "kinesis" } else { "hypr" });
+        let src = std::fs::read_to_string(dossier.join("hyprdesk/settings.lua")).ok()?;
         reglage_hyprdesk(&src).filter(|v| v != "auto")
     };
     let choix = var("HYPRDESK_LANG")

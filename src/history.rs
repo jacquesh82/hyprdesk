@@ -38,6 +38,7 @@ use serde::{Deserialize, Serialize};
 /// hyprdesk). Ceux qui n'existent pas sont simplement absents de l'instantané.
 pub const TRACKED: &[&str] = &[
     "hyprland.lua",
+    "kinesis.lua",
     "binds.lua",
     "autostart.lua",
     "monitors.lua",

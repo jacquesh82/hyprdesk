@@ -249,6 +249,13 @@ plan_choices() {
         "$(hyprdesk_t "myMFA, le trousseau (mots de passe, codes 2FA)" "myMFA, the keyring (passwords, 2FA codes)")" "$detail"
     if [[ "$PLAN_HAS_HYPRBARS" == 1 ]]; then state=kept v=1 detail="$(hyprdesk_t "déjà installé" "already installed")"
     else state=offered v="$(plan_b "$HYPRBARS")" detail="$(hyprdesk_t "plugin Hyprland, hyprpm, 2 à 5 min" "Hyprland plugin, hyprpm, 2 to 5 min")"; fi
+    # Kinesis n'a pas de greffon et ne lit pas hyprland.lua (QUO-17).
+    local compositeur chez_kinesis=""
+    compositeur="$(hyprdesk_compositeur)"
+    if [[ "$compositeur" == kinesis ]]; then
+        chez_kinesis="$(hyprdesk_t "sans objet sur Kinesis" "not needed on Kinesis")"
+        state=unavailable v=0 detail="$chez_kinesis"
+    fi
     plan_line choice hyprbars bool "$state" "$v" "|--no-hyprbars" \
         "$(hyprdesk_t "Hyprbars, barres de titre en plein bureau" "Hyprbars, title bars in full desktop")" "$detail"
     if [[ -n "$PLAN_FP_READER" ]]; then
@@ -298,10 +305,12 @@ plan_choices() {
     plan_line option optional_deps ask offered "$(hyprdesk_t "Proposées à leur étape" "Offered at their step")" ""
     plan_line option optional_deps all offered "$(hyprdesk_t "Toutes installées" "All installed")" ""
     plan_line option optional_deps none offered "$(hyprdesk_t "Laissées de côté" "Left out")" ""
-    plan_line choice autostart bool offered "$(plan_b "$AUTOSTART")" "|--no-autostart" \
-        "$(hyprdesk_t "Démarrer hyprdesk à la connexion" "Start hyprdesk at login")" ""
-    plan_line choice lockkey bool offered "$(plan_b "$LOCK_KEY")" "|--no-lock-key" \
-        "$(hyprdesk_t "SUPER + L verrouille avec hyprdesk" "SUPER + L locks with hyprdesk")" ""
+    state=offered
+    [[ "$compositeur" == kinesis ]] && state=unavailable
+    plan_line choice autostart bool "$state" "$(plan_b "$AUTOSTART")" "|--no-autostart" \
+        "$(hyprdesk_t "Démarrer hyprdesk à la connexion" "Start hyprdesk at login")" "$chez_kinesis"
+    plan_line choice lockkey bool "$state" "$(plan_b "$LOCK_KEY")" "|--no-lock-key" \
+        "$(hyprdesk_t "SUPER + L verrouille avec hyprdesk" "SUPER + L locks with hyprdesk")" "$chez_kinesis"
     # Proposé seulement quand un autre agent est là ; sinon, rien à rendre.
     [[ -n "$PLAN_POLKIT_OTHER" ]] && plan_line choice polkit bool offered "$(plan_b "$POLKIT_TAKE")" "|--keep-polkit-agent" \
         "$(hyprdesk_t "Agent polkit de hyprdesk, à la place de $PLAN_POLKIT_OTHER" "hyprdesk polkit agent, instead of $PLAN_POLKIT_OTHER")" \

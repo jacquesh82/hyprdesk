@@ -1292,10 +1292,18 @@ impl App {
                     "Chaque choix s'applique aussitôt ; « Annuler l'assistant » remet la \
                      configuration d'avant son ouverture."
                 )),
-                self.wz_note(crate::i18n::tr(
-                    "Pour tout remettre comme avant hyprdesk, à tout moment : \
-                     ./scripts/uninstall.sh --restore (essai à blanc : --dry-run)."
-                )),
+                // kinesis_desktop vient d'un paquet, sans les scripts.
+                self.wz_note(if hyprdesk_i18n::bureau::paquet_kinesis() {
+                    crate::i18n::tr(
+                        "Pour retrouver un autre bureau, à tout moment : \
+                         choisissez sa session à l'écran de connexion.",
+                    )
+                } else {
+                    crate::i18n::tr(
+                        "Pour tout remettre comme avant hyprdesk, à tout moment : \
+                         ./scripts/uninstall.sh --restore (essai à blanc : --dry-run).",
+                    )
+                }),
             ]
             .spacing(4),
         )
@@ -2728,11 +2736,18 @@ impl App {
         }
         col.push(
             row![
-                self.wz_note(crate::i18n::tr(
-                    "« Annuler l'assistant » rétablit la configuration d'avant son ouverture \
-                     (historique : « Assistant de configuration ») ; tout remettre comme avant \
-                     hyprdesk : ./scripts/uninstall.sh --restore."
-                )),
+                self.wz_note(if hyprdesk_i18n::bureau::paquet_kinesis() {
+                    crate::i18n::tr(
+                        "« Annuler l'assistant » rétablit la configuration d'avant son ouverture \
+                         (historique : « Assistant de configuration »).",
+                    )
+                } else {
+                    crate::i18n::tr(
+                        "« Annuler l'assistant » rétablit la configuration d'avant son ouverture \
+                         (historique : « Assistant de configuration ») ; tout remettre comme avant \
+                         hyprdesk : ./scripts/uninstall.sh --restore.",
+                    )
+                }),
                 button(
                     text("Terminer et visiter les Réglages")
                         .font(self.font)

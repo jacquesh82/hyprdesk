@@ -306,7 +306,7 @@ pub async fn collect(settings: Settings) -> Vec<Service> {
             &desktops,
             iface,
         ) {
-            Some(p) if p.nom == crate::filechooser::PORTAL_ID => {
+            Some(p) if p.nom == crate::filechooser::portal_name() => {
                 Holder::Hyprdesk("hyprdesk-portal".into())
             }
             Some(p) => Holder::Other(p.nom.clone()),
@@ -336,7 +336,10 @@ pub async fn collect(settings: Settings) -> Vec<Service> {
         out.push(Service {
             label,
             what: iface.into(),
-            ours: true,
+            // Kinesis confie la capture au portail wlr, avec le partage.
+            ours: !(crate::compositeur::kinesis()
+                && iface == crate::portal_screenshot::SCREENSHOT
+                && matches!(&holder, Holder::Other(qui) if qui == "wlr")),
             off: false,
             holder,
             note,
@@ -350,11 +353,15 @@ pub async fn collect(settings: Settings) -> Vec<Service> {
         &desktops,
         crate::portal_screencast::SCREENCAST,
     )
-    .is_some_and(|p| p.nom == crate::filechooser::PORTAL_ID);
-    out.push(avec_relais(
-        screencast_service(&crate::portal_relance::état_du_partage()),
-        relayé,
-    ));
+    .is_some_and(|p| p.nom == crate::filechooser::portal_name());
+    out.push(if crate::compositeur::kinesis() {
+        partage_kinesis(portails.iter().any(|p| p.nom == "wlr"), relayé)
+    } else {
+        avec_relais(
+            screencast_service(&crate::portal_relance::état_du_partage()),
+            relayé,
+        )
+    });
     out.push(Service {
         off: !settings.global_menu,
         ..named(
@@ -416,6 +423,35 @@ pub fn mime_service(desktops: &[String]) -> Service {
             )
             .to_string()
         }),
+    }
+}
+
+/// Partage d'écran sur Kinesis : le portail wlr, sans passer par hyprdesk, qui
+/// ne sait que relayer vers le portail d'Hyprland.
+fn partage_kinesis(wlr: bool, relayé: bool) -> Service {
+    let tr = |s: &str| crate::i18n::tr(s).to_string();
+    let (holder, note) = match (wlr, relayé) {
+        (false, _) => (
+            Holder::Free,
+            Some(tr(
+                "xdg-desktop-portal-wlr absent : aucune application ne peut partager l'écran",
+            )),
+        ),
+        (true, true) => (
+            Holder::Other("hyprdesk".into()),
+            Some(tr(
+                "kinesis-portals.conf n'est pas lu : le partage part vers le portail d'Hyprland",
+            )),
+        ),
+        (true, false) => (Holder::Other("xdg-desktop-portal-wlr".into()), None),
+    };
+    Service {
+        label: "Partage d'écran (choix de l'écran ou de la fenêtre)",
+        what: crate::portal_screencast::SCREENCAST.into(),
+        ours: false,
+        off: false,
+        holder,
+        note,
     }
 }
 
@@ -490,13 +526,21 @@ pub fn screencast_service(e: &crate::portal_screencast::État) -> Service {
 pub fn remote_note(eis: bool, serveurs: &[String]) -> String {
     let tr = |s: &str| crate::i18n::tr(s).to_string();
     let mut v = vec![
-        tr("injection : clavier et pointeur virtuels de Hyprland"),
+        if crate::compositeur::kinesis() {
+            tr("injection : clavier et pointeur virtuels de Kinesis")
+        } else {
+            tr("injection : clavier et pointeur virtuels de Hyprland")
+        },
         if eis {
             tr("EIS servi (libeis)")
         } else {
             tr("libeis absente : pas d'EIS pour les applications qui passent par libei")
         },
-        tr("écran tactile non proposé (Hyprland n'en a pas de virtuel)"),
+        if crate::compositeur::kinesis() {
+            tr("écran tactile non proposé (Kinesis n'en a pas de virtuel)")
+        } else {
+            tr("écran tactile non proposé (Hyprland n'en a pas de virtuel)")
+        },
     ];
     v.extend(serveurs.iter().cloned());
     v.join(crate::i18n::tr(" ; "))

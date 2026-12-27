@@ -88,7 +88,7 @@ pub fn evaluate_text(src: &str, name: &Path) -> Source {
 /// Lit `hyprland.lua` (à côté de la config de hyprdesk).
 pub fn read(config_path: &Path) -> Source {
     let dir = config_path.parent().unwrap_or(Path::new("."));
-    read_file(&dir.join("hyprland.lua"))
+    read_file(&dir.join(crate::compositeur::fichier()))
 }
 
 /// Lit un fichier de config Hyprland et ses `require` locaux.

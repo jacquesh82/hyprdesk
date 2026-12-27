@@ -13,12 +13,7 @@ pub fn default_path() -> PathBuf {
     if let Some(p) = std::env::var_os("HYPRDESK_CONFIG") {
         return PathBuf::from(p);
     }
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
-        });
-    base.join("hypr").join("hyprdesk.lua")
+    hyprdesk_i18n::bureau::dossier_config().join("hyprdesk.lua")
 }
 
 /// Config d'exemple, écrite au premier lancement si aucune n'existe

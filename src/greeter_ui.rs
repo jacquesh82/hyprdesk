@@ -173,7 +173,10 @@ pub const LOGO: &[u8] = include_bytes!("../assets/greeter/logo.png");
 /// livre aussi le fichier (PACKAGED_VIDEO), lisible sans pose.
 pub const DEFAULT_VIDEO: &[u8] = include_bytes!("../assets/greeter/fond.mp4");
 /// Copie de la vidéo livrée par le paquet.
-const PACKAGED_VIDEO: &str = "/usr/share/hyprdesk/greeter/fond.mp4";
+const PACKAGED_VIDEO: [&str; 2] = [
+    "/usr/share/hyprdesk/greeter/fond.mp4",
+    "/usr/share/kinesis_desktop/greeter/fond.mp4",
+];
 
 /// Alignements d'un ancrage (0 = haut-gauche … 8 = bas-droite) : ceux du
 /// formulaire, et la colonne des repères (logo, alimentation), à l'opposé
@@ -327,8 +330,10 @@ fn default_video_path() -> Option<std::path::PathBuf> {
         // Le paquet livre aussi la vidéo, lisible sans pose (système de
         // fichiers en lecture seule, utilisateur greeter sans HOME).
         .or_else(|| {
-            let p = std::path::PathBuf::from(PACKAGED_VIDEO);
-            p.is_file().then_some(p)
+            PACKAGED_VIDEO
+                .iter()
+                .map(std::path::PathBuf::from)
+                .find(|p| p.is_file())
         })
 }
 

@@ -31,10 +31,34 @@ use zbus::zvariant::{OwnedValue, Value};
 
 /// Nom de l'implémentation de hyprdesk sur le bus de session.
 pub const BUS_NAME: &str = "org.freedesktop.impl.portal.desktop.hyprdesk";
+/// Celle du paquet kinesis_desktop : les deux paquets s'installent côte à
+/// côte, et un nom du bus n'a qu'un service pour le démarrer.
+pub const BUS_NAME_KINESIS: &str = "org.freedesktop.impl.portal.desktop.kinesis_desktop";
 /// Chemin de l'objet servi (celui que le portail appelle).
 pub const OBJECT_PATH: &str = "/org/freedesktop/portal/desktop";
-/// Valeur de `file_dialog` et nom du fichier `<id>.portal`.
+/// Valeur de `file_dialog`, la même dans les deux bureaux.
 pub const PORTAL_ID: &str = "hyprdesk";
+
+/// Nom de notre implémentation sur le bus, selon le paquet de ce programme
+/// (et non la session : une compilation du dépôt lancée sous Kinesis garde
+/// le service qu'elle a posé).
+pub fn bus_name() -> &'static str {
+    if hyprdesk_i18n::bureau::paquet_kinesis() {
+        BUS_NAME_KINESIS
+    } else {
+        BUS_NAME
+    }
+}
+
+/// Nom de notre fichier `<nom>.portal`, celui que les préférences du portail
+/// désignent.
+pub fn portal_name() -> &'static str {
+    if hyprdesk_i18n::bureau::paquet_kinesis() {
+        "kinesis_desktop"
+    } else {
+        PORTAL_ID
+    }
+}
 /// Récents montés au plus dans la barre latérale.
 pub const RECENT_MAX: usize = 50;
 
@@ -828,6 +852,22 @@ pub fn mounts(mountinfo: &str, user: &str) -> Vec<Mount> {
 
 // --- Installation ----------------------------------------------------------------
 
+/// Interfaces servies par le socle lui-même, dans les deux bureaux.
+const PORTAIL_SERVI: [&str; 12] = [
+    crate::portal_socle::WALLPAPER,
+    crate::filedialog::FILECHOOSER,
+    crate::portal_socle::INHIBIT,
+    crate::portal_socle::BACKGROUND,
+    crate::portal_access::ACCESS,
+    crate::portal_appchooser::APP_CHOOSER,
+    crate::portal_screenshot::SCREENSHOT,
+    crate::portal_raccourcis::GLOBAL_SHORTCUTS,
+    crate::portal_impression::PRINT,
+    crate::portal_lanceur::DYNAMIC_LAUNCHER,
+    crate::portal_compte::ACCOUNT,
+    crate::portal_usb::USB,
+];
+
 /// Texte de `/usr/share/xdg-desktop-portal/portals/hyprdesk.portal`. Le nom
 /// du backend et son `UseIn` ; les interfaces servies s'y ajoutent avec leurs
 /// tickets (Wallpaper avec FDO.5, MLG-385 ; FileChooser, MLG-380 ; Print,
@@ -835,22 +875,27 @@ pub fn mounts(mountinfo: &str, user: &str) -> Vec<Mount> {
 /// ScreenCast en relais vers xdph et RemoteDesktop, MLG-429), chacune en
 /// même temps que le socle saura y répondre.
 pub fn portal_file() -> String {
+    portal_file_de(BUS_NAME, "hyprdesk;Hyprland", true)
+}
+
+/// Celui du paquet kinesis_desktop. Le partage d'écran et le contrôle à
+/// distance n'y sont pas : le socle les relaie au portail d'Hyprland, une
+/// session Kinesis s'adresse droit au portail wlr.
+pub fn portal_file_kinesis() -> String {
+    portal_file_de(BUS_NAME_KINESIS, "kinesis", false)
+}
+
+fn portal_file_de(bus: &str, use_in: &str, relais: bool) -> String {
+    let mut interfaces = PORTAIL_SERVI.to_vec();
+    if relais {
+        interfaces.extend([
+            crate::portal_screencast::SCREENCAST,
+            crate::portal_bureau_distant::REMOTE_DESKTOP,
+        ]);
+    }
     format!(
-        "[portal]\nDBusName={BUS_NAME}\nInterfaces={};{};{};{};{};{};{};{};{};{};{};{};{};{};\nUseIn=hyprdesk;Hyprland\n",
-        crate::portal_socle::WALLPAPER,
-        crate::filedialog::FILECHOOSER,
-        crate::portal_socle::INHIBIT,
-        crate::portal_socle::BACKGROUND,
-        crate::portal_access::ACCESS,
-        crate::portal_appchooser::APP_CHOOSER,
-        crate::portal_screenshot::SCREENSHOT,
-        crate::portal_raccourcis::GLOBAL_SHORTCUTS,
-        crate::portal_impression::PRINT,
-        crate::portal_lanceur::DYNAMIC_LAUNCHER,
-        crate::portal_compte::ACCOUNT,
-        crate::portal_usb::USB,
-        crate::portal_screencast::SCREENCAST,
-        crate::portal_bureau_distant::REMOTE_DESKTOP
+        "[portal]\nDBusName={bus}\nInterfaces={};\nUseIn={use_in}\n",
+        interfaces.join(";")
     )
 }
 
@@ -859,7 +904,16 @@ pub fn portal_file() -> String {
 /// son nom. Sans `SystemdService=` : le bus le lance lui-même, quel que soit
 /// l'init, et le démon ne le tient pas.
 pub fn dbus_service(exe: &Path) -> String {
-    format!("[D-BUS Service]\nName={BUS_NAME}\nExec={}\n", exe.display())
+    service_de(BUS_NAME, exe)
+}
+
+/// Le même pour le paquet kinesis_desktop.
+pub fn dbus_service_kinesis(exe: &Path) -> String {
+    service_de(BUS_NAME_KINESIS, exe)
+}
+
+fn service_de(nom: &str, exe: &Path) -> String {
+    format!("[D-BUS Service]\nName={nom}\nExec={}\n", exe.display())
 }
 
 #[cfg(test)]
@@ -1447,6 +1501,37 @@ mod tests {
             .collect();
         assert_eq!(v, vec![("EXTERN 16T", "ext4"), ("nas", "nfs4")]);
         assert_eq!(m[0].path, PathBuf::from("/run/media/moi/EXTERN 16T"));
+    }
+
+    /// Les fichiers du paquet kinesis_desktop suivent les mêmes générateurs,
+    /// sous son nom et sans rien d'Hyprland.
+    #[test]
+    fn fichiers_du_paquet_kinesis_desktop() {
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+        let lire = |f: &str| std::fs::read_to_string(assets.join(f)).unwrap();
+        assert_eq!(
+            lire("kinesis_desktop/kinesis_desktop.portal"),
+            portal_file_kinesis()
+        );
+        assert!(!portal_file_kinesis().contains("Hyprland"));
+        assert_eq!(
+            lire("kinesis_desktop/kinesis_desktop-portal.dbus.service"),
+            dbus_service_kinesis(
+                &Path::new(hyprdesk_i18n::bureau::DOSSIER).join("hyprdesk-portal")
+            )
+        );
+        // Les préférences : celles de Kinesis, l'implémentation renommée.
+        let règles = |f: &str| {
+            lire(f)
+                .lines()
+                .filter(|l| !l.starts_with('#'))
+                .map(|l| l.replace("=hyprdesk", "=kinesis_desktop"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            règles("kinesis_desktop/kinesis-portals.conf"),
+            règles("kinesis-portals.conf")
+        );
     }
 
     #[test]

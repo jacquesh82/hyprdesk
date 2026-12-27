@@ -272,7 +272,7 @@ fi
 # n'est plus celle de sa compilation (sinon Hyprland refuse le plugin). La
 # version ne suffit pas : un paquet recompilé garde la sienne.
 HYPRBARS_NEW=""
-if [[ -d "/var/cache/hyprpm/$USER/hyprland-plugins" ]] && command -v hyprpm >/dev/null 2>&1; then
+if [[ "$(hyprdesk_compositeur)" != kinesis && -d "/var/cache/hyprpm/$USER/hyprland-plugins" ]] && command -v hyprpm >/dev/null 2>&1; then
     HB_RUN="$(hyprdesk_hyprland_abi || true)"
     HB_BUILT="$(cat "$STATE_DIR/hyprbars-hyprland" 2>/dev/null || true)"
     # hyprdesk compile lui-même Hyprbars pour chaque ABI, sans root
@@ -308,7 +308,7 @@ fi
 # de celle du dépôt (MLG-459 : l'ancienne lançait Hyprland sans start-hyprland) :
 # remise à jour, sauf en mode « dans Hyprland » où elle ne sert pas.
 session_stale() {
-    [[ "$(hyprdesk_session_state)" == differente ]] \
+    [[ "$(hyprdesk_session_state)" == differente && "$(hyprdesk_compositeur)" != kinesis ]] \
         && [[ "$("$INSTALLED_BIN" config get install_mode 2>/dev/null | head -1 | tr -d '[:space:]')" != hyprland ]]
 }
 if session_stale; then

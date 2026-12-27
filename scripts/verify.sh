@@ -19,6 +19,7 @@ if command -v shellcheck >/dev/null; then
 fi
 bash scripts/verifier-demarrage.sh
 bash scripts/verifier-connexion.sh
+bash scripts/verifier-compositeur.sh
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo build --locked --workspace

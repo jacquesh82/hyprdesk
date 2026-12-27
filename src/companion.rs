@@ -405,6 +405,16 @@ mod tests {
         ] {
             assert!(texte.contains(&boucle), "{quoi} : « {boucle} » attendu");
         }
+        // kinesis_desktop pose les mêmes, dans son dossier.
+        let kinesis = include_str!("../packaging/kinesis_desktop/install.sh")
+            .replace("\\\n", " ")
+            .split_once("for b in hyprdesk ")
+            .and_then(|(_, r)| r.split_once("; do"))
+            .map(|(l, _)| l.split_whitespace().map(String::from).collect::<Vec<_>>())
+            .expect("packaging/kinesis_desktop/install.sh : liste des programmes");
+        for c in compagnons.iter().chain([&"hyprdesk-helper".to_string()]) {
+            assert!(kinesis.contains(c), "kinesis_desktop : {c} absent");
+        }
         for b in &binaires {
             assert!(
                 nfpm.contains(&format!("    dst: /usr/bin/{b}\n")),

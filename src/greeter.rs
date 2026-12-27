@@ -107,8 +107,12 @@ fn session_dirs() -> Vec<(PathBuf, bool)> {
     v
 }
 
-/// Sessions d'un dossier (masquées et sans Exec écartées).
+/// Sessions d'un dossier (masquées, sans Exec et au programme absent écartées).
 pub fn sessions_in(dir: &Path, wayland: bool) -> Vec<Session> {
+    sessions_si(dir, wayland, present)
+}
+
+fn sessions_si(dir: &Path, wayland: bool, present: impl Fn(&str) -> bool) -> Vec<Session> {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -120,7 +124,9 @@ pub fn sessions_in(dir: &Path, wayland: bool) -> Vec<Session> {
         .filter_map(|p| {
             let src = std::fs::read_to_string(&p).ok()?;
             let e = crate::launch::parse_desktop_entry(&src, &lang)?;
-            if e.hidden {
+            // Une session dont le compositeur n'est pas là (`TryExec`) se
+            // fermerait aussitôt : « hyprdesk » sans Hyprland (QUO-18).
+            if e.hidden || e.try_exec.as_deref().is_some_and(|t| !present(t)) {
                 return None;
             }
             Some(Session {
@@ -140,6 +146,12 @@ pub fn sessions_in(dir: &Path, wayland: bool) -> Vec<Session> {
     v
 }
 
+/// Le programme de `TryExec` : dans le PATH de greetd, ou dans les dossiers du
+/// système, que ce PATH n'a pas toujours.
+fn present(programme: &str) -> bool {
+    crate::launch::executable(programme) || crate::greeter_setup::has_program(programme)
+}
+
 /// Toutes les sessions, sans doublon d'identifiant ; hyprdesk et Hyprland en tête.
 pub fn sessions() -> Vec<Session> {
     let mut v: Vec<Session> = Vec::new();
@@ -155,12 +167,13 @@ pub fn sessions() -> Vec<Session> {
 }
 
 /// Rang de tri des sessions : les sessions du bureau en tête, dans cet
-/// ordre — « hyprdesk » puis « Hyprland » (MLG-381).
+/// ordre — « hyprdesk », « kinesis_desktop », « Hyprland » (MLG-381).
 fn rang_de_session(id: &str) -> u8 {
     match id.to_lowercase().as_str() {
         "hyprdesk" => 0,
-        "hyprland" => 1,
-        _ => 2,
+        "kinesis_desktop" | "kinesis-hyprdesk" => 1,
+        "hyprland" => 2,
+        _ => 3,
     }
 }
 
@@ -659,9 +672,11 @@ mod tests {
     fn rang_des_sessions() {
         assert_eq!(rang_de_session("hyprdesk"), 0);
         assert_eq!(rang_de_session("HYPRDESK"), 0);
-        assert_eq!(rang_de_session("hyprland"), 1);
-        assert_eq!(rang_de_session("gnome"), 2);
-        assert_eq!(rang_de_session("kde-plasma"), 2);
+        assert_eq!(rang_de_session("kinesis_desktop"), 1);
+        assert_eq!(rang_de_session("kinesis-hyprdesk"), 1);
+        assert_eq!(rang_de_session("hyprland"), 2);
+        assert_eq!(rang_de_session("gnome"), 3);
+        assert_eq!(rang_de_session("kde-plasma"), 3);
     }
 
     #[test]
@@ -685,7 +700,11 @@ mod tests {
             "[Desktop Entry]\nName=Cachée\nExec=x\nHidden=true\n",
         )
         .unwrap();
-        let s = sessions_in(&dir, true);
+        // Sans Hyprland, « hyprdesk » ne mènerait nulle part (QUO-18).
+        let sans = sessions_si(&dir, true, |p| p != "Hyprland");
+        assert_eq!(sans.len(), 1);
+        assert_eq!(sans[0].id, "hyprland", "pas de TryExec : proposée");
+        let s = sessions_si(&dir, true, |_| true);
         assert_eq!(s.len(), 2);
         // Par nom : « hyprdesk » avant « Hyprland ».
         assert_eq!(s[0].id, "hyprdesk");

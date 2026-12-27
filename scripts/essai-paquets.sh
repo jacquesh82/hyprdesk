@@ -10,7 +10,10 @@
 # conteneur à lui : installation par le gestionnaire de paquets ; aucun autre
 # programme de hyprdesk n'arrive avec lui ; ses bibliothèques, liées ou
 # chargées à l'exécution, sont là ; ses commandes répondent ; retrait complet.
-# Puis tous les paquets ensemble, dans un dernier conteneur.
+# Puis tous les paquets ensemble, dans un dernier conteneur. kinesis_desktop
+# (scripts/package.sh --kinesis) est essayé s'il est là : seul, sans rien
+# d'Hyprland, puis à côté de hyprdesk.
+#   BUREAUX=1 scripts/essai-paquets.sh            les bureaux seulement
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -50,7 +53,7 @@ retirer() {
 # Les programmes de hyprdesk présents (hyprland, hyprctl… ne sont pas à lui).
 presents() {
     local b n
-    for b in /usr/bin/hyprdesk /usr/bin/hyprdesk-* /usr/bin/hypr{files,term,perf,store,note,calc}; do
+    for b in /usr/bin/hyprdesk /usr/bin/hyprdesk-* /usr/bin/hypr{files,term,perf,store,note,calc} /usr/bin/kinesis_desktop; do
         [ -e "$b" ] && { n="${b##*/}"; printf '%s\n' "$n"; }
     done | sort
 }
@@ -71,6 +74,30 @@ for b in $attendus; do
     v="$("$b" --version 2>&1 </dev/null | head -1)"
     case "$v" in *[0-9].[0-9]*) ;; *) ko "$b --version : $v" ;; esac
 done
+# kinesis_desktop : tout est dans son dossier, Kinesis compris.
+k=/usr/lib/kinesis_desktop
+if [ -d "$k" ]; then
+    for b in "$k"/*; do
+        [ "${b##*/}" = session ] && continue
+        manque="$(ldd "$b" 2>&1 | grep 'not found')" && ko "$b : $manque"
+    done
+    v="$(kinesis_desktop --version 2>&1 </dev/null | head -1)"
+    case "$v" in "kinesis_desktop "[0-9]*) ;; *) ko "kinesis_desktop --version : $v" ;; esac
+    # Kinesis lit une configuration.
+    echo 'hl.config({ general = { gaps_in = 4 } })' > /tmp/essai.lua
+    "$k/kinesis" check /tmp/essai.lua >/tmp/journal 2>&1 || { tail -5 /tmp/journal; ko "kinesis check"; }
+    for f in $(sed -n 's/^\(Try\)\?Exec=\([^ ]*\).*/\2/p' /usr/share/wayland-sessions/kinesis_desktop.desktop \
+        /usr/share/dbus-1/services/*kinesis_desktop.service); do
+        [ -x "$f" ] || ko "$f, nommé par la session ou le portail, absent"
+    done
+    [ "$(readlink -f /usr/bin/kinesis)" = "$k/kinesis" ] || ko "commande kinesis absente"
+    [ -f /etc/pam.d/kinesis_desktop-lock ] || ko "/etc/pam.d/kinesis_desktop-lock absent"
+    case " $attendus " in
+        *" hyprdesk "*) ;;
+        *) command -v Hyprland >/dev/null && ko "Hyprland est arrivé avec kinesis_desktop"
+           [ -e /usr/lib/systemd/user/hyprdesk.service ] && ko "l'unit de hyprdesk est là" ;;
+    esac
+fi
 for d in /usr/share/applications/io.github.jacquesh82.Hypr*.desktop; do
     [ -e "$d" ] || continue
     x="$(sed -n 's/^Exec=\([^ ]*\).*/\1/p' "$d" | head -1)"
@@ -123,6 +150,14 @@ for d in "${DISTRIBUTIONS[@]}"; do
         TOUT+=(hyprdesk)
         PROGRAMMES="$BUREAU"
     fi
+    # Un nom Debian n'a pas de « _ ». openSUSE : comme hyprdesk, plus haut.
+    nom=kinesis_desktop
+    [[ "$pm" == apt ]] && nom=kinesis-desktop
+    if [[ "$pm" != zypper ]] && compgen -G "$PAQUETS/${nom}"[-_][0-9]* >/dev/null; then
+        essai "$d" "$pm" "$nom seul" kinesis_desktop "$nom"
+        essai "$d" "$pm" "$nom à côté de hyprdesk" "$BUREAU kinesis_desktop" hyprdesk "$nom"
+    fi
+    [[ "${BUREAUX:-0}" == 0 ]] || continue
     while IFS=$'\t' read -r nom binaire _; do
         essai "$d" "$pm" "$nom seul" "$nom $binaire" "$nom"
         TOUT+=("$nom")

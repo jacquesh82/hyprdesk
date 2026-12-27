@@ -12,6 +12,8 @@
 //! le français, anglais sinon. Le test `catalogue_complet` vérifie que chaque
 //! texte marqué dans le code a sa traduction.
 
+pub mod bureau;
+
 use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -165,9 +167,10 @@ pub fn setting_line(src: &str, key: &str) -> Option<String> {
         })
 }
 
-/// Texte dans la langue de l'interface (le français est la clé).
+/// Texte dans la langue de l'interface (le français est la clé), au nom du
+/// bureau qui tourne ([`bureau`]).
 pub fn tr(s: &str) -> &str {
-    tr_in(current(), s)
+    bureau::nommer(tr_in(current(), s))
 }
 
 /// Texte dans une langue donnée.

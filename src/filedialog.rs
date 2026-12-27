@@ -49,6 +49,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::bus::{self, Activation, Bus};
+use crate::compositeur::Compositeur;
 
 /// Interface des implémentations du dialogue de fichiers.
 pub const FILECHOOSER: &str = "org.freedesktop.impl.portal.FileChooser";
@@ -100,6 +101,17 @@ org.freedesktop.impl.portal.Usb=hyprdesk;gtk
 org.freedesktop.impl.portal.RemoteDesktop=hyprdesk;gtk
 ";
 
+/// Les préférences du bureau Kinesis, celles que livre Kinesis : le partage
+/// d'écran va droit au portail wlr. Base quand le fichier système manque.
+/// Celles du paquet kinesis_desktop nomment son implémentation à lui.
+fn porte_kinesis() -> &'static str {
+    if hyprdesk_i18n::bureau::paquet_kinesis() {
+        include_str!("../assets/kinesis_desktop/kinesis-portals.conf")
+    } else {
+        include_str!("../assets/kinesis-portals.conf")
+    }
+}
+
 /// Fichiers de drapeaux (`~/.config/<fichier>`) et programmes qui les lisent.
 const FLAG_FILES: &[(&str, &[&str])] = &[
     ("electron-flags.conf", &["electron"]),
@@ -122,7 +134,7 @@ pub enum Backend {
 impl Backend {
     pub const ALL: [Backend; 3] = [Backend::Gtk, Backend::Gnome, Backend::Hyprdesk];
 
-    /// Valeur de `file_dialog`, et nom du fichier `<id>.portal`.
+    /// Valeur de `file_dialog`.
     pub fn id(self) -> &'static str {
         match self {
             Backend::Gtk => "gtk",
@@ -135,7 +147,7 @@ impl Backend {
         match self {
             Backend::Gtk => "GTK",
             Backend::Gnome => "GNOME",
-            Backend::Hyprdesk => "hyprdesk",
+            Backend::Hyprdesk => hyprdesk_i18n::bureau::bureau().nom(),
         }
     }
 
@@ -144,7 +156,7 @@ impl Backend {
         match self {
             Backend::Gtk => "xdg-desktop-portal-gtk",
             Backend::Gnome => "xdg-desktop-portal-gnome",
-            Backend::Hyprdesk => "hyprdesk",
+            Backend::Hyprdesk => hyprdesk_i18n::bureau::bureau().nom(),
         }
     }
 
@@ -153,14 +165,23 @@ impl Backend {
     /// la déclare), les autres sont seules.
     pub fn conf_value(self) -> &'static str {
         match self {
+            Backend::Hyprdesk if hyprdesk_i18n::bureau::paquet_kinesis() => "kinesis_desktop;gtk",
             Backend::Hyprdesk => "hyprdesk;gtk",
+            b => b.id(),
+        }
+    }
+
+    /// Nom de son fichier `<nom>.portal`, et de lui dans les préférences.
+    pub fn portail(self) -> &'static str {
+        match self {
+            Backend::Hyprdesk => crate::filechooser::portal_name(),
             b => b.id(),
         }
     }
 
     /// Son nom sur le bus de session.
     pub fn bus_name(self) -> String {
-        format!("org.freedesktop.impl.portal.desktop.{}", self.id())
+        format!("org.freedesktop.impl.portal.desktop.{}", self.portail())
     }
 
     pub fn from_id(s: &str) -> Option<Backend> {
@@ -264,6 +285,9 @@ pub struct Roots {
     pub data_dirs: Vec<PathBuf>,
     /// Dossier du système : `/usr/share/xdg-desktop-portal`.
     pub system: PathBuf,
+    /// Le compositeur de la session : son bureau nomme les préférences du
+    /// portail, celles de l'autre ne sont ni lues ni touchées.
+    pub compositeur: Compositeur,
 }
 
 impl Roots {
@@ -295,6 +319,7 @@ impl Roots {
             data: dir("XDG_DATA_HOME", ".local/share"),
             data_dirs: dirs("XDG_DATA_DIRS", "/usr/local/share:/usr/share"),
             system: PathBuf::from("/usr/share/xdg-desktop-portal"),
+            compositeur: crate::compositeur::actuel(),
         }
     }
 
@@ -316,11 +341,45 @@ impl Roots {
         out
     }
 
+    /// Nom des préférences du portail : le portail lit dans chaque dossier
+    /// celles du premier bureau déclaré, « kinesis » avant « hyprdesk ».
+    fn nom_conf(&self) -> &'static str {
+        match self.compositeur {
+            Compositeur::Hyprland => "hyprdesk-portals.conf",
+            Compositeur::Kinesis => "kinesis-portals.conf",
+        }
+    }
+
     /// Préférences du portail pour la session hyprdesk (MLG-382).
     pub fn portals_conf(&self) -> PathBuf {
-        self.config
-            .join("xdg-desktop-portal")
-            .join("hyprdesk-portals.conf")
+        self.config.join("xdg-desktop-portal").join(self.nom_conf())
+    }
+
+    /// Celles du système, sinon celles que hyprdesk livre.
+    fn base_conf(&self) -> String {
+        std::fs::read_to_string(self.system_conf()).unwrap_or_else(|_| {
+            match self.compositeur {
+                Compositeur::Hyprland => PORTE_SYSTEM,
+                Compositeur::Kinesis => porte_kinesis(),
+            }
+            .to_string()
+        })
+    }
+
+    /// `base` avec le dialogue `b`. Celles de Kinesis nomment déjà tout ce que
+    /// hyprdesk sert chez lui : rien d'Hyprland n'y est ajouté.
+    fn avec_dialogue(&self, base: &str, b: Backend) -> String {
+        match self.compositeur {
+            Compositeur::Hyprland => portals_conf(base, b),
+            Compositeur::Kinesis => {
+                let base = if base.contains("[preferred]") {
+                    base
+                } else {
+                    porte_kinesis()
+                };
+                dialogue_pose(base, b).join("\n") + "\n"
+            }
+        }
     }
 
     /// Le fichier de hyprland, écrit par les versions d'avant MLG-382 :
@@ -332,7 +391,7 @@ impl Roots {
     }
 
     fn system_conf(&self) -> PathBuf {
-        self.system.join("hyprdesk-portals.conf")
+        self.system.join(self.nom_conf())
     }
 
     /// Les dossiers que le portail parcourt pour ses préférences, dans son
@@ -391,7 +450,7 @@ pub fn installed(roots: &Roots) -> Vec<Backend> {
     Backend::ALL
         .into_iter()
         .filter(|b| {
-            portal_file_of(roots, b.id()).is_some_and(|p| {
+            portal_file_of(roots, b.portail()).is_some_and(|p| {
                 std::fs::read_to_string(p)
                     .is_ok_and(|c| portal_interfaces(&c).contains(&FILECHOOSER))
             })
@@ -650,12 +709,17 @@ pub fn portail_en_cours() -> Option<Vec<(String, String)>> {
 /// fichier en place, ou celui du système), la ligne du dialogue remplacée ou
 /// ajoutée en tête de `[preferred]`. Rejouée sur son résultat, ne change rien.
 pub fn portals_conf(base: &str, b: Backend) -> String {
-    let line = format!("{FILECHOOSER}={}", b.conf_value());
     // Préférences de hyprdesk : sa copie, celles du système qu'il livre, ou
     // rien (les siennes, intégrées).
     let nôtre = base.trim().is_empty()
         || base.starts_with(MARK)
         || base.contains("Préférences du portail pour le bureau hyprdesk");
+    with_served(dialogue_pose(base, b), nôtre).join("\n") + "\n"
+}
+
+/// Les lignes de `base`, celle du dialogue posée.
+fn dialogue_pose(base: &str, b: Backend) -> Vec<String> {
+    let line = format!("{FILECHOOSER}={}", b.conf_value());
     let mut out = vec![MARK.to_string()];
     let mut section = String::new();
     let mut placed = false;
@@ -689,7 +753,7 @@ pub fn portals_conf(base: &str, b: Backend) -> String {
         );
         out.push(line);
     }
-    with_served(out, nôtre).join("\n") + "\n"
+    out
 }
 
 /// Interfaces du portail que hyprdesk sert lui-même (son socle
@@ -830,9 +894,7 @@ pub fn reprise(roots: &Roots, setting: Option<Backend>) -> Result<Option<String>
     if let Some(b) = setting
         && !conf.exists()
     {
-        let base = std::fs::read_to_string(roots.system_conf())
-            .unwrap_or_else(|_| PORTE_SYSTEM.to_string());
-        write(&conf, &portals_conf(&base, b))?;
+        write(&conf, &roots.avec_dialogue(&roots.base_conf(), b))?;
     }
     clear_portal_conf(&ancien)?;
     Ok(Some(match setting {
@@ -861,16 +923,14 @@ pub fn accorder(roots: &Roots, setting: Option<Backend>) -> Result<Option<String
     let d_accord = dit.as_deref() == setting.map(Backend::conf_value);
     // D'accord sur le dialogue, notre copie peut encore manquer des
     // interfaces servies par hyprdesk (MLG-419) : elle est complétée.
-    let complete = |t: &str| setting.is_none_or(|b| portals_conf(t, b) == t);
+    let complete = |t: &str| setting.is_none_or(|b| roots.avec_dialogue(t, b) == t);
     if d_accord && texte.as_deref().is_none_or(complete) {
         return Ok(None);
     }
     let changed = match setting {
         Some(b) => {
-            let base = texte
-                .or_else(|| std::fs::read_to_string(roots.system_conf()).ok())
-                .unwrap_or_else(|| PORTE_SYSTEM.to_string());
-            write_portal(&conf, &portals_conf(&base, b))?
+            let base = texte.unwrap_or_else(|| roots.base_conf());
+            write_portal(&conf, &roots.avec_dialogue(&base, b))?
         }
         None => clear_portal_conf(&conf)?,
     };
@@ -1184,10 +1244,8 @@ pub fn apply(
             // Base : la copie de l'utilisateur, sinon celle du système, sinon
             // le livré (MLG-382) — la capture et les raccourcis globaux
             // restent à hyprland, le reste à gtk.
-            let base = std::fs::read_to_string(&conf)
-                .or_else(|_| std::fs::read_to_string(roots.system_conf()))
-                .unwrap_or_else(|_| PORTE_SYSTEM.to_string());
-            write_portal(&conf, &portals_conf(&base, b))?
+            let base = std::fs::read_to_string(&conf).unwrap_or_else(|_| roots.base_conf());
+            write_portal(&conf, &roots.avec_dialogue(&base, b))?
         }
         None => {
             let mut changed = clear_portal_conf(&conf)?;
@@ -1380,7 +1438,10 @@ pub fn portal_version() -> Option<u32> {
 /// Le socle du backend tient le nom sur le bus (`hyprdesk-portal`,
 /// MLG-384) : le portail peut l'appeler quand une interface lui est confiée.
 pub fn socle_responds() -> bool {
-    bus::répond(crate::filechooser::BUS_NAME, crate::portal_relance::CHEMIN)
+    bus::répond(
+        crate::filechooser::bus_name(),
+        crate::portal_relance::CHEMIN,
+    )
 }
 
 /// Le nom privé que tenait la carte du démon avant MLG-462 (le socle lui
@@ -1557,7 +1618,7 @@ pub fn lignes_du_portail(
         ),
     });
     if let Some(b) = setting
-        && p.nom != b.id()
+        && p.nom != b.portail()
     {
         out.push((
             false,
@@ -1610,7 +1671,7 @@ pub fn rapport(value: &str) -> String {
             "✓",
             crate::tr!(
                 "backend de portail : {n} tient son nom",
-                n = crate::filechooser::BUS_NAME
+                n = crate::filechooser::bus_name()
             )
         )
     } else {
@@ -1669,6 +1730,40 @@ mod tests {
 </xbel>
 "#;
 
+    /// QUO-17 : sur Kinesis, le choix du dialogue va dans son fichier, le
+    /// partage d'écran reste au portail wlr, et celui d'Hyprland n'est pas
+    /// touché.
+    #[test]
+    fn kinesis_a_ses_preferences() {
+        let mut r = roots("kinesis");
+        let hyprland = r.portals_conf();
+        write(&hyprland, "celles d'Hyprland\n").unwrap();
+        r.compositeur = Compositeur::Kinesis;
+        accorder(&r, Some(Backend::Gnome)).unwrap().unwrap();
+        let conf = r.portals_conf();
+        assert!(conf.ends_with("kinesis-portals.conf"));
+        let texte = std::fs::read_to_string(&conf).unwrap();
+        assert_eq!(chosen_in_conf(&texte).as_deref(), Some("gnome"), "{texte}");
+        let partage = ini_get(&texte, "preferred", crate::portal_screencast::SCREENCAST);
+        assert_eq!(partage.as_deref(), Some("wlr"));
+        assert!(
+            !texte
+                .lines()
+                .any(|l| l.contains("=") && l.contains("hyprland")),
+            "{texte}"
+        );
+        // Rejoué : rien à changer. Lu par le portail avant celui de hyprdesk.
+        assert!(accorder(&r, Some(Backend::Gnome)).unwrap().is_none());
+        let bureaux = bureaux(crate::xdg_desktop::VALUE_KINESIS);
+        assert_eq!(conf_lu(&r, &bureaux), Some(conf.clone()));
+        accorder(&r, None).unwrap().unwrap();
+        assert!(!conf.exists());
+        assert_eq!(
+            std::fs::read_to_string(hyprland).unwrap(),
+            "celles d'Hyprland\n"
+        );
+    }
+
     fn roots(name: &str) -> Roots {
         let base =
             std::env::temp_dir().join(format!("hyprdesk-dialogue-{name}-{}", std::process::id()));
@@ -1679,6 +1774,7 @@ mod tests {
             data: base.join("data"),
             data_dirs: Vec::new(),
             system: base.join("system"),
+            compositeur: Compositeur::Hyprland,
         };
         std::fs::create_dir_all(r.system.join("portals")).unwrap();
         std::fs::create_dir_all(&r.config).unwrap();

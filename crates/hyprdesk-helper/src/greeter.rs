@@ -25,6 +25,8 @@ use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+use hyprdesk_i18n::bureau::{self, Bureau, bureau};
+
 pub const CONFIG: &str = "/etc/greetd/config.toml";
 /// Profil de l'écran (lisible par l'utilisateur `greeter`).
 pub const PROFILE: &str = "/etc/greetd/hyprdesk.json";
@@ -39,6 +41,10 @@ pub const WALLPAPER_VERTICAL: &str = "/etc/greetd/hyprdesk-fond-vertical.jpg";
 pub const WALLPAPER_VIDEO_VERTICAL: &str = "/etc/greetd/hyprdesk-fond-vertical.mp4";
 /// Configuration du Hyprland réduit qui porte l'écran de connexion.
 pub const HYPRLAND_CONFIG: &str = "/etc/greetd/hyprdesk-hyprland.lua";
+/// Dossiers où Kinesis et son `hyprctl` sont posés en root : le paquet
+/// kinesis_desktop, ou son propre installateur. Il lit la même configuration
+/// que le Hyprland réduit.
+const KINESIS: [&str; 2] = [bureau::DOSSIER, "/usr/lib/kinesis"];
 /// Dossier d'état du greeter (à l'utilisateur `greeter`) : dernier
 /// utilisateur et dernière session.
 pub const STATE_DIR: &str = "/var/lib/hyprdesk-greeter";
@@ -46,6 +52,8 @@ pub const STATE_DIR: &str = "/var/lib/hyprdesk-greeter";
 pub const SYSTEM_BIN: &str = "/usr/local/bin/hyprdesk";
 /// Binaire installé par le paquet (nfpm), lisible par tous.
 pub const PACKAGED_BIN: &str = "/usr/bin/hyprdesk";
+/// Celui du paquet kinesis_desktop.
+pub const KINESIS_BIN: &str = "/usr/lib/kinesis_desktop/hyprdesk";
 /// Gestionnaire de connexion d'avant la bascule (`restore` y revient).
 pub const PREVIOUS: &str = "/etc/greetd/hyprdesk-precedent";
 /// Ce que [`PREVIOUS`] garde quand il n'y en avait pas : connexion en console.
@@ -265,7 +273,10 @@ pub enum Compositor {
     /// Hyprland réduit (configuration HYPRLAND_CONFIG), lancé par ce
     /// programme (`start-hyprland`, ou `Hyprland`).
     Hyprland(&'static str),
-    /// cage, en secours sans Hyprland : pas de layer-shell (fenêtre
+    /// Kinesis, posé dans ce dossier : celui du paquet kinesis_desktop, ou
+    /// sans Hyprland sur la machine.
+    Kinesis(&'static str),
+    /// cage, en secours sans l'un ni l'autre : pas de layer-shell (fenêtre
     /// ordinaire) et tous les écrans à la fois.
     Cage,
 }
@@ -289,6 +300,10 @@ pub fn greeter_command(run: &str, p: &Profile, comp: Compositor) -> String {
             };
             format!("{launcher}{sep} --config {HYPRLAND_CONFIG}")
         }
+        Compositor::Kinesis(dossier) => {
+            env.push(format!("KINESIS_CONFIG={HYPRLAND_CONFIG}"));
+            format!("{dossier}/kinesis --session")
+        }
         Compositor::Cage => {
             for (k, v) in [
                 ("XKB_DEFAULT_LAYOUT", &p.layout),
@@ -306,15 +321,19 @@ pub fn greeter_command(run: &str, p: &Profile, comp: Compositor) -> String {
     format!("env {} {run}", env.join(" "))
 }
 
-/// Configuration du Hyprland de connexion : disposition des écrans de la
+/// Configuration du compositeur de connexion, Hyprland ou Kinesis : disposition des écrans de la
 /// session, clavier, rien d'animé, fond noir (les écrans sans connexion
 /// restent noirs) ; au démarrage, focus sur l'écran de connexion puis
-/// l'écran lui-même ; quand il se ferme (session ouverte), Hyprland quitte
-/// et greetd lance la session.
-pub fn hyprland_lua(run: &str, p: &Profile) -> String {
+/// l'écran lui-même ; quand il se ferme (session ouverte), le compositeur
+/// quitte et greetd lance la session.
+pub fn hyprland_lua(run: &str, p: &Profile, comp: Compositor) -> String {
+    let (nom, hyprctl) = match comp {
+        Compositor::Kinesis(dossier) => ("Kinesis", format!("{dossier}/hyprctl")),
+        _ => ("Hyprland", "hyprctl".to_string()),
+    };
     let q = |v: &str, ok: bool| if ok { v.to_string() } else { String::new() };
     let mut out = format!(
-        "-- {}\n-- Hyprland de l'écran de connexion (greetd) ; réécrit à chaque enregistrement.\n\n",
+        "-- {}\n-- {nom} de l'écran de connexion (greetd) ; réécrit à chaque enregistrement.\n\n",
         HEADER.trim_start_matches("# ")
     );
     for m in p.monitors.iter().filter(|m| name_ok(&m.name)) {
@@ -340,7 +359,7 @@ pub fn hyprland_lua(run: &str, p: &Profile) -> String {
         ));
     }
     out.push_str(&format!(
-        "    hl.exec_cmd(\"sh -c '{run}; hyprctl dispatch \\\"hl.dsp.exit()\\\"'\")\n"
+        "    hl.exec_cmd(\"sh -c '{run}; {hyprctl} dispatch \\\"hl.dsp.exit()\\\"'\")\n"
     ));
     out.push_str("end)\n");
     out
@@ -479,16 +498,34 @@ pub fn keyring_module() -> bool {
         .any(|p| Path::new(&p).is_file())
 }
 
-/// Compositeur disponible pour l'écran de connexion (Hyprland d'abord).
+/// Compositeur disponible pour l'écran de connexion : Hyprland d'abord, puis
+/// Kinesis ; l'inverse chez kinesis_desktop.
 pub fn compositor() -> Option<Compositor> {
-    compositor_in(has_program)
+    compositor_in(has_program, kinesis(), bureau())
 }
 
-fn compositor_in(has: impl Fn(&str) -> bool) -> Option<Compositor> {
-    if has("start-hyprland") {
+/// Le dossier de Kinesis. greetd le lance avant toute connexion : il doit
+/// être à root.
+fn kinesis() -> Option<&'static str> {
+    KINESIS
+        .into_iter()
+        .find(|d| root_owned(&Path::new(d).join("kinesis")))
+}
+
+fn compositor_in(
+    has: impl Fn(&str) -> bool,
+    kinesis: Option<&'static str>,
+    bureau: Bureau,
+) -> Option<Compositor> {
+    let kinesis = kinesis.map(Compositor::Kinesis);
+    if bureau == Bureau::Kinesis && kinesis.is_some() {
+        kinesis
+    } else if has("start-hyprland") {
         Some(Compositor::Hyprland("start-hyprland"))
     } else if has("Hyprland") {
         Some(Compositor::Hyprland("Hyprland"))
+    } else if kinesis.is_some() {
+        kinesis
     } else if has("cage") {
         Some(Compositor::Cage)
     } else {
@@ -497,8 +534,11 @@ fn compositor_in(has: impl Fn(&str) -> bool) -> Option<Compositor> {
 }
 
 /// Programme du système (dossiers du système et /usr/local, jamais le PATH
-/// de l'appelant).
+/// de l'appelant). Kinesis a son dossier à lui.
 pub fn has_program(name: &str) -> bool {
+    if name == "kinesis" {
+        return kinesis().is_some();
+    }
     crate::plan::SYSTEM_DIRS
         .iter()
         .chain(&["/usr/local/bin", "/usr/local/sbin"])
@@ -507,8 +547,9 @@ pub fn has_program(name: &str) -> bool {
 
 /// hyprdesk à lancer en root : celui du paquet, sinon celui posé en root par
 /// `scripts/install.sh --from-source` ; jamais celui de l'utilisateur.
+/// kinesis_desktop prend d'abord le sien.
 pub fn pick_root_bin(trusted: impl Fn(&Path) -> bool) -> Result<&'static str, String> {
-    [PACKAGED_BIN, SYSTEM_BIN]
+    bins(bureau())
         .into_iter()
         .find(|p| trusted(Path::new(p)))
         .ok_or_else(|| {
@@ -520,10 +561,17 @@ pub fn pick_root_bin(trusted: impl Fn(&Path) -> bool) -> Result<&'static str, St
         })
 }
 
+fn bins(b: Bureau) -> [&'static str; 3] {
+    match b {
+        Bureau::Hyprdesk => [PACKAGED_BIN, SYSTEM_BIN, KINESIS_BIN],
+        Bureau::Kinesis => [KINESIS_BIN, PACKAGED_BIN, SYSTEM_BIN],
+    }
+}
+
 /// hyprdesk installés en root, dans l'ordre de préférence (paquet, puis
 /// compilation) ; jamais celui de l'utilisateur.
 pub fn root_bins() -> Vec<&'static str> {
-    [PACKAGED_BIN, SYSTEM_BIN]
+    bins(bureau())
         .into_iter()
         .filter(|p| root_owned(Path::new(p)))
         .collect()
@@ -548,7 +596,7 @@ pub fn packages_argv(has: impl Fn(&str) -> bool) -> Option<Vec<&'static str>> {
     } else {
         return None;
     };
-    if compositor_in(&has).is_none() {
+    if compositor_in(&has, has("kinesis").then_some(KINESIS[0]), bureau()).is_none() {
         v.push("cage");
     }
     Some(v)
@@ -960,14 +1008,16 @@ pub fn install(profile: Option<&str>, images: &Images) -> Result<(), String> {
     std::fs::create_dir_all("/etc/greetd").map_err(io)?;
     install_backdrops(&mut p, &staged, images)?;
     let comp = compositor().ok_or_else(|| {
-        hyprdesk_i18n::tr("Ni Hyprland ni cage : rien pour afficher l'écran de connexion.")
-            .to_string()
+        hyprdesk_i18n::tr(
+            "Ni Hyprland, ni Kinesis, ni cage : rien pour afficher l'écran de connexion.",
+        )
+        .to_string()
     })?;
     let run = greeter_run(bin);
-    if matches!(comp, Compositor::Hyprland(_)) {
+    if comp != Compositor::Cage {
         write_atomic(
             Path::new(HYPRLAND_CONFIG),
-            hyprland_lua(&run, &p).as_bytes(),
+            hyprland_lua(&run, &p, comp).as_bytes(),
         )
         .map_err(io)?;
     }
@@ -1051,7 +1101,7 @@ pub fn ready() -> bool {
 pub fn enable() -> Result<(), String> {
     if !ready() {
         return Err(hyprdesk_i18n::tr(
-            "Il manque une pièce (greetd, Hyprland ou cage, utilisateur greeter, \
+            "Il manque une pièce (greetd, Hyprland, Kinesis ou cage, utilisateur greeter, \
              hyprdesk dans /usr, configuration) : rien n'a été changé.",
         )
         .to_string());
@@ -1371,7 +1421,8 @@ mod tests {
             login_monitor: "HDMI-A-2".into(),
             ..fr()
         };
-        let lua = hyprland_lua(&format!("{SYSTEM_BIN} greeter"), &p);
+        let hyprland = Compositor::Hyprland("start-hyprland");
+        let lua = hyprland_lua(&format!("{SYSTEM_BIN} greeter"), &p, hyprland);
         assert!(lua.contains(
             "hl.monitor({ output = \"HDMI-A-2\", mode = \"2560x1440@144.00\", position = \"2560x-560\", scale = 1, transform = 1 })"
         ));
@@ -1386,7 +1437,47 @@ mod tests {
         assert_eq!(login_monitor(&p).unwrap().name, "DP-1");
         // Nom douteux : écarté de la configuration.
         p.monitors.push(ecran("X\"); os.exit(", 0, 0, 0));
-        assert!(!hyprland_lua(&format!("{SYSTEM_BIN} greeter"), &p).contains("os.exit"));
+        assert!(!hyprland_lua(&format!("{SYSTEM_BIN} greeter"), &p, hyprland).contains("os.exit"));
+    }
+
+    /// QUO-18 : sans Hyprland, Kinesis porte l'écran, avec la même
+    /// configuration et rien d'Hyprland à lancer.
+    #[test]
+    fn kinesis_de_connexion() {
+        const POSE: Compositor = Compositor::Kinesis("/usr/lib/kinesis");
+        let seul = |p: &str| p == "cage";
+        let ici = Some("/usr/lib/kinesis");
+        assert_eq!(compositor_in(seul, ici, Bureau::Hyprdesk), Some(POSE));
+        // Les deux sont là : chaque bureau garde le sien.
+        let hyprland = |p: &str| p == "Hyprland";
+        assert_eq!(
+            compositor_in(hyprland, ici, Bureau::Hyprdesk),
+            Some(Compositor::Hyprland("Hyprland"))
+        );
+        assert_eq!(compositor_in(hyprland, ici, Bureau::Kinesis), Some(POSE));
+        assert_eq!(
+            compositor_in(hyprland, None, Bureau::Kinesis),
+            Some(Compositor::Hyprland("Hyprland"))
+        );
+        assert_eq!(bins(Bureau::Hyprdesk)[0], PACKAGED_BIN);
+        assert_eq!(bins(Bureau::Kinesis)[0], KINESIS_BIN);
+        let run = format!("{SYSTEM_BIN} greeter");
+        let cmd = greeter_command(&run, &fr(), POSE);
+        assert_eq!(
+            cmd,
+            "env HOME=/var/lib/hyprdesk-greeter KINESIS_CONFIG=/etc/greetd/hyprdesk-hyprland.lua \
+             /usr/lib/kinesis/kinesis --session"
+        );
+        assert!(is_ours(&cmd));
+        let lua = hyprland_lua(&run, &fr(), POSE);
+        assert!(
+            lua.contains("; /usr/lib/kinesis/hyprctl dispatch "),
+            "{lua}"
+        );
+        assert!(lua.contains("-- Kinesis de l'écran de connexion"));
+        // Kinesis porte l'écran : pas de cage à installer.
+        let arch = packages_argv(|p| p == "pacman" || p == "kinesis");
+        assert_eq!(arch.unwrap()[4..], ["greetd"]);
     }
 
     #[test]

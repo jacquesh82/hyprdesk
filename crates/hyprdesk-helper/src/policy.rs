@@ -17,9 +17,12 @@ pub const VENDOR_URL: &str = "https://github.com/jacquesh82/hyprdesk";
 /// Dossier des actions de polkit.
 pub const ACTIONS_DIR: &str = "/usr/share/polkit-1/actions";
 
-/// Préfixe des identifiants d'action pour un helper posé en `path`.
+/// Préfixe des identifiants d'action pour un helper posé en `path`. polkit
+/// n'y accepte pas de `_`.
 pub fn id_prefix(path: &str) -> &'static str {
-    if path.starts_with("/usr/local/") {
+    if path == crate::trust::KINESIS {
+        "io.github.jacquesh82.kinesis-desktop.helper"
+    } else if path.starts_with("/usr/local/") {
         "io.github.jacquesh82.hyprdesk.helper-local"
     } else {
         "io.github.jacquesh82.hyprdesk.helper"

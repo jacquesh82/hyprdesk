@@ -55,6 +55,10 @@ fn stale(path: &Path, running: &str) -> bool {
 /// Chemin du plugin : celui réglé s'il existe, sinon celui que hyprdesk a
 /// compilé pour le Hyprland qui tourne, sinon le premier trouvé.
 pub fn find(custom: &str) -> Option<PathBuf> {
+    // Kinesis ne charge aucun greffon : ses barres de titre sont les siennes.
+    if crate::compositeur::kinesis() {
+        return None;
+    }
     let custom = custom.trim();
     if !custom.is_empty() {
         let p = PathBuf::from(crate::apptheme::expand_home(custom));

@@ -1106,10 +1106,7 @@ pub fn icc_in_use(monitor: &str) -> Option<String> {
     if let Some(p) = icc_for(monitor) {
         return Some(p);
     }
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(std::path::PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))?
-        .join("hypr");
+    let base = hyprdesk_i18n::bureau::dossier_config();
     let quoted = format!("\"{monitor}\"");
     for e in std::fs::read_dir(&base).ok()?.flatten() {
         let path = e.path();

@@ -16,6 +16,10 @@
 //! - `hyprdesk doctor` dit d'où vient la valeur et si elle a été réparée
 //!   ([`service`]), d'après ce que le démon a retenu ([`Record`]).
 //!
+//! Sur Kinesis, la valeur est « kinesis:hyprdesk » : son bureau d'abord, pour
+//! que le portail lise `kinesis-portals.conf` (partage d'écran par wlr) avant
+//! `hyprdesk-portals.conf`, qui le confie à Hyprland.
+//!
 //! Un choix explicite (`XDG_CURRENT_DESKTOP` dans les variables
 //! d'environnement de Hyprland des réglages) n'est jamais touché.
 
@@ -24,6 +28,8 @@ use crate::fdo_services::{Holder, Service};
 pub const VAR: &str = "XDG_CURRENT_DESKTOP";
 /// Valeur posée par hyprdesk : son bureau, puis celui du compositeur.
 pub const VALUE: &str = "hyprdesk:Hyprland";
+/// La même sur Kinesis.
+pub const VALUE_KINESIS: &str = "kinesis:hyprdesk";
 /// Fichier d'état du démon (dans `layout::state_dir()`).
 pub const RECORD_FILE: &str = "bureau-xdg";
 
@@ -38,9 +44,16 @@ pub fn names_hyprdesk(v: &str) -> bool {
 /// (sans doublon), Hyprland ajouté s'il manque. `None` si elle nomme déjà
 /// hyprdesk.
 pub fn repaired(v: Option<&str>) -> Option<String> {
+    repaired_on(crate::compositeur::actuel(), v)
+}
+
+fn repaired_on(c: crate::compositeur::Compositeur, v: Option<&str>) -> Option<String> {
     let v = v.unwrap_or("");
     if names_hyprdesk(v) {
         return None;
+    }
+    if c == crate::compositeur::Compositeur::Kinesis {
+        return Some(VALUE_KINESIS.to_string());
     }
     let mut out: Vec<String> = vec!["hyprdesk".into()];
     for d in v.split(':').map(str::trim).filter(|d| !d.is_empty()) {
@@ -139,6 +152,7 @@ impl Target {
         crate::i18n::tr(match self {
             Target::Daemon => "démon",
             Target::Systemd => "programmes démarrés par la session",
+            Target::Hyprland if crate::compositeur::kinesis() => "Kinesis (applications lancées)",
             Target::Hyprland => "Hyprland (applications lancées)",
             Target::Portal => "portail relancé",
         })
@@ -431,11 +445,15 @@ fn hyprland_env(value: &str) -> Result<(), String> {
         "hl.env(\"{VAR}\", \"{}\")",
         hyprpanel_core::ipc::lua_escape(value)
     ))
-    .map_err(|e| format!("Hyprland : {e}"))?;
+    .map_err(|e| format!("{} : {e}", crate::compositeur::actuel().nom()))?;
     if r.trim() == "ok" {
         Ok(())
     } else {
-        Err(format!("Hyprland : {}", r.trim()))
+        Err(format!(
+            "{} : {}",
+            crate::compositeur::actuel().nom(),
+            r.trim()
+        ))
     }
 }
 
@@ -495,6 +513,21 @@ pub fn repair(seen: &Seen, plan: Option<&Plan>) -> Record {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kinesis_passe_avant_hyprdesk() {
+        use crate::compositeur::Compositeur::{Hyprland, Kinesis};
+        assert_eq!(
+            repaired_on(Kinesis, Some("kinesis")).as_deref(),
+            Some(VALUE_KINESIS)
+        );
+        assert_eq!(repaired_on(Kinesis, None).as_deref(), Some(VALUE_KINESIS));
+        assert_eq!(repaired_on(Kinesis, Some(VALUE_KINESIS)), None);
+        assert_eq!(
+            repaired_on(Hyprland, Some("Hyprland")).as_deref(),
+            Some(VALUE)
+        );
+    }
 
     #[test]
     fn nomme_hyprdesk() {
