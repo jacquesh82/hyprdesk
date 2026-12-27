@@ -56,11 +56,17 @@ Aucun fichier n'est commun : les deux s'installent côte à côte, et l'écran d
 connexion propose les deux sessions. Sur Debian et Ubuntu, où un nom de paquet
 n'accepte pas de `_`, le second s'appelle `kinesis-desktop`.
 
-`kinesis_desktop` n'est pas publié avec les releases : Kinesis a son propre
-dépôt, [mindlog.kinesis](https://github.com/lelabnet-creator/mindlog.kinesis),
-encore privé. `scripts/package.sh --kinesis <dossier de Kinesis>` construit le
-paquet (`--conteneur` pour qu'il serve aussi à Debian 13 et Fedora 43 ;
-`--bureaux` laisse de côté les applications). L'installateur de Kinesis (`session/installer.sh`) pose lui aussi
+`kinesis_desktop` n'est pas encore dans les releases. Il se construit depuis ce
+dépôt et celui de [Kinesis](https://github.com/lelabnet-creator/mindlog.kinesis) :
+
+```bash
+git clone https://github.com/lelabnet-creator/mindlog.kinesis ../mindlog.kinesis
+scripts/package.sh --conteneur --bureaux --kinesis ../mindlog.kinesis
+```
+
+Les paquets arrivent dans `dist/`. `--conteneur` compile dans Debian 13
+(Docker), pour qu'ils servent aussi à des distributions plus anciennes ;
+`--bureaux` laisse de côté les applications. L'installateur de Kinesis (`session/installer.sh`) pose lui aussi
 `kinesis-portals.conf` : retirez ce qu'il a posé avant d'installer le paquet
 (`sudo session/installer.sh --retirer`).
 

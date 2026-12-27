@@ -4583,6 +4583,8 @@
 # Sauvegarde et marche arrière dans l'assistant (MLG-210).
 "Chaque choix s'applique aussitôt ; « Annuler l'assistant » remet la configuration d'avant son ouverture." = "Each choice applies at once; “Undo the wizard” brings back the configuration from before it opened."
 "Chaque modification de la configuration est d'abord sauvegardée (Réglages → Historique) : rien n'est perdu." = "Every configuration change is backed up first (Settings → History): nothing is lost."
+"Pour retrouver un autre bureau, à tout moment : choisissez sa session à l'écran de connexion." = "To go back to another desktop, at any time: pick its session on the login screen."
+"« Annuler l'assistant » rétablit la configuration d'avant son ouverture (historique : « Assistant de configuration »)." = "“Undo the wizard” restores the configuration from before it opened (history: “Setup assistant”)."
 "Pour tout remettre comme avant hyprdesk, à tout moment : ./scripts/uninstall.sh --restore (essai à blanc : --dry-run)." = "To put everything back as before hyprdesk, at any time: ./scripts/uninstall.sh --restore (dry run: --dry-run)."
 "Sauvegarde et marche arrière" = "Backup and going back"
 "Votre configuration d'avant hyprdesk a été sauvegardée le {d} : rien n'est perdu." = "Your configuration from before hyprdesk was backed up on {d}: nothing is lost."
@@ -4606,6 +4608,7 @@
 "Ce qui apparaît quand le bureau est affiché : le fond, les icônes, et la façon dont il se montre." = "What appears when the desktop is shown: the wallpaper, the icons, and how it shows up."
 "Ce qui s'ouvre, ce qui démarre, et comment tout retrouver." = "What opens, what starts, and how to find everything."
 "Ce qui se lance à la connexion ; hyprdesk le surveille et le relance s'il s'arrête." = "What starts when you log in; hyprdesk watches it and restarts it if it stops."
+"Chaque changement s'enregistre aussitôt, après une copie de l'état précédent (Général → Historique)." = "Every change is saved at once, after a copy of the previous state (General → History)."
 "Chaque changement s'enregistre aussitôt, après une copie de l'état précédent (Général → Historique). Et « ./scripts/uninstall.sh --restore » remet toute la machine comme avant hyprdesk." = "Every change is saved at once, after a copy of the previous state (General → History). And “./scripts/uninstall.sh --restore” puts the whole machine back as it was before hyprdesk."
 "Chaque version de la configuration est gardée : on revient à n'importe laquelle d'un clic." = "Every version of the configuration is kept: go back to any of them in one click."
 "Clavier, souris et raccourcis" = "Keyboard, mouse and shortcuts"

@@ -606,10 +606,11 @@ fn passe_xdph(attente: Duration) {
 /// Pose du sélecteur du partage d'écran (MLG-428), au démarrage du démon :
 /// lanceur et bloc de `xdph.conf` ([`crate::portal_screencast::poser`]),
 /// puis xdph relancé par le fil des relances s'il doit relire le fichier,
-/// sans partage en cours. `socle` : le binaire `hyprdesk-portal`.
+/// sans partage en cours. `socle` : le binaire `hyprdesk-portal`. Rien sur
+/// Kinesis : xdph est le portail d'Hyprland, et le partage y passe par wlr.
 pub fn poser_le_sélecteur(socle: &Path) -> Option<String> {
     use crate::portal_screencast as sc;
-    if cfg!(test) {
+    if cfg!(test) || crate::compositeur::actuel() == crate::compositeur::Compositeur::Kinesis {
         return None;
     }
     let conf = sc::chemin_conf();

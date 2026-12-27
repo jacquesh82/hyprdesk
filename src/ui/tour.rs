@@ -69,6 +69,15 @@ const SETTING_TRIAL: Trial = Trial::Setting {
     text: "Changez l'un de ces réglages dans le tiroir, derrière : l'historique le défait.",
 };
 
+/// Le texte d'un point. kinesis_desktop vient d'un paquet, sans les scripts :
+/// le sien ne renvoie pas à `uninstall.sh`.
+fn corps(it: &Item) -> &'static str {
+    if it.pkg == "history" && hyprdesk_i18n::bureau::paquet_kinesis() {
+        return "Chaque changement s'enregistre aussitôt, après une copie de l'état précédent (Général → Historique).";
+    }
+    it.body
+}
+
 const fn it(pkg: &'static str, title: &'static str, body: &'static str) -> Item {
     Item { pkg, title, body }
 }
@@ -645,7 +654,7 @@ impl App {
                         .font(self.title_font())
                         .size(crate::ui::tokens::ts(15.0))
                         .color(fg),
-                    raw_text(crate::i18n::tr(it.body).to_string())
+                    raw_text(crate::i18n::tr(corps(it)).to_string())
                         .font(self.font)
                         .size(crate::ui::tokens::ts(13.0))
                         .line_height(1.35)

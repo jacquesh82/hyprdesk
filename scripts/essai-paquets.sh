@@ -83,7 +83,9 @@ if [ -d "$k" ]; then
     done
     v="$(kinesis_desktop --version 2>&1 </dev/null | head -1)"
     case "$v" in "kinesis_desktop "[0-9]*) ;; *) ko "kinesis_desktop --version : $v" ;; esac
-    mkdir -p /tmp/k && XDG_CONFIG_HOME=/tmp/k "$k/kinesis" check >/tmp/journal 2>&1 || { tail -5 /tmp/journal; ko "kinesis check"; }
+    # Kinesis lit une configuration.
+    echo 'hl.config({ general = { gaps_in = 4 } })' > /tmp/essai.lua
+    "$k/kinesis" check /tmp/essai.lua >/tmp/journal 2>&1 || { tail -5 /tmp/journal; ko "kinesis check"; }
     for f in $(sed -n 's/^\(Try\)\?Exec=\([^ ]*\).*/\2/p' /usr/share/wayland-sessions/kinesis_desktop.desktop \
         /usr/share/dbus-1/services/*kinesis_desktop.service); do
         [ -x "$f" ] || ko "$f, nommé par la session ou le portail, absent"

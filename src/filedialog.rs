@@ -147,7 +147,7 @@ impl Backend {
         match self {
             Backend::Gtk => "GTK",
             Backend::Gnome => "GNOME",
-            Backend::Hyprdesk => "hyprdesk",
+            Backend::Hyprdesk => hyprdesk_i18n::bureau::bureau().nom(),
         }
     }
 
@@ -156,7 +156,7 @@ impl Backend {
         match self {
             Backend::Gtk => "xdg-desktop-portal-gtk",
             Backend::Gnome => "xdg-desktop-portal-gnome",
-            Backend::Hyprdesk => "hyprdesk",
+            Backend::Hyprdesk => hyprdesk_i18n::bureau::bureau().nom(),
         }
     }
 

@@ -312,7 +312,7 @@ hyprdesk is the desktop for Hyprland. The same desktop exists for
 [Kinesis](https://github.com/lelabnet-creator/mindlog.kinesis), our compositor in
 Rust, under the name `kinesis_desktop`: its own package, session, command and
 dependencies, with nothing from Hyprland. Both install side by side. It is in
-development and not published; the Kinesis repository is still private.
+development and not in the releases yet.
 [Two desktops, two packages](docs/INSTALL.md#two-desktops-two-packages) tells
 what sets them apart and how to build it.
 
@@ -449,7 +449,7 @@ Copyright © 2026 Jacques HULLU. hyprdesk is free software, released under the
 
 - [Hyprland](https://hyprland.org), the compositor hyprdesk lives in;
 - [Kinesis](https://github.com/lelabnet-creator/mindlog.kinesis), the one
-  `kinesis_desktop` lives in (repository still private);
+  `kinesis_desktop` lives in;
 - [iced](https://github.com/iced-rs/iced), the GUI toolkit, with patched
   copies of [exwlshelleventloop](https://github.com/waycrate/exwlshelleventloop)'s
   `layershellev`, `iced_layershell`, and `sessionlockev` under `vendor/` (MIT);
