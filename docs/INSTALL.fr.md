@@ -47,7 +47,7 @@ Le même code donne deux bureaux, chacun son compositeur et son paquet :
 | --- | --- | --- |
 | Compositeur | Hyprland, demandé à la distribution | Kinesis, dans le paquet |
 | Session | « hyprdesk » | « kinesis_desktop » |
-| Programmes | `/usr/bin` | `/usr/lib/kinesis_desktop`, commande `kinesis_desktop` |
+| Programmes | `/usr/bin` | `/usr/lib/kinesis_desktop`, commandes `kinesis_desktop` et `kinesis` |
 | Partage d'écran | `xdg-desktop-portal-hyprland` | `xdg-desktop-portal-wlr` |
 | Applications X11 | par le paquet d'Hyprland | `xwayland`, conseillé |
 | Éclairage nocturne | `hyprsunset` | pas encore |

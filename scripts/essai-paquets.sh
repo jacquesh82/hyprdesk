@@ -90,6 +90,7 @@ if [ -d "$k" ]; then
         /usr/share/dbus-1/services/*kinesis_desktop.service); do
         [ -x "$f" ] || ko "$f, nommé par la session ou le portail, absent"
     done
+    [ "$(readlink -f /usr/bin/kinesis)" = "$k/kinesis" ] || ko "commande kinesis absente"
     [ -f /etc/pam.d/kinesis_desktop-lock ] || ko "/etc/pam.d/kinesis_desktop-lock absent"
     case " $attendus " in
         *" hyprdesk "*) ;;

@@ -43,6 +43,8 @@ strip --strip-unneeded "$lib"/* 2>/dev/null || true
 install -Dm755 packaging/kinesis_desktop/session "$lib/session"
 mkdir -p "$racine/usr/bin"
 ln -s "../lib/$nom/hyprdesk" "$racine/usr/bin/$nom"
+# Kinesis se règle par sa commande, dans sa session ou hors d'elle.
+ln -s "../lib/$nom/kinesis" "$racine/usr/bin/kinesis"
 
 mkdir -p "$part/polkit-1/actions"
 "$lib/hyprdesk-helper" policy --path "/usr/lib/$nom/hyprdesk-helper" \
