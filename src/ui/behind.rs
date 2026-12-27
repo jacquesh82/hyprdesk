@@ -73,7 +73,7 @@ pub async fn capture(
     let handle = shot(&output).await?;
     // La surface a eu le temps d'apparaître (invisible) : sa place.
     tokio::time::sleep(Duration::from_millis(20)).await;
-    let layers = tokio::process::Command::new("hyprctl")
+    let layers = tokio::process::Command::from(crate::compositeur::hyprctl::commande())
         .args(["layers", "-j"])
         .output()
         .await

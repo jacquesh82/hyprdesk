@@ -130,7 +130,7 @@ pub fn is_clone(dir: &Path) -> bool {
 /// Le dépôt cloné d'où hyprdesk a été installé, s'il existe encore. Jamais
 /// pour kinesis_desktop : `scripts/update.sh` poserait hyprdesk à sa place.
 pub fn clone_dir() -> Option<PathBuf> {
-    if hyprdesk_i18n::bureau::paquet_kinesis() {
+    if hyprdesk_compositeur::bureau::paquet_kinesis() {
         return None;
     }
     let noted = std::fs::read_to_string(state_dir().join("install-root"))

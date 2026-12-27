@@ -343,17 +343,17 @@ impl App {
         else {
             return small(crate::i18n::tr("Lecture des cartes…").into(), dim).into();
         };
-        let kinesis = crate::compositeur::kinesis();
+        let au_choix = crate::compositeur::actuel().carte_au_choix();
         let mut col = column![small(
-            if kinesis {
-                crate::i18n::tr(
-                    "Kinesis rend sur la carte où l'écran est branché : rien à choisir ici.",
-                )
-            } else {
+            if au_choix {
                 crate::i18n::tr(
                     "Hyprland dessine toutes les images sur une seule carte. Si les écrans sont \
                  branchés sur une autre, chaque image y est recopiée : la carte de rendu \
                  travaille pour rien. Choisir la carte où sont branchés les écrans.",
+                )
+            } else {
+                crate::i18n::tr(
+                    "Kinesis rend sur la carte où l'écran est branché : rien à choisir ici.",
                 )
             }
             .into(),
@@ -369,13 +369,13 @@ impl App {
         };
         // État : carte de rendu en cours, écrans branchés ailleurs.
         match &st.current {
-            Some(cur) if kinesis => {
+            Some(cur) if !au_choix => {
                 col = col.push(small(
                     crate::tr!("Kinesis rend en ce moment sur : {c}.", c = name_of(cur)),
                     fg,
                 ));
             }
-            None if kinesis => {
+            None if !au_choix => {
                 col = col.push(small(
                     crate::i18n::tr("Carte de rendu de Kinesis inconnue.").into(),
                     dim,
@@ -420,12 +420,12 @@ impl App {
         }
         // Carte choisie, pas celle de la session : Hyprland ne la lit qu'au démarrage.
         let chosen = g.hyprland_gpu.clone();
-        let hypr_pending = !kinesis
+        let hypr_pending = au_choix
             && st
                 .current
                 .as_deref()
                 .is_some_and(|c| !chosen.is_empty() && c != chosen);
-        if !kinesis {
+        if au_choix {
             col = col.push(self.section("Rendu de Hyprland"));
             // Choix par rang (iced veut une valeur Copy) : 0 automatique, puis les cartes.
             let slots: Vec<String> = std::iter::once(String::new())

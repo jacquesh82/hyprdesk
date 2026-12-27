@@ -167,7 +167,7 @@ pub fn record_args(file: &Path, geometry: Option<&str>, output: Option<&str>) ->
 
 /// Écran actif (connecteur), d'après Hyprland.
 fn focused_output() -> Option<String> {
-    let out = Command::new("hyprctl")
+    let out = crate::compositeur::hyprctl::commande()
         .args(["monitors", "-j"])
         .output()
         .ok()?;

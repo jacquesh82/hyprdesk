@@ -110,9 +110,12 @@ What hyprdesk assumes, and what it does not protect against:
   never runs code you did not accept:
   - an archive (`hyprdesk import`, the **Sharing** package, a theme) is
     checked without running its Lua, read in a sandbox (no files, no
-    commands), and its `hyprdesk.lua` and plugins are only installed after an
-    explicit consent (`--trust-code`); a theme alone carries no code; AI
-    services declared by an archive are ignored;
+    commands), and its `hyprdesk.lua`, settings, plugins, Hyprland
+    configuration and files other than images are only installed after an
+    explicit consent (`--trust-code`); a theme alone carries no code and no
+    command: the paths and the reload command of application themes stay
+    those of your machine, and only images are copied; AI services declared
+    by an archive are ignored;
   - a third-party plugin goes into quarantine first and is installed only
     after its review card (source, commit, SHA-256, start of the code) has
     been accepted; git sources must be `https://` or ssh.

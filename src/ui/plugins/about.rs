@@ -518,7 +518,7 @@ impl App {
         };
         let Some(dir) = &st.dir else {
             // kinesis_desktop ne vient que de son paquet (MLG-793).
-            let texte = if hyprdesk_i18n::bureau::paquet_kinesis() {
+            let texte = if hyprdesk_compositeur::bureau::paquet_kinesis() {
                 crate::i18n::tr(
                     "hyprdesk n'est pas installé depuis un dépôt cloné : ses mises à jour passent par celles du système.",
                 )

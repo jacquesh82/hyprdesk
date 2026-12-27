@@ -35,6 +35,8 @@ ui = [
 ]
 
 [dependencies]
+# Hyprland ou Kinesis : la session, son hyprctl, le bureau qui tourne.
+hyprdesk-compositeur = { path = "../hyprdesk-compositeur" }
 # Types de fichiers, tailles et textes : les mêmes que le Coup d'œil, les
 # Réglages et HyprFiles.
 hyprdesk-preview = { path = "../hyprdesk-preview" }

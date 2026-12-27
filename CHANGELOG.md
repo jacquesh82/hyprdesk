@@ -114,6 +114,12 @@ and this project adheres to
 
 ### Changed
 
+- **One place for what tells the two desktops apart** — hyprdesk (Hyprland) and
+  kinesis_desktop (Kinesis) share their code; the session, its sockets, its
+  `hyprctl` and what each compositor can do now come from a single crate, used
+  by the desktop and by the applications. kinesis_desktop always runs the
+  `hyprctl` of its own package, even from a service that does not have the
+  session's PATH.
 - **Settings → Backup** is now split in four tabs: Overview, Restore,
   Destinations, Folders and frequency. Folders to back up are picked in the
   file dialog, several at once, instead of typed (MLG-781).
@@ -144,6 +150,12 @@ and this project adheres to
   tells you about the new version instead of installing it (MLG-804).
 - `scripts/update.sh` stopped without a word when hyprdesk was not installed;
   it now offers to install it, as intended (MLG-804).
+- **Security: importing a theme could run a command** — an imported theme
+  could replace the reload command of an application theme, or drop a program or
+  a launcher in the home folder, without asking. A theme now
+  only brings colors, values and images. A complete setup asks for your consent
+  as soon as it brings settings, scripts or launchers, and Lua hidden behind a
+  comment on the same line no longer goes unnoticed (MLG-795).
 - **Notifications without quotes** — the short messages hyprdesk hands to the
   compositor (“example configuration created”) no longer appear between quotation
   marks (MLG-793).

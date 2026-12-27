@@ -316,10 +316,6 @@ impl Settings {
             font_size: Some(g.font_size),
             icon_theme: g.icon_theme.clone(),
             app_themes: (!g.app_themes.is_empty()).then(|| g.app_themes.clone()),
-            plugin_options: g
-                .plugin_options
-                .get(crate::apptheme::PLUGIN)
-                .map(|o| [(crate::apptheme::PLUGIN.to_string(), o.clone())].into()),
             wallpapers: cfg
                 .wallpapers
                 .iter()
@@ -354,25 +350,16 @@ impl Settings {
             font_size: self.font_size,
             icon_theme: self.icon_theme.clone(),
             app_themes: self.app_themes.clone(),
-            plugin_options: self
-                .app_theme_options()
-                .map(|o| [(crate::apptheme::PLUGIN.to_string(), o.clone())].into()),
             wallpapers: self.wallpapers.clone(),
             ..Default::default()
         }
     }
 
-    /// Options du thème des applications (`plugin_options.apptheme`).
-    fn app_theme_options(
-        &self,
-    ) -> Option<&std::collections::BTreeMap<String, crate::tiling::OptValue>> {
-        self.plugin_options
-            .as_ref()
-            .and_then(|m| m.get(crate::apptheme::PLUGIN))
-    }
-
     /// Remplace le thème de ces réglages par celui de `t` (fonds compris) ;
-    /// le reste (barre, raccourcis, widgets…) ne bouge pas.
+    /// le reste (barre, raccourcis, widgets…) ne bouge pas. Les options du
+    /// thème des applications (`plugin_options.apptheme` : fichiers écrits,
+    /// commande de rechargement) sont celles de cette machine, jamais celles
+    /// d'un thème venu d'ailleurs : la commande passe par `sh` (MLG-795).
     pub fn set_theme(&mut self, t: &Settings) {
         let t = t.theme_part();
         self.theme_name = t.theme_name;
@@ -397,19 +384,6 @@ impl Settings {
             self.font_size = t.font_size;
             self.icon_theme = t.icon_theme;
             self.app_themes = t.app_themes;
-            let opts = t
-                .plugin_options
-                .and_then(|mut m| m.remove(crate::apptheme::PLUGIN));
-            let mut all = self.plugin_options.take().unwrap_or_default();
-            match opts {
-                Some(o) => {
-                    all.insert(crate::apptheme::PLUGIN.to_string(), o);
-                }
-                None => {
-                    all.remove(crate::apptheme::PLUGIN);
-                }
-            }
-            self.plugin_options = (!all.is_empty()).then_some(all);
         }
         self.wallpapers = t.wallpapers;
     }

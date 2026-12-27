@@ -571,7 +571,7 @@ pub fn run(config_path: &Path) -> Result<Done, String> {
     let next_cfg = p.settings.apply_to(&cfg);
     let mut changes =
         crate::genfiles::changes_with(config_path, &next_cfg, Some(p.hyprland.clone()));
-    if p.inputs && std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+    if p.inputs && crate::compositeur::session::ouverte() {
         // Valeurs en vigueur (hyprland.lua passait après inputs.lua) : elles
         // deviennent celles de inputs.lua, avec le bloc avancé.
         let path = crate::inputs::inputs_path(config_path);

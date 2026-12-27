@@ -96,7 +96,7 @@ impl Roots {
     /// Fragment Hyprland généré : `hypr/theme/hyprland.conf`.
     pub fn hypr_theme_dir(&self) -> PathBuf {
         self.config
-            .join(hyprdesk_i18n::bureau::bureau().dossier())
+            .join(hyprdesk_compositeur::bureau::bureau().dossier())
             .join("theme")
     }
 }

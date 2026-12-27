@@ -163,8 +163,8 @@ pub const CARTE: &str = "carte";
 
 /// Carte de rendu de la session en cours, Hyprland ou Kinesis (adresse PCI).
 pub fn hyprland_current() -> Option<String> {
-    let dossier = crate::compositeur::dossier()?;
-    if crate::compositeur::kinesis() {
+    let dossier = crate::compositeur::session::dossier()?;
+    if !crate::compositeur::actuel().carte_au_choix() {
         let carte = std::fs::read_to_string(dossier.join(CARTE)).ok()?;
         return slot_of_node(carte.trim().rsplit('/').next()?);
     }

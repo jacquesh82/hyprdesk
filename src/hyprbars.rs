@@ -55,8 +55,7 @@ fn stale(path: &Path, running: &str) -> bool {
 /// Chemin du plugin : celui réglé s'il existe, sinon celui que hyprdesk a
 /// compilé pour le Hyprland qui tourne, sinon le premier trouvé.
 pub fn find(custom: &str) -> Option<PathBuf> {
-    // Kinesis ne charge aucun greffon : ses barres de titre sont les siennes.
-    if crate::compositeur::kinesis() {
+    if !crate::compositeur::actuel().greffons() {
         return None;
     }
     let custom = custom.trim();
@@ -87,7 +86,7 @@ pub fn find_or_build(custom: &str) -> Result<PathBuf, String> {
 }
 
 fn hyprctl(args: &[&str]) -> Result<String, String> {
-    let out = std::process::Command::new("hyprctl")
+    let out = crate::compositeur::hyprctl::commande()
         .args(args)
         .output()
         .map_err(|e| e.to_string())?;

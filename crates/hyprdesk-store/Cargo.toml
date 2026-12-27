@@ -28,6 +28,8 @@ default = ["ui"]
 ui = ["dep:iced", "dep:tokio", "dep:hyprdesk-theme-client", "dep:libc"]
 
 [dependencies]
+# Hyprland ou Kinesis : la session, son hyprctl, le bureau qui tourne.
+hyprdesk-compositeur = { path = "../hyprdesk-compositeur" }
 serde = { version = "1", features = ["derive"] }
 # Historique : plans, erreurs et événements en JSON.
 serde_json = "1"

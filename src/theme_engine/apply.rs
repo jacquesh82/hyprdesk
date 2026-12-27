@@ -593,7 +593,7 @@ fn hot_apply(resolved: &Resolved, pack_dir: Option<&Path>) -> String {
             let mut ok = 0;
             let mut errs = Vec::new();
             for (key, value) in keywords {
-                match std::process::Command::new("hyprctl")
+                match crate::compositeur::hyprctl::commande()
                     .args(["keyword", &key, &value])
                     .output()
                 {

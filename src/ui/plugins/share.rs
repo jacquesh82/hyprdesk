@@ -36,7 +36,7 @@ pub struct State {
     pub report: Option<Result<String, String>>,
     /// L'archive à importer a été vérifiée (simulation) : l'import est permis.
     pub checked: bool,
-    /// La vérification a trouvé du code Lua (tout le setup) : l'import attend
+    /// La vérification a trouvé du code ou des commandes (tout le setup) : l'import attend
     /// l'accord explicite de l'utilisateur.
     pub has_code: bool,
     pub trust_code: bool,
@@ -74,7 +74,7 @@ pub enum Msg {
     /// Accord pour le code Lua de l'archive.
     TrustCode(bool),
     Import,
-    /// Compte rendu ; `bool` : l'archive contient du code Lua.
+    /// Compte rendu ; `bool` : l'archive contient du code ou des commandes.
     Done(Result<String, String>, Op),
     Checked(Result<(String, bool), String>),
 }
@@ -230,7 +230,7 @@ impl App {
             col = col.push(
                 self.focusable(self.toggle(s.trust_code)
                     .label(crate::i18n::tr(
-                        "J'accepte le code Lua de cette archive : il s'exécutera avec mes droits",
+                        "J'accepte le code et les commandes de cette archive : ils agiront avec mes droits",
                     ))
                     .on_toggle(|v| wrap(Msg::TrustCode(v)))),
             );
