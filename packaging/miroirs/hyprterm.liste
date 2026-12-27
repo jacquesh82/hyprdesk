@@ -4,6 +4,7 @@
 #   depot    dépôt GitHub du miroir
 #   paquet   crate du binaire (default-members, PKGBUILD)
 #   membre   crate de l'espace de travail du miroir
+membre  crates/hyprdesk-compositeur
 #   patch    correctif [patch.crates-io] repris de hyprdesk (vendor/<nom>)
 #   chemin   fichier ou dossier copié tel quel
 #   modele   dossier de packaging/miroirs/ posé à la racine (README, CI)

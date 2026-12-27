@@ -449,7 +449,7 @@ mod tests {
             "session de l'utilisateur : banc refusé"
         );
         let monitors: serde_json::Value = serde_json::from_slice(
-            &std::process::Command::new("hyprctl")
+            &crate::compositeur::hyprctl::commande()
                 .args(["monitors", "-j"])
                 .output()
                 .unwrap()
@@ -518,7 +518,7 @@ mod tests {
             .unwrap();
         };
         let curseur = || {
-            let o = std::process::Command::new("hyprctl")
+            let o = crate::compositeur::hyprctl::commande()
                 .arg("cursorpos")
                 .output()
                 .unwrap();
@@ -578,7 +578,7 @@ mod tests {
         // de Hyprland).
         let (activation, barrière, _) = pousser(&mut inj, &mut p, &mut rx);
         assert_eq!(barrière, 7);
-        let o = std::process::Command::new("hyprctl")
+        let o = crate::compositeur::hyprctl::commande()
             .args(["dispatch", "hl.dsp.release_input_capture()"])
             .output()
             .unwrap();

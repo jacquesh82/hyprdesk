@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use hyprdesk_i18n::bureau::{Bureau, bureau};
+use hyprdesk_compositeur::bureau::{Bureau, bureau};
 
 pub const PACKAGED: &str = "/usr/bin/hyprdesk-helper";
 pub const LOCAL: &str = "/usr/local/bin/hyprdesk-helper";
@@ -53,6 +53,6 @@ mod tests {
     fn chaque_bureau_a_le_sien() {
         assert_eq!(ordre(Bureau::Hyprdesk)[0], PACKAGED);
         assert_eq!(ordre(Bureau::Kinesis)[0], KINESIS);
-        assert!(KINESIS.starts_with(hyprdesk_i18n::bureau::DOSSIER));
+        assert!(KINESIS.starts_with(hyprdesk_compositeur::bureau::DOSSIER));
     }
 }

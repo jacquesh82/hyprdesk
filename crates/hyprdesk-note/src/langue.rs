@@ -11,12 +11,8 @@ static FR: AtomicBool = AtomicBool::new(true);
 pub fn choisir() {
     let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     let reglage = || {
-        let config = var("XDG_CONFIG_HOME")
-            .map(std::path::PathBuf::from)
-            .or_else(|| var("HOME").map(|h| std::path::Path::new(&h).join(".config")))?;
         // Le bureau de cette session : hyprdesk, ou kinesis_desktop.
-        let kinesis = var("HYPRLAND_INSTANCE_SIGNATURE").is_some_and(|s| s.starts_with("kinesis"));
-        let dossier = config.join(if kinesis { "kinesis" } else { "hypr" });
+        let dossier = hyprdesk_compositeur::bureau::dossier_config();
         let src = std::fs::read_to_string(dossier.join("hyprdesk/settings.lua")).ok()?;
         reglage_hyprdesk(&src).filter(|v| v != "auto")
     };

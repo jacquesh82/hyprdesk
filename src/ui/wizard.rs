@@ -1372,7 +1372,7 @@ impl App {
                      configuration d'avant son ouverture."
                 )),
                 // kinesis_desktop vient d'un paquet, sans les scripts.
-                self.wz_note(if hyprdesk_i18n::bureau::paquet_kinesis() {
+                self.wz_note(if hyprdesk_compositeur::bureau::paquet_kinesis() {
                     crate::i18n::tr(
                         "Pour retrouver un autre bureau, à tout moment : \
                          choisissez sa session à l'écran de connexion.",
@@ -2827,7 +2827,7 @@ impl App {
         }
         col.push(
             row![
-                self.wz_note(if hyprdesk_i18n::bureau::paquet_kinesis() {
+                self.wz_note(if hyprdesk_compositeur::bureau::paquet_kinesis() {
                     crate::i18n::tr(
                         "« Annuler l'assistant » rétablit la configuration d'avant son ouverture \
                          (historique : « Assistant de configuration »).",

@@ -12,7 +12,7 @@
 //! le français, anglais sinon. Le test `catalogue_complet` vérifie que chaque
 //! texte marqué dans le code a sa traduction.
 
-pub mod bureau;
+mod noms;
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -168,9 +168,9 @@ pub fn setting_line(src: &str, key: &str) -> Option<String> {
 }
 
 /// Texte dans la langue de l'interface (le français est la clé), au nom du
-/// bureau qui tourne ([`bureau`]).
+/// bureau qui tourne (`hyprdesk_compositeur::bureau`).
 pub fn tr(s: &str) -> &str {
-    bureau::nommer(tr_in(current(), s))
+    noms::nommer(tr_in(current(), s))
 }
 
 /// Texte dans une langue donnée.

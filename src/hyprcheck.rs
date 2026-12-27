@@ -500,7 +500,7 @@ pub fn old_backups(dir: &Path) -> Vec<PathBuf> {
 
 /// Erreurs de configuration en cours, d'après Hyprland.
 pub fn config_errors() -> Vec<String> {
-    std::process::Command::new("hyprctl")
+    crate::compositeur::hyprctl::commande()
         .arg("configerrors")
         .output()
         .map(|o| {
@@ -531,8 +531,8 @@ pub fn full(config_path: &Path, managed: &Managed, session: &Session) -> Vec<Fin
             safe: false,
         })
         .collect();
-    let kinesis = crate::compositeur::kinesis();
-    if !kinesis && let Ok(src) = std::fs::read_to_string(&hypr) {
+    let menage = crate::compositeur::actuel().menage();
+    if menage && let Ok(src) = std::fs::read_to_string(&hypr) {
         out.extend(analyse(
             &src,
             &dir,
@@ -544,7 +544,7 @@ pub fn full(config_path: &Path, managed: &Managed, session: &Session) -> Vec<Fin
             .is_ok_and(|m| crate::hyprsrc::generated(&m));
         out.extend(contradictions(&src, session.workspaces, monitors_ours));
     }
-    if !kinesis {
+    if menage {
         out.extend(hyprdesk_doubles(
             &crate::keymap::load_source(&hypr),
             &session.owned,
@@ -562,10 +562,10 @@ pub fn full(config_path: &Path, managed: &Managed, session: &Session) -> Vec<Fin
             safe: false,
         });
     }
-    let old = if kinesis {
-        Vec::new()
-    } else {
+    let old = if menage {
         old_backups(&dir)
+    } else {
+        Vec::new()
     };
     if !old.is_empty() {
         out.push(Finding {

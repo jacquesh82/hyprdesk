@@ -19,7 +19,7 @@ pub struct Fenetre {
 
 /// Fenêtres de la session Hyprland ; vide hors Hyprland.
 pub fn fenetres() -> Vec<Fenetre> {
-    let Ok(out) = std::process::Command::new("hyprctl")
+    let Ok(out) = hyprdesk_compositeur::hyprctl::commande()
         .args(["-j", "clients"])
         .stderr(std::process::Stdio::null())
         .output()
@@ -50,11 +50,11 @@ pub fn aller_a(adresse: &str) -> Result<(), String> {
     if !adresse.starts_with("0x") || !adresse[2..].chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(format!("adresse de fenêtre invalide : {adresse}"));
     }
-    let out = std::process::Command::new("hyprctl")
+    let out = hyprdesk_compositeur::hyprctl::commande()
         .arg("dispatch")
-        .arg(format!(
-            "hl.dsp.focus({{ window = \"address:{adresse}\" }})"
-        ))
+        .arg(hyprdesk_compositeur::hyprctl::focus(&format!(
+            "address:{adresse}"
+        )))
         .output()
         .map_err(|e| format!("hyprctl : {e}"))?;
     let r = String::from_utf8_lossy(&out.stdout);

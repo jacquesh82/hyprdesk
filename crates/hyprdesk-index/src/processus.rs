@@ -22,6 +22,8 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use hyprdesk_compositeur::session;
+
 /// Plafond de surveillances quand la limite du noyau est illisible.
 const PLAFOND_SANS_LIMITE: usize = 65_536;
 /// Plancher du plafond automatique (petites limites de noyau).
@@ -198,7 +200,7 @@ pub fn lieu_de_environ(environ: &[u8]) -> Option<Lieu> {
     if let Some(s) = var_de(environ, "HYPRDESK_INDEX_SOCK") {
         return Some(Lieu::Socket(s));
     }
-    var_de(environ, "HYPRLAND_INSTANCE_SIGNATURE").map(Lieu::Instance)
+    var_de(environ, session::VARIABLE).map(Lieu::Instance)
 }
 
 /// Lieu du processus courant.
@@ -206,7 +208,7 @@ pub fn mon_lieu() -> Option<Lieu> {
     let var = |n: &str| std::env::var(n).ok().filter(|v| !v.is_empty());
     var("HYPRDESK_INDEX_SOCK")
         .map(Lieu::Socket)
-        .or_else(|| var("HYPRLAND_INSTANCE_SIGNATURE").map(Lieu::Instance))
+        .or_else(|| session::signature().map(Lieu::Instance))
 }
 
 /// Pid du compositeur : première ligne de `hyprland.lock` dans le
@@ -218,7 +220,7 @@ pub fn pid_de_verrou_hyprland(contenu: &str) -> Option<u32> {
 /// L'instance Hyprland `sig` tourne-t-elle encore ? Son répertoire sous
 /// `runtime/hypr/` donne le pid du compositeur, qui doit vivre.
 pub fn instance_vivante(runtime: &Path, sig: &str) -> bool {
-    std::fs::read_to_string(runtime.join("hypr").join(sig).join("hyprland.lock"))
+    std::fs::read_to_string(session::dossier_de(runtime.into(), sig).join("hyprland.lock"))
         .ok()
         .and_then(|c| pid_de_verrou_hyprland(&c))
         .is_some_and(|pid| Path::new(&format!("/proc/{pid}")).exists())
@@ -920,7 +922,7 @@ inotify wd:1 ino:2 sdev:23 mask:fc6 ignored_mask:0 fhandle-bytes:8 fhandle-type:
         assert_eq!(pid_de_verrou_hyprland("8480\nwayland-1\n"), Some(8480));
         assert_eq!(pid_de_verrou_hyprland(""), None);
         let dir = std::env::temp_dir().join(format!("hd-instance-{}", std::process::id()));
-        let inst = dir.join("hypr").join("sig");
+        let inst = session::dossier_de(dir.clone(), "sig");
         std::fs::create_dir_all(&inst).expect("dossier");
         // nous-mêmes en guise de compositeur : vivant
         std::fs::write(

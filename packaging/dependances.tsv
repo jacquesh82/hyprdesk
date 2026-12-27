@@ -69,6 +69,7 @@ ffmpeg	facultatif	prog:ffmpeg	ffmpeg	ffmpeg	ffmpeg	ffmpeg	Fonds d'écran vidéo 
 xrdb	facultatif	prog:xrdb	xorg-xrdb	x11-xserver-utils	xrdb	xrdb	Mise à l'échelle des applications X11 (Xft.dpi, curseur) : Réglages → Écrans	Scaling of X11 applications (Xft.dpi, cursor): Settings → Screens	tous
 pango-view	facultatif	prog:pango-view	pango	pango1.0-tools	pango	pango-tools	Rendu du texte : aperçu dans Réglages → Thème → Texte	Text rendering: preview in Settings → Theme → Text	tous
 restic	facultatif	prog:restic	restic	restic	restic	restic	Sauvegarde : copies du dossier personnel (Réglages → Sauvegarde)	Backup: copies of the home folder (Settings → Backup)	tous
+cosign	facultatif	prog:cosign	cosign	cosign	-	cosign	Mise à jour de hyprdesk : signature des releases (obligatoire pour l'installation automatique)	hyprdesk updates: release signatures (required for automatic installation)	tous
 pdftoppm	facultatif	prog:pdftoppm	poppler	poppler-utils	poppler-utils	poppler-tools	Coup d'œil : pages des PDF et des documents de bureautique	Quick Look: pages of PDFs and office documents	tous
 ffmpegthumbnailer	facultatif	prog:ffmpegthumbnailer	ffmpegthumbnailer	ffmpegthumbnailer	ffmpegthumbnailer	ffmpegthumbnailer	Coup d'œil : vignette des vidéos (sinon ffmpeg)	Quick Look: video thumbnails (otherwise ffmpeg)	tous
 firefox	facultatif	prog:firefox	firefox	firefox-esr|firefox	firefox	MozillaFirefox	Coup d'œil : rendu des pages HTML (sinon leur source)	Quick Look: rendering of HTML pages (otherwise their source)	tous

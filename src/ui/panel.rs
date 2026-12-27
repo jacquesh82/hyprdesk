@@ -2583,7 +2583,7 @@ pub(in crate::ui) async fn defaults_job(
             None => None,
         };
         let plan = crate::defaults::plan(&path, target)?;
-        let live = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some();
+        let live = crate::compositeur::session::ouverte();
         let backup = crate::defaults::apply(&path, &plan, crate::defaults::Apply { live })?;
         let home = std::env::var("HOME").unwrap_or_default();
         let b = backup.display().to_string();

@@ -45,6 +45,29 @@ data: no IPC, no persistence, no launches.
 
 The CI runs `bash scripts/verify.sh` on every push and pull request.
 
+## Two desktops, one code
+
+The repository builds two packages from the same code: `hyprdesk`, the desktop
+on Hyprland, and `kinesis_desktop`, the desktop on Kinesis, which contains
+nothing from Hyprland. Both compositors speak the same language (`hyprctl`,
+events, the `hl.*` Lua API), so most of the code should not know which one is
+running. What differs lives in one crate,
+[`crates/hyprdesk-compositeur`](crates/hyprdesk-compositeur/src/lib.rs):
+
+- `bureau`: the name, configuration folder and paths of each desktop;
+- `session`: the running session, its folder and its sockets;
+- `hyprctl`: the program that talks to the compositor (never
+  `Command::new("hyprctl")` elsewhere);
+- `Compositeur`: what one has and the other does not (`greffons()`,
+  `partage_par_xdph()`…). A new difference is a new method there, named after
+  what it allows, not an `if kinesis()` where you noticed it.
+
+The `la_frontiere_tient` test in [src/compositeur.rs](src/compositeur.rs) fails
+on a direct call made anywhere else. Package dependencies follow the same rule:
+the last column of `packaging/dependances.tsv` says which desktop needs a line,
+and `packaging/kinesis_desktop/surcharges.sh` derives the second package from
+the first.
+
 ## Commit messages
 
 - Written in **French**.

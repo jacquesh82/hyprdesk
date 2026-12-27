@@ -43,9 +43,10 @@ commands, so bindings and configs written earlier keep working: they hand
 over to the dedicated binary when it sits next to `hyprdesk`, and otherwise
 run the same code themselves. The code is a library (`src/lib.rs`) with five
 programs (`src/main.rs`, `src/bin/`). PAM and fprintd live in the
-`hyprdesk-auth` crate, the translation catalog in `hyprdesk-i18n`, and the
-palette reader for other apps in `hyprdesk-theme-client` (`crates/`); none
-of them depends on iced or Lua.
+`hyprdesk-auth` crate, the translation catalog in `hyprdesk-i18n`, the
+palette reader for other apps in `hyprdesk-theme-client`, and what tells
+Hyprland from Kinesis in `hyprdesk-compositeur` (`crates/`); none of them
+depends on iced or Lua.
 
 ```
                      hyprland.lua bindings / scripts

@@ -12,10 +12,13 @@
 //!   --update`, MLG-554 : avancement, bilan, mot de passe dans son terminal ;
 //!   le terminal réglé sur `scripts/update.sh` si Hyprland ne la lance pas)
 //!   et « Nouveautés » (la page de la release, navigateur par défaut) ;
-//! - `install` : `scripts/update.sh --yes --optional-deps none` lancé seul,
-//!   une fois par version, par Hyprland (hors du cgroup de hyprdesk.service,
-//!   qu'install.sh relance à la fin), les gestes root par pkexec ; le compte
-//!   rendu est notifié par le démon suivant (`self-update-result`) ;
+//! - `install` : `scripts/update.sh --yes --optional-deps none --release X`
+//!   lancé seul, une fois par version, par Hyprland (hors du cgroup de
+//!   hyprdesk.service, qu'install.sh relance à la fin), les gestes root par
+//!   pkexec ; le compte rendu est notifié par le démon suivant
+//!   (`self-update-result`). Rien n'est tiré ni installé si la release n'est
+//!   pas signée pour le commit de son tag, ce que vérifie cosign (MLG-804) :
+//!   sans cosign, la version est proposée comme avec `notify` ;
 //! - `off` : aucun relevé.
 //!
 //! Le dépôt est celui que `scripts/install.sh` a noté
@@ -127,7 +130,7 @@ pub fn is_clone(dir: &Path) -> bool {
 /// Le dépôt cloné d'où hyprdesk a été installé, s'il existe encore. Jamais
 /// pour kinesis_desktop : `scripts/update.sh` poserait hyprdesk à sa place.
 pub fn clone_dir() -> Option<PathBuf> {
-    if hyprdesk_i18n::bureau::paquet_kinesis() {
+    if hyprdesk_compositeur::bureau::paquet_kinesis() {
         return None;
     }
     let noted = std::fs::read_to_string(state_dir().join("install-root"))
@@ -414,7 +417,7 @@ pub fn background_command(dir: &Path, version: &str) -> String {
     let result = result_path();
     let tmp = result.with_extension("tmp");
     let script = format!(
-        "cd {dir} && HYPRDESK_ROOT_VIA=pkexec ./scripts/update.sh --yes --optional-deps none </dev/null >{log} 2>&1; \
+        "cd {dir} && HYPRDESK_ROOT_VIA=pkexec ./scripts/update.sh --yes --optional-deps none --release {v} </dev/null >{log} 2>&1; \
          printf 'code=%s\\nversion=%s\\n' \"$?\" {v} >{tmp} && mv -f {tmp} {result}",
         dir = q(dir),
         log = q(&log_path()),
@@ -423,6 +426,23 @@ pub fn background_command(dir: &Path, version: &str) -> String {
         result = q(&result),
     );
     format!("sh -c {}", crate::launch::sh_quote(&script))
+}
+
+/// Le programme qui vérifie la signature d'une release.
+pub const VERIFIER: &str = "cosign";
+
+/// La signature d'une release peut être vérifiée ici.
+pub fn can_verify() -> bool {
+    crate::apptheme::in_path(VERIFIER)
+}
+
+/// Ce que le démon fait vraiment : sans de quoi vérifier la signature, rien
+/// ne s'installe seul, la version est proposée.
+fn applied(mode: Mode, can_verify: bool) -> Mode {
+    match mode {
+        Mode::Install if !can_verify => Mode::Notify,
+        m => m,
+    }
 }
 
 /// Lance la mise à jour seule, hors du service (Hyprland l'exécute).
@@ -558,12 +578,17 @@ fn terminal(config_path: &Path) -> String {
 }
 
 /// « hyprdesk X est disponible » avec « Mettre à jour » et « Nouveautés ».
-fn announce(rel: Release, dir: PathBuf, config_path: PathBuf) {
+/// `note` : pourquoi elle n'est pas installée d'elle-même.
+fn announce(rel: Release, dir: PathBuf, config_path: PathBuf, note: Option<&str>) {
     let summary = crate::tr!("hyprdesk {v} est disponible", v = rel.version.as_str());
-    let body = crate::tr!(
+    let mut body = crate::tr!(
         "Version installée : {i}. « Mettre à jour » ouvre la fenêtre de la mise à jour.",
         i = installed()
     );
+    if let Some(n) = note {
+        body.push(' ');
+        body.push_str(n);
+    }
     let actions = vec![
         ("update", crate::i18n::tr("Mettre à jour").to_string()),
         ("notes", crate::i18n::tr("Nouveautés").to_string()),
@@ -630,6 +655,9 @@ async fn report_result() {
     }
 }
 
+/// Pourquoi `install` se contente de prévenir (clé du catalogue).
+pub const NO_VERIFIER: &str = "Pour l'installer d'elle-même, il faut cosign, qui vérifie sa signature : installez le paquet cosign.";
+
 /// Un tour de la boucle : relève si l'échéance est passée, puis agit.
 /// Renvoie l'attente avant le tour suivant.
 async fn tick(config_path: &Path, mode: Mode, hours: u32) -> Duration {
@@ -664,13 +692,14 @@ async fn tick(config_path: &Path, mode: Mode, hours: u32) -> Duration {
         version: latest.clone(),
         url,
     };
-    match mode {
+    let note = (mode == Mode::Install).then(|| crate::i18n::tr(NO_VERIFIER));
+    match applied(mode, can_verify()) {
         Mode::Off => {}
         Mode::Notify => {
             if st.notified.as_deref() != Some(latest.as_str()) {
                 st.notified = Some(latest);
                 st.write();
-                announce(rel, dir, config_path.to_path_buf());
+                announce(rel, dir, config_path.to_path_buf(), note);
             }
         }
         Mode::Install => {
@@ -698,7 +727,7 @@ async fn tick(config_path: &Path, mode: Mode, hours: u32) -> Duration {
                             crate::tr!("mise à jour de hyprdesk : lancement : {e}", e = e)
                         );
                         // Proposée à la main, faute de mieux.
-                        announce(rel, dir, config_path.to_path_buf());
+                        announce(rel, dir, config_path.to_path_buf(), None);
                     }
                 }
             }
@@ -817,6 +846,20 @@ mod tests {
         assert_eq!(clamp_hours(1e9), MAX_HOURS);
         assert_eq!(clamp_hours(f64::NAN), DEFAULT_HOURS);
         assert_eq!(clamp_hours(12.4), 12);
+    }
+
+    #[test]
+    fn rien_ne_s_installe_seul_sans_signature_verifiable() {
+        assert_eq!(applied(Mode::Install, true), Mode::Install);
+        assert_eq!(applied(Mode::Install, false), Mode::Notify);
+        for m in [Mode::Off, Mode::Notify] {
+            assert_eq!(applied(m, false), m);
+            assert_eq!(applied(m, true), m);
+        }
+        // La commande lancée seule vise la release, donc sa signature.
+        let c = background_command(Path::new("/d"), "0.6.0");
+        assert!(c.contains("--release") && c.contains("0.6.0"), "{c}");
+        assert!(crate::i18n::has_english(NO_VERIFIER));
     }
 
     #[test]

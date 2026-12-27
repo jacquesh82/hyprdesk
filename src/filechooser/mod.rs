@@ -43,7 +43,7 @@ pub const PORTAL_ID: &str = "hyprdesk";
 /// (et non la session : une compilation du dépôt lancée sous Kinesis garde
 /// le service qu'elle a posé).
 pub fn bus_name() -> &'static str {
-    if hyprdesk_i18n::bureau::paquet_kinesis() {
+    if hyprdesk_compositeur::bureau::paquet_kinesis() {
         BUS_NAME_KINESIS
     } else {
         BUS_NAME
@@ -53,7 +53,7 @@ pub fn bus_name() -> &'static str {
 /// Nom de notre fichier `<nom>.portal`, celui que les préférences du portail
 /// désignent.
 pub fn portal_name() -> &'static str {
-    if hyprdesk_i18n::bureau::paquet_kinesis() {
+    if hyprdesk_compositeur::bureau::paquet_kinesis() {
         "kinesis_desktop"
     } else {
         PORTAL_ID
@@ -1517,7 +1517,7 @@ mod tests {
         assert_eq!(
             lire("kinesis_desktop/kinesis_desktop-portal.dbus.service"),
             dbus_service_kinesis(
-                &Path::new(hyprdesk_i18n::bureau::DOSSIER).join("hyprdesk-portal")
+                &Path::new(hyprdesk_compositeur::bureau::DOSSIER).join("hyprdesk-portal")
             )
         );
         // Les préférences : celles de Kinesis, l'implémentation renommée.

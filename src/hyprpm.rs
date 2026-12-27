@@ -95,7 +95,7 @@ pub fn parse_list(out: &str) -> Vec<Repo> {
 
 /// Plugins chargés dans Hyprland.
 pub fn loaded() -> Vec<String> {
-    let Ok(o) = Command::new("hyprctl")
+    let Ok(o) = crate::compositeur::hyprctl::commande()
         .args(["-j", "plugin", "list"])
         .output()
     else {
@@ -110,10 +110,10 @@ pub fn loaded() -> Vec<String> {
         .collect()
 }
 
-/// Relevé complet (bloquant : lance hyprpm et hyprctl). Rien sur Kinesis, qui
-/// n'a pas de greffon.
+/// Relevé complet (bloquant : lance hyprpm et hyprctl). Rien chez un
+/// compositeur sans greffon.
 pub fn read(config_path: &std::path::Path) -> State {
-    if crate::compositeur::kinesis() {
+    if !crate::compositeur::actuel().greffons() {
         return State::default();
     }
     let repos = crate::launch::executable("hyprpm").then(|| {

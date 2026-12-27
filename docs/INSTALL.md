@@ -35,7 +35,8 @@ install the same release: **Gentoo**, with OpenRC or systemd
 ([`packaging/gentoo`](../packaging/gentoo)), and **NixOS** unstable
 ([`packaging/nix`](../packaging/nix)). Each release also carries
 `SHA256SUMS`, its Sigstore signature, and a CycloneDX bill of materials
-(`hyprdesk.cdx.json`); the installer checks the signature. On Arch,
+(`hyprdesk.cdx.json`); the installer always checks the checksum, and the
+signature when `cosign` is installed. On Arch,
 [`packaging/arch/PKGBUILD`](../packaging/arch/PKGBUILD) builds the release
 tag with `makepkg -si`. hyprdesk is not on the AUR yet.
 

@@ -13,7 +13,7 @@ pub fn default_path() -> PathBuf {
     if let Some(p) = std::env::var_os("HYPRDESK_CONFIG") {
         return PathBuf::from(p);
     }
-    hyprdesk_i18n::bureau::dossier_config().join("hyprdesk.lua")
+    hyprdesk_compositeur::bureau::dossier_config().join("hyprdesk.lua")
 }
 
 /// Config d'exemple, écrite au premier lancement si aucune n'existe

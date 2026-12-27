@@ -28,7 +28,8 @@ HYPRDESK_ROOT="$PWD"
 source scripts/deps.sh
 BUREAU="${HYPRDESK_BINARIES[*]} hyprdesk-helper"
 
-# Dans le conteneur : <gestionnaire> <programmes attendus> <fichiers…>.
+# Dans le conteneur : <gestionnaire> <programmes attendus> <fichiers…>, et APPS,
+# les commandes de packaging/applications.tsv.
 read -r -d '' DEDANS <<'FIN' || true
 set -u
 pm="$1" attendus="$2"; shift 2
@@ -53,7 +54,7 @@ retirer() {
 # Les programmes de hyprdesk présents (hyprland, hyprctl… ne sont pas à lui).
 presents() {
     local b n
-    for b in /usr/bin/hyprdesk /usr/bin/hyprdesk-* /usr/bin/hypr{files,term,perf,store,note,calc} /usr/bin/kinesis_desktop; do
+    for b in /usr/bin/hyprdesk /usr/bin/hyprdesk-* $(printf '/usr/bin/%s ' $APPS) /usr/bin/kinesis_desktop; do
         [ -e "$b" ] && { n="${b##*/}"; printf '%s\n' "$n"; }
     done | sort
 }
@@ -133,7 +134,7 @@ essai() {
     shift 4
     for p in "$@"; do f="$(paquet "$p" "$pm")" || { ECHECS+=("$d : $p"); return 0; }; fichiers+=("/p/$f"); done
     echo "  $titre"
-    timeout 900 docker run --rm -v "$PAQUETS:/p:ro" "$d" \
+    timeout 900 docker run --rm -e APPS="${HYPRDESK_APPS[*]}" -v "$PAQUETS:/p:ro" "$d" \
         bash -c "$DEDANS" essai "$pm" "$attendus" "${fichiers[@]}" || ECHECS+=("$d : $titre")
 }
 

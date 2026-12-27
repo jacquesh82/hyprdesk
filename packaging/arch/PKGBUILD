@@ -106,6 +106,7 @@ optdepends=(
   'tesseract-data-fra: Live Text, French'
   'tesseract-data-eng: Live Text, English'
   'restic: Backup of the home folder (Settings → Backup)'
+  'cosign: release signatures (required for automatic updates)'
   'wvkbd: on-screen keyboard'
   'fprintd: fingerprint at the lock screen'
   'pavucontrol: advanced sound settings'
