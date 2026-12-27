@@ -167,11 +167,11 @@ pub fn sessions() -> Vec<Session> {
 }
 
 /// Rang de tri des sessions : les sessions du bureau en tête, dans cet
-/// ordre — « hyprdesk », « hyprdesk sur Kinesis », « Hyprland » (MLG-381).
+/// ordre — « hyprdesk », « kinesis_desktop », « Hyprland » (MLG-381).
 fn rang_de_session(id: &str) -> u8 {
     match id.to_lowercase().as_str() {
         "hyprdesk" => 0,
-        "kinesis-hyprdesk" => 1,
+        "kinesis_desktop" | "kinesis-hyprdesk" => 1,
         "hyprland" => 2,
         _ => 3,
     }
@@ -672,6 +672,7 @@ mod tests {
     fn rang_des_sessions() {
         assert_eq!(rang_de_session("hyprdesk"), 0);
         assert_eq!(rang_de_session("HYPRDESK"), 0);
+        assert_eq!(rang_de_session("kinesis_desktop"), 1);
         assert_eq!(rang_de_session("kinesis-hyprdesk"), 1);
         assert_eq!(rang_de_session("hyprland"), 2);
         assert_eq!(rang_de_session("gnome"), 3);

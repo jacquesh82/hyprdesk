@@ -266,7 +266,7 @@ fn propriété(dest: &str, iface: &str, nom: &str) -> Option<u32> {
 
 /// Les demandes en cours au frontend et au socle.
 pub fn demandes_en_cours() -> usize {
-    [FRONTEND, crate::portal_socle::BUS_NAME]
+    [FRONTEND, crate::portal_socle::bus_name()]
         .iter()
         .filter_map(|n| bus::arbre(n))
         .map(|l| demandes(&l))
@@ -275,7 +275,7 @@ pub fn demandes_en_cours() -> usize {
 
 /// Le relevé des interfaces du socle, et de ce qu'en voit le frontend.
 pub fn relevé() -> Vec<Vue> {
-    let socle = crate::portal_socle::BUS_NAME;
+    let socle = crate::portal_socle::bus_name();
     let ifaces: Vec<&str> = VERSIONS
         .iter()
         .map(|(i, _)| *i)
@@ -294,7 +294,7 @@ pub fn relevé() -> Vec<Vue> {
                 iface: iface.to_string(),
                 socle: socle_v,
                 ancienne: socle_v.is_none() && propriété(socle, iface, "Version").is_some(),
-                répond: qui.as_deref() == Some(crate::filechooser::PORTAL_ID),
+                répond: qui.as_deref() == Some(crate::filechooser::portal_name()),
                 frontend: tourne,
                 vue: frontend.and_then(|f| propriété(FRONTEND, f, "version")),
                 cibles_socle: frontend.and_then(|_| cibles(socle, iface)),
@@ -325,7 +325,7 @@ fn inode(p: &Path) -> Option<(u64, u64)> {
 
 /// Le socle en cours tourne-t-il un programme remplacé depuis ?
 pub fn socle_périmé() -> bool {
-    let Some(pid) = bus::pid_du_nom(crate::portal_socle::BUS_NAME) else {
+    let Some(pid) = bus::pid_du_nom(crate::portal_socle::bus_name()) else {
         return false;
     };
     let exe = PathBuf::from(format!("/proc/{pid}/exe"));
@@ -349,7 +349,7 @@ fn relancer(nom: &str) {
 /// globaux servis en repli).
 fn en_cours() -> usize {
     demandes_en_cours()
-        + sessions_de_raccourcis(crate::portal_socle::BUS_NAME)
+        + sessions_de_raccourcis(crate::portal_socle::bus_name())
         + impressions_en_cours()
         + usize::from(xdph_tient_quelque_chose())
 }
@@ -417,7 +417,7 @@ fn passe(voulue: bool, attente: Duration) -> bool {
         tracing::info!(
             "portail : hyprdesk-portal remplacé depuis son démarrage : relancé avant le frontend"
         );
-        relancer(crate::portal_socle::BUS_NAME);
+        relancer(crate::portal_socle::bus_name());
         let fin = Instant::now() + Duration::from_secs(5);
         while !crate::filedialog::socle_responds() && Instant::now() < fin {
             std::thread::sleep(Duration::from_millis(200));

@@ -306,7 +306,7 @@ pub async fn collect(settings: Settings) -> Vec<Service> {
             &desktops,
             iface,
         ) {
-            Some(p) if p.nom == crate::filechooser::PORTAL_ID => {
+            Some(p) if p.nom == crate::filechooser::portal_name() => {
                 Holder::Hyprdesk("hyprdesk-portal".into())
             }
             Some(p) => Holder::Other(p.nom.clone()),
@@ -353,7 +353,7 @@ pub async fn collect(settings: Settings) -> Vec<Service> {
         &desktops,
         crate::portal_screencast::SCREENCAST,
     )
-    .is_some_and(|p| p.nom == crate::filechooser::PORTAL_ID);
+    .is_some_and(|p| p.nom == crate::filechooser::portal_name());
     out.push(if crate::compositeur::kinesis() {
         partage_kinesis(portails.iter().any(|p| p.nom == "wlr"), relayé)
     } else {

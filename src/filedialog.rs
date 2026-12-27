@@ -103,7 +103,14 @@ org.freedesktop.impl.portal.RemoteDesktop=hyprdesk;gtk
 
 /// Les préférences du bureau Kinesis, celles que livre Kinesis : le partage
 /// d'écran va droit au portail wlr. Base quand le fichier système manque.
-const PORTE_KINESIS: &str = include_str!("../assets/kinesis-portals.conf");
+/// Celles du paquet kinesis_desktop nomment son implémentation à lui.
+fn porte_kinesis() -> &'static str {
+    if hyprdesk_i18n::bureau::paquet_kinesis() {
+        include_str!("../assets/kinesis_desktop/kinesis-portals.conf")
+    } else {
+        include_str!("../assets/kinesis-portals.conf")
+    }
+}
 
 /// Fichiers de drapeaux (`~/.config/<fichier>`) et programmes qui les lisent.
 const FLAG_FILES: &[(&str, &[&str])] = &[
@@ -127,7 +134,7 @@ pub enum Backend {
 impl Backend {
     pub const ALL: [Backend; 3] = [Backend::Gtk, Backend::Gnome, Backend::Hyprdesk];
 
-    /// Valeur de `file_dialog`, et nom du fichier `<id>.portal`.
+    /// Valeur de `file_dialog`.
     pub fn id(self) -> &'static str {
         match self {
             Backend::Gtk => "gtk",
@@ -158,14 +165,23 @@ impl Backend {
     /// la déclare), les autres sont seules.
     pub fn conf_value(self) -> &'static str {
         match self {
+            Backend::Hyprdesk if hyprdesk_i18n::bureau::paquet_kinesis() => "kinesis_desktop;gtk",
             Backend::Hyprdesk => "hyprdesk;gtk",
+            b => b.id(),
+        }
+    }
+
+    /// Nom de son fichier `<nom>.portal`, et de lui dans les préférences.
+    pub fn portail(self) -> &'static str {
+        match self {
+            Backend::Hyprdesk => crate::filechooser::portal_name(),
             b => b.id(),
         }
     }
 
     /// Son nom sur le bus de session.
     pub fn bus_name(self) -> String {
-        format!("org.freedesktop.impl.portal.desktop.{}", self.id())
+        format!("org.freedesktop.impl.portal.desktop.{}", self.portail())
     }
 
     pub fn from_id(s: &str) -> Option<Backend> {
@@ -344,7 +360,7 @@ impl Roots {
         std::fs::read_to_string(self.system_conf()).unwrap_or_else(|_| {
             match self.compositeur {
                 Compositeur::Hyprland => PORTE_SYSTEM,
-                Compositeur::Kinesis => PORTE_KINESIS,
+                Compositeur::Kinesis => porte_kinesis(),
             }
             .to_string()
         })
@@ -359,7 +375,7 @@ impl Roots {
                 let base = if base.contains("[preferred]") {
                     base
                 } else {
-                    PORTE_KINESIS
+                    porte_kinesis()
                 };
                 dialogue_pose(base, b).join("\n") + "\n"
             }
@@ -434,7 +450,7 @@ pub fn installed(roots: &Roots) -> Vec<Backend> {
     Backend::ALL
         .into_iter()
         .filter(|b| {
-            portal_file_of(roots, b.id()).is_some_and(|p| {
+            portal_file_of(roots, b.portail()).is_some_and(|p| {
                 std::fs::read_to_string(p)
                     .is_ok_and(|c| portal_interfaces(&c).contains(&FILECHOOSER))
             })
@@ -1422,7 +1438,10 @@ pub fn portal_version() -> Option<u32> {
 /// Le socle du backend tient le nom sur le bus (`hyprdesk-portal`,
 /// MLG-384) : le portail peut l'appeler quand une interface lui est confiée.
 pub fn socle_responds() -> bool {
-    bus::répond(crate::filechooser::BUS_NAME, crate::portal_relance::CHEMIN)
+    bus::répond(
+        crate::filechooser::bus_name(),
+        crate::portal_relance::CHEMIN,
+    )
 }
 
 /// Le nom privé que tenait la carte du démon avant MLG-462 (le socle lui
@@ -1599,7 +1618,7 @@ pub fn lignes_du_portail(
         ),
     });
     if let Some(b) = setting
-        && p.nom != b.id()
+        && p.nom != b.portail()
     {
         out.push((
             false,
@@ -1652,7 +1671,7 @@ pub fn rapport(value: &str) -> String {
             "✓",
             crate::tr!(
                 "backend de portail : {n} tient son nom",
-                n = crate::filechooser::BUS_NAME
+                n = crate::filechooser::bus_name()
             )
         )
     } else {

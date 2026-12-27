@@ -682,11 +682,11 @@ if [[ "$MODE" == full ]]; then
     SESSION_STATE="$(hyprdesk_session_state)"
     if [[ "$COMPOSITEUR" == kinesis ]]; then
         # Celle d'Hyprland ne mènerait nulle part ici.
-        if [[ -e /usr/share/wayland-sessions/kinesis-hyprdesk.desktop ]]; then
-            hd_ok "$(t "session « hyprdesk sur Kinesis » en place" "“hyprdesk on Kinesis” session in place")"
+        if [[ -e /usr/share/wayland-sessions/kinesis_desktop.desktop || -e /usr/share/wayland-sessions/kinesis-hyprdesk.desktop ]]; then
+            hd_ok "$(t "session « kinesis_desktop » en place" "“kinesis_desktop” session in place")"
         else
-            hd_warn "$(t "session « hyprdesk sur Kinesis » absente : sudo session/installer.sh, dans le dépôt de Kinesis, la pose" \
-                         "“hyprdesk on Kinesis” session missing: sudo session/installer.sh, in the Kinesis repository, installs it")"
+            hd_warn "$(t "session « kinesis_desktop » absente : le paquet kinesis_desktop la pose" \
+                         "“kinesis_desktop” session missing: the kinesis_desktop package installs it")"
         fi
     elif [[ "$SESSION_STATE" == a-jour ]]; then
         hd_ok "$(t "session « hyprdesk » à jour (Hyprland par start-hyprland)" "“hyprdesk” session up to date (Hyprland through start-hyprland)")"
@@ -1701,7 +1701,7 @@ fi
 HYPR_INST="$(hyprdesk_hyprland_installed || true)"
 if [[ "$COMPOSITEUR" == kinesis ]]; then
     [[ "$IN_SESSION" == 1 ]] \
-        || todo "$(t "ouvrez la session « hyprdesk sur Kinesis » : hyprdesk s'y lance tout seul" "log in to the “hyprdesk on Kinesis” session: hyprdesk starts by itself")"
+        || todo "$(t "ouvrez la session « kinesis_desktop » : le bureau s'y lance tout seul" "log in to the “kinesis_desktop” session: the desktop starts by itself")"
 elif [[ "$IN_SESSION" == 0 ]]; then
     todo "$(t "ouvrez une session Hyprland : hyprdesk s'y lance tout seul" "log in to a Hyprland session: hyprdesk starts by itself")"
 elif [[ -n "$HYPR_INST" && -n "$HYPR_RUN" && "$HYPR_INST" != "$HYPR_RUN" ]]; then

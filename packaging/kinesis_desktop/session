@@ -1,0 +1,18 @@
+#!/bin/sh
+# Ouvre kinesis_desktop : le compositeur Kinesis, puis le bureau. C'est ce que
+# lance l'entrée « kinesis_desktop » de l'écran de connexion.
+dossier=/usr/lib/kinesis_desktop
+
+# Le bureau et le hyprctl de Kinesis passent devant ceux d'Hyprland, dans cette
+# session seulement.
+PATH=$dossier:$PATH
+export PATH
+
+# Le journal de cette session, et celui d'avant.
+journaux=${XDG_STATE_HOME:-$HOME/.local/state}/kinesis
+if mkdir -p "$journaux"; then
+    [ ! -f "$journaux/session.log" ] ||
+        mv -f "$journaux/session.log" "$journaux/session-avant.log"
+    exec >"$journaux/session.log" 2>&1
+fi
+exec "$dossier/kinesis" --session --lancer "$dossier/hyprdesk start"

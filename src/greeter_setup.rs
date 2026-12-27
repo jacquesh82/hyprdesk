@@ -185,7 +185,7 @@ pub fn status() -> Status {
         mymfa_module: mymfa_module(),
         keyring_module: keyring_module(),
         hyprland: matches!(compositor(), Some(Compositor::Hyprland(_))),
-        kinesis: matches!(compositor(), Some(Compositor::Kinesis)),
+        kinesis: matches!(compositor(), Some(Compositor::Kinesis(_))),
         ffmpeg: crate::doctor::has("ffmpeg"),
         mpv: crate::doctor::has("mpv"),
         gnome_keyring: crate::mymfa::gnome_keyring_in_use(),

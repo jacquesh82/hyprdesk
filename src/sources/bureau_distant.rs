@@ -11,9 +11,7 @@ use mlua::{Lua, Table};
 
 use super::Slot;
 use crate::portal_bureau_distant_bus::{CHEMIN_ÉTAT, INTERFACE_ÉTAT};
-use crate::portal_socle::BUS_NAME;
-
-const NAMES: &[&str] = &[BUS_NAME];
+use crate::portal_socle::bus_name;
 
 /// Les sessions en cours : chemin, nom de l'application (posé par le
 /// socle).
@@ -23,7 +21,7 @@ pub(super) static SLOT: Slot<EnCours> = Slot::new();
 
 async fn lire(conn: &zbus::Connection) -> zbus::Result<EnCours> {
     let p = zbus::fdo::PropertiesProxy::builder(conn)
-        .destination(BUS_NAME)?
+        .destination(bus_name())?
         .path(CHEMIN_ÉTAT)?
         .build()
         .await?;
@@ -39,7 +37,7 @@ async fn lire(conn: &zbus::Connection) -> zbus::Result<EnCours> {
 async fn session(conn: zbus::Connection, _name: &'static str) -> zbus::Result<()> {
     let rule = zbus::MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
-        .sender(BUS_NAME)?
+        .sender(bus_name())?
         .path(CHEMIN_ÉTAT)?
         .interface(INTERFACE_ÉTAT)?
         .member("Changed")?
@@ -55,7 +53,9 @@ async fn session(conn: zbus::Connection, _name: &'static str) -> zbus::Result<()
 }
 
 pub(super) async fn run() {
-    super::follow_on(super::session_bus().await, &SLOT, NAMES, |conn, name| {
+    static NAMES: std::sync::OnceLock<[&str; 1]> = std::sync::OnceLock::new();
+    let names = NAMES.get_or_init(|| [bus_name()]);
+    super::follow_on(super::session_bus().await, &SLOT, names, |conn, name| {
         session(conn, name).boxed()
     })
     .await;
@@ -70,7 +70,7 @@ pub(super) fn arrêter(chemin: String) -> bool {
         };
         let r = conn
             .call_method(
-                Some(BUS_NAME),
+                Some(bus_name()),
                 CHEMIN_ÉTAT,
                 Some(INTERFACE_ÉTAT),
                 "Arreter",

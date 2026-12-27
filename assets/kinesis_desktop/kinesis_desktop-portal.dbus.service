@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=org.freedesktop.impl.portal.desktop.kinesis_desktop
+Exec=/usr/lib/kinesis_desktop/hyprdesk-portal

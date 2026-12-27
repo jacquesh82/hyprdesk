@@ -269,7 +269,7 @@ fn hyprland_check(config_path: &Path, json: bool) -> Result<String, String> {
                 serde_json::json!({
                     "kind": crate::i18n::tr(f.kind.label()),
                     "line": f.line,
-                    "file": f.other_file().unwrap_or("hyprland.lua"),
+                    "file": f.other_file().unwrap_or(crate::compositeur::fichier()),
                     "excerpt": f.excerpt,
                     "detail": f.detail,
                     "fix": f.fix.as_ref().map(|x| match x {
@@ -322,7 +322,7 @@ fn hyprland_check(config_path: &Path, json: bool) -> Result<String, String> {
 fn hyprland_adopt(config_path: &Path, args: &[String]) -> Result<String, String> {
     if args.iter().any(|a| a == "--dry-run" || a == "-n") {
         let dir = config_path.parent().unwrap_or(Path::new("."));
-        let h = dir.join("hyprland.lua");
+        let h = dir.join(crate::compositeur::fichier());
         let text = std::fs::read_to_string(&h).map_err(|e| e.to_string())?;
         let src = crate::hyprsrc::read(config_path);
         let cfg = crate::config::lua::load_file(config_path)
@@ -355,7 +355,7 @@ fn fix_targets(args: &[String]) -> Vec<(Option<String>, usize)> {
     args.iter()
         .filter_map(|a| match a.rsplit_once(':') {
             Some((file, n)) => n.parse().ok().map(|n| {
-                let file = (file != "hyprland.lua").then(|| file.to_string());
+                let file = (file != crate::compositeur::fichier()).then(|| file.to_string());
                 (file, n)
             }),
             None => a.parse().ok().map(|n| (None, n)),

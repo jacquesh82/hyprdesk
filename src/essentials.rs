@@ -923,7 +923,7 @@ pub fn plan(
                 if dead {
                     let (file, line) = match at {
                         Some((f, n)) => (f.clone(), Some(*n)),
-                        None => ("hyprland.lua".to_string(), None),
+                        None => (crate::compositeur::fichier().to_string(), None),
                     };
                     let at = match line {
                         Some(n) => crate::tr!("{c} (ligne {n})", c = combo_text(c), n = n),
@@ -945,7 +945,7 @@ pub fn plan(
                     file: at
                         .as_ref()
                         .map(|(f, _)| f.clone())
-                        .unwrap_or_else(|| "hyprland.lua".into()),
+                        .unwrap_or_else(|| crate::compositeur::fichier().into()),
                     line: at.map(|(_, n)| n),
                 }
             } else if off {
@@ -1439,7 +1439,7 @@ pub fn inventory(binds: &Value, source: &[SourceBind]) -> Vec<Listed> {
     let line = |l: &Listed| match &l.origin {
         // binds.lua après hyprland.lua.
         Origin::HyprlandLua(Some((f, n))) => {
-            *n + if f.as_str() == "hyprland.lua" {
+            *n + if f.as_str() == crate::compositeur::fichier() {
                 0
             } else {
                 1_000_000

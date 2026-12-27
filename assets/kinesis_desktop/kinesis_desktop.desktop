@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=kinesis_desktop
+Comment=Le bureau kinesis_desktop, sur Kinesis
+Comment[en]=The kinesis_desktop desktop, on Kinesis
+Exec=/usr/lib/kinesis_desktop/session
+TryExec=/usr/lib/kinesis_desktop/kinesis
+DesktopNames=kinesis
+Keywords=kinesis_desktop;Kinesis;Wayland;

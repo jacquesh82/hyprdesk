@@ -10,10 +10,18 @@ and this project adheres to
 
 ### Added
 
+- **kinesis_desktop: the desktop on Kinesis, in its own package** — hyprdesk is
+  the desktop on Hyprland; on the Kinesis compositor it is `kinesis_desktop`,
+  with its own package, session, command and dependencies. The package brings
+  [Kinesis](https://github.com/lelabnet-creator/mindlog.kinesis) and needs
+  nothing from Hyprland; the two install side by side. Texts,
+  `doctor` and the login screen use the name of the desktop that is running.
+  The package is built with `scripts/package.sh --kinesis <folder>` and is not
+  published yet (MLG-793).
 - **Login screen on Kinesis** — on a machine without Hyprland, the hyprdesk login
   screen runs on Kinesis, and cage is no longer needed there. Sessions whose
   program is not installed (`TryExec`) are no longer offered: on such a machine,
-  the first one is “hyprdesk on Kinesis” (QUO-18).
+  the first one is “kinesis_desktop” (QUO-18).
 - **hyprdesk on Kinesis: installation and diagnosis** — hyprdesk recognises the
   compositor in use. On Kinesis, `hyprdesk doctor`, the installer and Settings no
   longer ask for Hyprland, its portal, hyprpm or Hyprbars: screen sharing goes

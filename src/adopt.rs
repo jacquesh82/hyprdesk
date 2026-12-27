@@ -557,7 +557,7 @@ pub struct Done {
 pub fn run(config_path: &Path) -> Result<Done, String> {
     let _reason = crate::history::reason("adoption");
     let dir = config_path.parent().unwrap_or(Path::new("."));
-    let hyprland = dir.join("hyprland.lua");
+    let hyprland = dir.join(crate::compositeur::fichier());
     let text = std::fs::read_to_string(&hyprland).map_err(|e| e.to_string())?;
     let src = crate::hyprsrc::read(config_path);
     if let Some(e) = &src.error {

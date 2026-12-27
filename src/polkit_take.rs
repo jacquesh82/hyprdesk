@@ -89,7 +89,7 @@ pub fn agent_of(command: &str) -> Option<&'static str> {
 /// ce qu'il charge par `require`, de proche en proche (relatifs à `dir`).
 pub fn loaded_files(dir: &Path) -> Vec<String> {
     let mut seen: Vec<String> = Vec::new();
-    let mut todo: Vec<String> = vec!["hyprland.lua".into()];
+    let mut todo: Vec<String> = vec![crate::compositeur::fichier().into()];
     while let Some(file) = todo.pop() {
         if seen.contains(&file) || seen.len() > 64 {
             continue;

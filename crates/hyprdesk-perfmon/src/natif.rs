@@ -38,7 +38,7 @@ const DELAI_ARRET: Duration = Duration::from_secs(90);
 /// Une scope vide plus jeune attend peut-être encore son programme.
 const AGE_MENAGE: Duration = Duration::from_secs(10);
 /// Où le helper de hyprdesk est posé, et son action polkit.
-const HELPERS: [(&str, &str); 2] = [
+const HELPERS: [(&str, &str); 3] = [
     (
         "/usr/bin/hyprdesk-helper",
         "io.github.jacquesh82.hyprdesk.helper.cgroup",
@@ -46,6 +46,10 @@ const HELPERS: [(&str, &str); 2] = [
     (
         "/usr/local/bin/hyprdesk-helper",
         "io.github.jacquesh82.hyprdesk.helper-local.cgroup",
+    ),
+    (
+        "/usr/lib/kinesis_desktop/hyprdesk-helper",
+        "io.github.jacquesh82.kinesis-desktop.helper.cgroup",
     ),
 ];
 

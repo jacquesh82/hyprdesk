@@ -24,7 +24,7 @@ use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 
 /// Le nom du backend de hyprdesk sur le bus de session (le même que celui du
 /// dialogue de fichiers, MLG-380 : un seul backend par bureau).
-pub const BUS_NAME: &str = crate::filechooser::BUS_NAME;
+pub use crate::filechooser::{BUS_NAME, bus_name};
 /// Le chemin que le portail appelle.
 pub const OBJECT_PATH: &str = crate::filechooser::OBJECT_PATH;
 /// L'interface du portail servie par le socle (FDO.5, MLG-385) : poser un
@@ -124,7 +124,7 @@ pub async fn prendre_le_nom(conn: &Connection) -> zbus::Result<RequestNameReply>
         "/org/freedesktop/DBus",
         Some("org.freedesktop.DBus"),
         "RequestName",
-        &(BUS_NAME, 0u32),
+        &(bus_name(), 0u32),
     )
     .await?
     .body()
@@ -507,26 +507,27 @@ pub async fn service() -> ExitCode {
     tokio::spawn(crate::portal_raccourcis_bus::écouter_hyprland(
         conn.clone(),
     ));
+    let nom = bus_name();
     match prendre_le_nom(&conn).await {
         Ok(RequestNameReply::PrimaryOwner) | Ok(RequestNameReply::AlreadyOwner) => {
             tracing::info!(
-                "portail : {BUS_NAME} tenu par hyprdesk-portal ; interfaces servies : wallpaper, filechooser, inhibit, background, access, appchooser, screenshot, globalshortcuts, print, dynamiclauncher, account, usb, remotedesktop, screencast (relais vers xdph)"
+                "portail : {nom} tenu par hyprdesk-portal ; interfaces servies : wallpaper, filechooser, inhibit, background, access, appchooser, screenshot, globalshortcuts, print, dynamiclauncher, account, usb, remotedesktop, screencast (relais vers xdph)"
             );
         }
         Ok(RequestNameReply::InQueue) => {
             // Un autre teneur (le démon d'une mise à jour en cours) : le nom
             // sera repris quand il le rend.
-            tracing::info!("portail : {BUS_NAME} en file : repris quand le teneur le rend");
+            tracing::info!("portail : {nom} en file : repris quand le teneur le rend");
         }
         Ok(_) => {
             // Tenu par un autre programme (une autre session) : rien à faire
             // ici ; l'activation D-Bus ne relancera ce socle qu'au prochain
             // appel du portail.
-            tracing::info!("portail : {BUS_NAME} tenu par un autre programme : sortie");
+            tracing::info!("portail : {nom} tenu par un autre programme : sortie");
             return ExitCode::SUCCESS;
         }
         Err(e) => {
-            tracing::error!("portail : {BUS_NAME} : {e}");
+            tracing::error!("portail : {nom} : {e}");
             return ExitCode::FAILURE;
         }
     }
@@ -546,8 +547,8 @@ pub async fn service() -> ExitCode {
             return ExitCode::SUCCESS;
         }
     }
-    tracing::info!("portail : {BUS_NAME} rendu");
-    let _ = conn.release_name(BUS_NAME).await;
+    tracing::info!("portail : {nom} rendu");
+    let _ = conn.release_name(nom).await;
     ExitCode::SUCCESS
 }
 

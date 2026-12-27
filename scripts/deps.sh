@@ -457,18 +457,18 @@ hyprdesk_bins_clear_user() {
 # --- Dépendances externes : packaging/dependances.tsv (MLG-442) ---------------
 # La source unique, que doctor et les paquets suivent (tests de
 # src/doctor.rs). Colonnes : nom, rôle, sonde, arch, deb, rpm, suse, fonction,
-# function.
+# function, bureau.
 
 hyprdesk_deps_table() {
     printf '%s' "${HYPRDESK_DEPS_TABLE:-$(dirname "${BASH_SOURCE[0]}")/../packaging/dependances.tsv}"
 }
 
-# Les lignes de la table, sans commentaires.
+# Les lignes de la table, sans commentaires ni celles de l'autre bureau
+# (dernière colonne).
 hyprdesk_deps_rows() {
-    # Le portail de l'autre compositeur est sans objet (QUO-17).
-    local autre=xdg-desktop-portal-wlr
-    [[ "$(hyprdesk_compositeur)" == kinesis ]] && autre=xdg-desktop-portal-hyprland
-    grep -v -e '^#' -e '^[[:space:]]*$' -e "^$autre"$'\t' -- "$(hyprdesk_deps_table)" 2>/dev/null || true
+    local autre=kinesis_desktop
+    [[ "$(hyprdesk_compositeur)" == kinesis ]] && autre=hyprdesk
+    grep -v -e '^#' -e '^[[:space:]]*$' -e $'\t'"$autre\$" -- "$(hyprdesk_deps_table)" 2>/dev/null || true
 }
 
 # hyprdesk_compositeur : hyprland ou kinesis, comme src/compositeur.rs. La
@@ -480,7 +480,8 @@ hyprdesk_compositeur() {
         ?*) echo hyprland ;;
         *)
             if ! type -P Hyprland >/dev/null && ! type -P start-hyprland >/dev/null \
-                && { type -P kinesis >/dev/null || [[ -x "${HYPRDESK_RACINE:-}/usr/lib/kinesis/kinesis" ]]; }; then
+                && { type -P kinesis >/dev/null || [[ -x "${HYPRDESK_RACINE:-}/usr/lib/kinesis_desktop/kinesis" ]] \
+                    || [[ -x "${HYPRDESK_RACINE:-}/usr/lib/kinesis/kinesis" ]]; }; then
                 echo kinesis
             else
                 echo hyprland
@@ -734,6 +735,7 @@ hyprdesk_autologin_notes() {
 hyprdesk_greeter_needs() {
     echo greetd
     command -v start-hyprland >/dev/null 2>&1 || command -v Hyprland >/dev/null 2>&1 \
+        || [[ -x "${HYPRDESK_RACINE:-}/usr/lib/kinesis_desktop/kinesis" ]] \
         || [[ -x "${HYPRDESK_RACINE:-}/usr/lib/kinesis/kinesis" ]] || echo cage
 }
 

@@ -103,7 +103,9 @@ impl Finding {
     /// Fichier de la ligne quand ce n'est pas hyprland.lua (`binds.lua`).
     pub fn other_file(&self) -> Option<&str> {
         match &self.fix {
-            Some(Fix::CommentIn { file, .. }) if file != "hyprland.lua" => Some(file),
+            Some(Fix::CommentIn { file, .. }) if file != crate::compositeur::fichier() => {
+                Some(file)
+            }
             _ => None,
         }
     }

@@ -4,16 +4,34 @@
 //! La signature de la session le dit : Kinesis nomme la sienne
 //! `kinesis_<date>_<pid>` (`kinesis-<pid>` dans une fenêtre). Une variable
 //! propre à Kinesis ne suffirait pas : un Hyprland lancé depuis Kinesis en
-//! hériterait. Hors de toute session (console, SSH), c'est ce qui est
-//! installé qui compte ; Hyprland d'abord, s'il est là.
+//! hériterait. Hors de toute session (console, SSH), le paquet le dit
+//! (`hyprdesk_i18n::bureau`), sinon ce qui est installé ; Hyprland d'abord,
+//! s'il est là.
 //!
 //! `scripts/deps.sh` (`hyprdesk_compositeur`) suit la même règle.
 
 use std::path::{Path, PathBuf};
 
-/// Programmes de Kinesis posés par son installateur : son `hyprctl` n'est
-/// dans le PATH que de sa propre session.
-pub const DOSSIER_KINESIS: &str = "/usr/lib/kinesis";
+use hyprdesk_i18n::bureau::{self, Bureau};
+
+/// Où sont les programmes de Kinesis : dans le paquet kinesis_desktop, ou là
+/// où les pose son propre installateur. Son `hyprctl` n'est dans le PATH que
+/// de sa session.
+pub const DOSSIERS_KINESIS: [&str; 2] = [bureau::DOSSIER, "/usr/lib/kinesis"];
+
+/// Un programme de Kinesis, s'il est installé.
+pub fn programme_kinesis(nom: &str) -> Option<PathBuf> {
+    DOSSIERS_KINESIS
+        .iter()
+        .map(|d| Path::new(d).join(nom))
+        .find(|p| p.is_file())
+}
+
+/// Le fichier de configuration que lit le compositeur de ce bureau, à côté de
+/// `hyprdesk.lua` : `hyprland.lua` ou `kinesis.lua`.
+pub fn fichier() -> &'static str {
+    bureau::bureau().fichier()
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Compositeur {
@@ -47,10 +65,13 @@ pub fn actuel() -> Compositeur {
     if signature.as_deref().is_some_and(|s| !s.is_empty()) {
         return lequel(signature.as_deref(), true, false);
     }
+    if bureau::bureau() == Bureau::Kinesis {
+        return Compositeur::Kinesis;
+    }
     lequel(
         None,
         crate::launch::executable("Hyprland") || crate::launch::executable("start-hyprland"),
-        crate::launch::executable("kinesis") || Path::new(DOSSIER_KINESIS).join("kinesis").exists(),
+        crate::launch::executable("kinesis") || programme_kinesis("kinesis").is_some(),
     )
 }
 

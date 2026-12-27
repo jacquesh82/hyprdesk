@@ -446,7 +446,7 @@ pub fn parse_source(src: &str) -> Vec<SourceBind> {
             line: n + 1,
             action,
             call: call_key(call),
-            file: "hyprland.lua".into(),
+            file: crate::compositeur::fichier().into(),
         });
     }
     out
@@ -496,7 +496,7 @@ pub fn load_source(config_path: &Path) -> Vec<SourceBind> {
         .unwrap_or_default();
     let mut out = Vec::new();
     let mut seen: Vec<String> = Vec::new();
-    let mut todo: Vec<String> = vec!["hyprland.lua".into()];
+    let mut todo: Vec<String> = vec![crate::compositeur::fichier().into()];
     // binds.lua est lu même si hyprland.lua ne le charge pas (encore).
     let mut binds_pending = true;
     while let Some(file) = todo.pop() {

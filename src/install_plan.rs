@@ -67,7 +67,7 @@ impl Mode {
     fn detail_on(self, c: Compositeur) -> String {
         match (self, c) {
             (Mode::Hyprland, Compositeur::Kinesis) => crate::tr!(
-                "votre gestionnaire de connexion reste ; la session « hyprdesk sur Kinesis » ouvre hyprdesk"
+                "votre gestionnaire de connexion reste ; la session « kinesis_desktop » ouvre le bureau"
             )
             .to_string(),
             _ => self.detail(),
@@ -391,6 +391,8 @@ pub struct Installed {
     pub session: bool,
     /// Sa commande (`Exec`, codes de champ retirés), si elle est lisible.
     pub session_exec: Option<String>,
+    /// Le fichier de cette session.
+    pub session_fichier: String,
     /// Le veilleur `start-hyprland` (Hyprland 0.53 et plus) est là.
     pub wrapper: bool,
     /// Le compositeur de la session, sinon celui qui est installé.
@@ -485,8 +487,19 @@ fn has_wrapper() -> bool {
 /// Fichier de la session « hyprdesk » (bureau complet).
 pub const SESSION_FILE: &str = "/usr/share/wayland-sessions/hyprdesk.desktop";
 
-/// Celle de Kinesis, posée par son installateur (`session/installer.sh`).
-pub const SESSION_KINESIS: &str = "/usr/share/wayland-sessions/kinesis-hyprdesk.desktop";
+/// Celle de Kinesis : du paquet kinesis_desktop, sinon de l'installateur de
+/// Kinesis (`session/installer.sh`).
+pub const SESSION_KINESIS: &str = "/usr/share/wayland-sessions/kinesis_desktop.desktop";
+const SESSION_KINESIS_SOURCES: &str = "/usr/share/wayland-sessions/kinesis-hyprdesk.desktop";
+
+fn session_kinesis() -> &'static str {
+    let la = |f: &str| std::path::Path::new(f).exists();
+    if !la(SESSION_KINESIS) && la(SESSION_KINESIS_SOURCES) {
+        SESSION_KINESIS_SOURCES
+    } else {
+        SESSION_KINESIS
+    }
+}
 
 /// Relevé pour `hyprdesk doctor` et Réglages → À propos.
 pub fn installed(install_mode: &str) -> Installed {
@@ -494,7 +507,7 @@ pub fn installed(install_mode: &str) -> Installed {
     let compositeur = crate::compositeur::actuel();
     let session = match compositeur {
         Compositeur::Hyprland => SESSION_FILE,
-        Compositeur::Kinesis => SESSION_KINESIS,
+        Compositeur::Kinesis => session_kinesis(),
     };
     Installed {
         mode: retained(install_mode),
@@ -502,6 +515,7 @@ pub fn installed(install_mode: &str) -> Installed {
         dm: st.dm.clone(),
         session: std::path::Path::new(session).exists(),
         session_exec: session_exec_of(session),
+        session_fichier: session.into(),
         wrapper: has_wrapper(),
         compositeur,
         launch: hyprland_launch(),
@@ -574,16 +588,16 @@ pub fn report(i: &Installed) -> String {
                     (
                         true,
                         crate::tr!(
-                            "session « hyprdesk sur Kinesis » : {f}",
-                            f = SESSION_KINESIS
+                            "session « kinesis_desktop » : {f}",
+                            f = i.session_fichier
                         ),
                     )
                 } else {
                     (
                         false,
                         crate::tr!(
-                            "session « hyprdesk sur Kinesis » absente ({f}) : session/installer.sh de Kinesis la pose",
-                            f = SESSION_KINESIS
+                            "session « kinesis_desktop » absente ({f}) : le paquet kinesis_desktop la pose",
+                            f = i.session_fichier
                         ),
                     )
                 }
@@ -1376,6 +1390,7 @@ choice\tmode\tenum\tinconnu\tfull\t--mode\tMode\t\n";
             dm: Some("greetd.service".into()),
             session: true,
             session_exec: Some("start-hyprland".into()),
+            session_fichier: SESSION_FILE.into(),
             wrapper: true,
             compositeur: Compositeur::Hyprland,
             launch: None,
@@ -1412,7 +1427,8 @@ choice\tmode\tenum\tinconnu\tfull\t--mode\tMode\t\n";
         // Kinesis (QUO-17) : ni start-hyprland ni session d'Hyprland attendus.
         let k = Installed {
             compositeur: Compositeur::Kinesis,
-            session_exec: Some("/usr/lib/kinesis/kinesis-hyprdesk".into()),
+            session_exec: Some("/usr/lib/kinesis_desktop/session".into()),
+            session_fichier: SESSION_KINESIS.into(),
             wrapper: false,
             ..full.clone()
         };
@@ -1423,7 +1439,7 @@ choice\tmode\tenum\tinconnu\tfull\t--mode\tMode\t\n";
             session: false,
             ..k.clone()
         });
-        assert!(r.contains("session/installer.sh"), "{r}");
+        assert!(r.contains("le paquet kinesis_desktop"), "{r}");
         let k = Installed {
             mode: Some(Mode::Hyprland),
             greeter_ours: false,
@@ -1467,6 +1483,7 @@ choice\tmode\tenum\tinconnu\tfull\t--mode\tMode\t\n";
             dm: Some("greetd.service".into()),
             session: true,
             session_exec: Some("start-hyprland".into()),
+            session_fichier: SESSION_FILE.into(),
             wrapper: true,
             launch: Some(Launch {
                 watchdog: true,
@@ -1524,6 +1541,7 @@ choice\tmode\tenum\tinconnu\tfull\t--mode\tMode\t\n";
             dm: Some("sddm.service".into()),
             session: false,
             session_exec: None,
+            session_fichier: SESSION_FILE.into(),
             wrapper: true,
             launch: Some(Launch {
                 watchdog: false,

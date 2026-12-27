@@ -593,12 +593,13 @@ pub const DEPS: &[Dep] = &[
 ];
 
 /// Ce que Kinesis met à la place de [`HYPRLAND_SEUL`] : son propre `hyprctl`,
-/// livré avec lui, et le portail wlr pour le partage d'écran.
+/// livré avec lui dans le paquet kinesis_desktop, le portail wlr pour le partage
+/// d'écran, et Xwayland, que le paquet d'Hyprland demande de lui-même.
 pub const KINESIS: &[Dep] = &[
     Dep {
         name: "hyprctl",
         probe: Probe::Program(&["hyprctl"]),
-        package: "kinesis",
+        package: "kinesis_desktop",
         feature: "Kinesis : fenêtres, écrans, raccourcis",
         essential: true,
     },
@@ -609,26 +610,34 @@ pub const KINESIS: &[Dep] = &[
         feature: "Partage d'écran par les applications, sur Kinesis",
         essential: false,
     },
+    Dep {
+        name: "Xwayland",
+        probe: Probe::Program(&["Xwayland"]),
+        package: "xorg-xwayland",
+        feature: "Applications X11, sur Kinesis",
+        essential: false,
+    },
 ];
 
-/// Les dépendances sans objet sur Kinesis : elles viennent avec Hyprland.
-pub const HYPRLAND_SEUL: &[&str] = &["hyprctl", "xdg-desktop-portal-hyprland"];
+/// Les dépendances sans objet sur Kinesis : hyprctl et le portail viennent avec
+/// Hyprland, hyprsunset passe par un protocole que Kinesis n'a pas, et Kinesis
+/// porte lui-même l'écran de connexion (`cage`).
+pub const HYPRLAND_SEUL: &[&str] = &[
+    "hyprctl",
+    "xdg-desktop-portal-hyprland",
+    "hyprsunset",
+    "cage",
+];
 
-/// Les dépendances du bureau sur ce compositeur, chacune à sa place.
+/// Les dépendances du bureau sur ce compositeur ; celles de Kinesis d'abord.
 pub fn deps(c: Compositeur) -> Vec<&'static Dep> {
-    if c == Compositeur::Hyprland {
-        return DEPS.iter().collect();
+    match c {
+        Compositeur::Hyprland => DEPS.iter().collect(),
+        Compositeur::Kinesis => KINESIS
+            .iter()
+            .chain(DEPS.iter().filter(|d| !HYPRLAND_SEUL.contains(&d.name)))
+            .collect(),
     }
-    let mut siennes = KINESIS.iter();
-    DEPS.iter()
-        .filter_map(|d| {
-            if HYPRLAND_SEUL.contains(&d.name) {
-                siennes.next()
-            } else {
-                Some(d)
-            }
-        })
-        .collect()
 }
 
 /// Une dépendance relevée : ce qui l'a trouvée (programme ou chemin), sinon rien.
@@ -670,9 +679,7 @@ pub fn check() -> Vec<Status> {
     let programme = |n: &str| {
         crate::launch::executable(n)
             || compositeur == Compositeur::Kinesis
-                && Path::new(crate::compositeur::DOSSIER_KINESIS)
-                    .join(n)
-                    .exists()
+                && crate::compositeur::programme_kinesis(n).is_some()
     };
     deps(compositeur)
         .into_iter()
@@ -871,9 +878,12 @@ mod tests {
         let hyprland: Vec<&str> = deps(Compositeur::Hyprland).iter().map(|d| d.name).collect();
         let avant: Vec<&str> = DEPS.iter().map(|d| d.name).collect();
         assert_eq!(hyprland, avant);
-        // Sur Kinesis, chaque dépendance d'Hyprland cède sa place à la sienne.
+        // Sur Kinesis, celles d'Hyprland cèdent la place aux siennes.
         let kinesis = deps(Compositeur::Kinesis);
-        assert_eq!(kinesis.len(), DEPS.len());
+        assert_eq!(
+            kinesis.len(),
+            DEPS.len() - HYPRLAND_SEUL.len() + KINESIS.len()
+        );
         for d in &kinesis {
             assert!(
                 !["hyprland", "xdg-desktop-portal-hyprland"].contains(&d.package),
@@ -883,7 +893,7 @@ mod tests {
         }
         let essentielles: Vec<_> = kinesis.iter().filter(|d| d.essential).collect();
         assert_eq!(essentielles.len(), 1);
-        assert_eq!(essentielles[0].package, "kinesis");
+        assert_eq!(essentielles[0].package, "kinesis_desktop");
     }
 
     // --- La table des dépendances (MLG-442) -----------------------------------
@@ -892,7 +902,7 @@ mod tests {
     // d'installation et de mise à jour ; doctor et les paquets la suivent.
 
     /// Une ligne de la table : nom, rôle, sonde, paquets (arch, deb, rpm,
-    /// suse), fonction en français et en anglais.
+    /// suse), fonction en français et en anglais, bureau.
     struct Ligne {
         nom: &'static str,
         rôle: &'static str,
@@ -903,6 +913,7 @@ mod tests {
         suse: &'static str,
         fonction: &'static str,
         function: &'static str,
+        bureau: &'static str,
     }
 
     const TABLE: &str = include_str!("../packaging/dependances.tsv");
@@ -915,7 +926,7 @@ mod tests {
             .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
             .map(|l| {
                 let c: Vec<&str> = l.split('\t').collect();
-                assert_eq!(c.len(), 9, "ligne de 9 colonnes attendue : {l:?}");
+                assert_eq!(c.len(), 10, "ligne de 10 colonnes attendue : {l:?}");
                 assert!(
                     c.iter().all(|x| !x.is_empty() && x.trim() == *x),
                     "colonne vide ou bordée d'espaces : {l:?}"
@@ -930,6 +941,7 @@ mod tests {
                     suse: c[6],
                     fonction: c[7],
                     function: c[8],
+                    bureau: c[9],
                 }
             })
             .collect()
@@ -954,7 +966,7 @@ mod tests {
         noms.dedup();
         assert_eq!(noms.len(), n, "noms en double dans la table");
         // `hyprctl` de Kinesis vient avec lui, d'aucune distribution.
-        let siennes = KINESIS.iter().filter(|d| d.package != "kinesis");
+        let siennes = KINESIS.iter().filter(|d| d.name != "hyprctl");
         for dep in DEPS.iter().chain(siennes) {
             let l = t
                 .iter()
@@ -971,6 +983,17 @@ mod tests {
             assert_eq!(l.sonde, sonde_écrite(&dep.probe), "{} : sonde", dep.name);
             assert_eq!(l.arch, dep.package, "{} : paquet Arch", dep.name);
             assert_eq!(l.fonction, dep.feature, "{} : fonction", dep.name);
+        }
+        // La colonne « bureau » suit [`HYPRLAND_SEUL`] et [`KINESIS`].
+        for l in &t {
+            let voulu = if HYPRLAND_SEUL.contains(&l.nom) {
+                "hyprdesk"
+            } else if KINESIS.iter().any(|d| d.name == l.nom) {
+                "kinesis_desktop"
+            } else {
+                "tous"
+            };
+            assert_eq!(l.bureau, voulu, "{} : bureau", l.nom);
         }
         for l in &t {
             assert!(
@@ -1062,11 +1085,15 @@ mod tests {
             .any(|a| l.fonction.starts_with(a))
     }
 
-    /// Les paquets d'une colonne de la table, hors de ceux toujours là et de
-    /// ceux des applications autonomes.
-    fn paquets(col: impl Fn(&Ligne) -> &'static str) -> std::collections::BTreeSet<String> {
+    /// Les paquets d'une colonne de la table pour ce bureau, hors de ceux
+    /// toujours là et de ceux des applications autonomes.
+    fn paquets(
+        bureau: &str,
+        col: impl Fn(&Ligne) -> &'static str,
+    ) -> std::collections::BTreeSet<String> {
         table()
             .iter()
+            .filter(|l| l.bureau == "tous" || l.bureau == bureau)
             .filter(|l| !d_une_application(l))
             .map(col)
             .filter(|p| !TOUJOURS_LÀ.contains(p))
@@ -1208,12 +1235,12 @@ mod tests {
         let pkgbuild = include_str!("../packaging/arch/PKGBUILD");
         let srcinfo = include_str!("../packaging/arch/.SRCINFO");
         let nfpm = include_str!("../packaging/nfpm.yaml.in");
-        let arch = paquets(|l| l.arch);
-        let deb = paquets(|l| l.deb);
-        let rpm = paquets(|l| l.rpm);
+        let arch = paquets("hyprdesk", |l| l.arch);
+        let deb = paquets("hyprdesk", |l| l.deb);
+        let rpm = paquets("hyprdesk", |l| l.rpm);
         // Une colonne openSUSE lisible : rien d'autre à comparer (le rpm de
         // nfpm porte les noms de Fedora).
-        assert!(!paquets(|l| l.suse).is_empty());
+        assert!(!paquets("hyprdesk", |l| l.suse).is_empty());
 
         let opt = tableau_pkgbuild(pkgbuild, "optdepends");
         concorde(
@@ -1250,6 +1277,53 @@ mod tests {
                 &proposés,
             );
         }
+    }
+
+    /// Le paquet kinesis_desktop (MLG-793) : ses dépendances sont celles de
+    /// hyprdesk sans celles d'Hyprland, plus les siennes. Les listes viennent
+    /// de `surcharges.sh`, que lance scripts/package.sh.
+    #[test]
+    fn kinesis_desktop_ne_depend_pas_d_hyprland() {
+        let o = std::process::Command::new("bash")
+            .arg("packaging/kinesis_desktop/surcharges.sh")
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let texte = String::from_utf8(o.stdout).unwrap();
+        for (format, colonne) in [
+            ("archlinux", paquets("kinesis_desktop", |l| l.arch)),
+            ("deb", paquets("kinesis_desktop", |l| l.deb)),
+            ("rpm", paquets("kinesis_desktop", |l| l.rpm)),
+        ] {
+            let requis = noms(&liste_nfpm(&texte, format, "depends"));
+            let mut proposés = noms(&liste_nfpm(&texte, format, "recommends"));
+            proposés.extend(noms(&liste_nfpm(&texte, format, "suggests")));
+            concorde(
+                &format!("kinesis_desktop {format}"),
+                &colonne,
+                &requis,
+                &proposés,
+            );
+            for p in ["hyprland", "xdg-desktop-portal-hyprland", "hyprsunset"] {
+                assert!(
+                    !requis.contains(p) && !proposés.contains(p),
+                    "{format} : {p}"
+                );
+            }
+            assert!(proposés.contains("xdg-desktop-portal-wlr"), "{format}");
+            // Tout ce que hyprdesk requiert, sauf Hyprland ; et logind, que
+            // hyprdesk recommande et dont Kinesis reçoit l'écran.
+            let nfpm = include_str!("../packaging/nfpm.yaml.in");
+            let mut siens = noms(&liste_nfpm(nfpm, format, "depends"));
+            siens.remove("hyprland");
+            if format == "deb" {
+                let recommandés = noms(&liste_nfpm(nfpm, format, "recommends"));
+                siens.extend(recommandés.into_iter().filter(|p| p.contains("logind")));
+            }
+            assert_eq!(requis, siens, "{format} : depends");
+        }
+        assert!(!texte.contains("Hyprland"), "{texte}");
     }
 
     /// MLG-645 : les programmes des widgets Réseau, Bluetooth et énergie, que

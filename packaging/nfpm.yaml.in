@@ -256,7 +256,6 @@ overrides:
       - rfkill
       - flatpak
       - xdg-desktop-portal-hyprland
-      - xdg-desktop-portal-wlr
       - xdg-desktop-portal-gtk
       - xdg-desktop-portal
       - hyprshot
@@ -348,7 +347,6 @@ overrides:
       - util-linux
       - flatpak
       - xdg-desktop-portal-hyprland
-      - xdg-desktop-portal-wlr
       - xdg-desktop-portal-gtk
       - xdg-desktop-portal
       - hyprshot
@@ -448,7 +446,6 @@ overrides:
       - "pacman-contrib: paquets à mettre à jour (checkupdates)"
       - "flatpak: mises à jour des applications Flatpak"
       - "xdg-desktop-portal-hyprland: partage d'écran"
-      - "xdg-desktop-portal-wlr: partage d'écran sur Kinesis"
       - "xdg-desktop-portal: frontend du portail, un dialogue de fichiers pour toutes les applications"
       - "xdg-desktop-portal-gtk: sélecteur de fichiers ; apparence, accessibilité et verrous caméra et micro des applications (portails Settings, Lockdown)"
       - "cups: impression depuis les applications (portail Print : files, formats, envoi) ; Réglages → Imprimantes et scanners, serveur d'impression (cupsd)"

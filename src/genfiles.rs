@@ -578,7 +578,7 @@ pub fn changes_with(
             content: Some(with_inputs_block(&cur, &inputs_block(cfg))),
         });
     }
-    let hyprland = d.join("hyprland.lua");
+    let hyprland = d.join(crate::compositeur::fichier());
     let disk = std::fs::read_to_string(&hyprland).ok();
     if let Some(src) = hyprland_src.or_else(|| disk.clone()) {
         let mut s = src.clone();

@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
 # Paquets de hyprdesk : .deb (Debian, Ubuntu), .rpm (Fedora, openSUSE) et
-# .pkg.tar.zst (Arch Linux), dans dist/ ; le bureau (hyprdesk), et un par
-# application autonome (packaging/applications.tsv).
+# .pkg.tar.zst (Arch Linux), dans dist/ ; le bureau (hyprdesk, sur Hyprland),
+# un par application autonome (packaging/applications.tsv), et avec --kinesis
+# le bureau de Kinesis (kinesis_desktop, packaging/kinesis_desktop/).
 #
 #   scripts/package.sh                 les trois
 #   scripts/package.sh deb rpm         seulement ceux-là
 #   scripts/package.sh --release 2     itération du paquet (défaut : 1)
 #   scripts/package.sh --no-build      réutilise target/dist/hyprdesk (profil dist : LTO complet)
 #   scripts/package.sh --conteneur     compile dans un conteneur Debian 13 (paquets publiés)
+#   scripts/package.sh --kinesis <dossier>   aussi kinesis_desktop, avec le
+#                                      Kinesis de ces sources (dépôt privé)
+#   scripts/package.sh --bureaux       les bureaux seuls, sans les applications
+#   CARGO_BUILD_JOBS=4 CONTENEUR_OPTIONS="--memory 12g" scripts/package.sh --conteneur
+#                                      ménage la machine (le LTO complet est lourd)
 #   MAINTAINER="Nom <mail>" scripts/package.sh   (défaut : Jacques HULLU)
 #
 # Un seul outil, nfpm, produit les trois formats depuis packaging/nfpm.yaml.in :
@@ -32,6 +38,8 @@ FORMATS=()
 RELEASE=1
 BUILD=1
 CONTENEUR=0
+KINESIS=""
+APPLICATIONS=1
 while [ $# -gt 0 ]; do
     case "$1" in
         deb|rpm) FORMATS+=("$1") ;;
@@ -39,8 +47,13 @@ while [ $# -gt 0 ]; do
         --release) RELEASE="${2:?--release attend un nombre}"; shift ;;
         --no-build) BUILD=0 ;;
         --conteneur) CONTENEUR=1 ;;
+        --bureaux) APPLICATIONS=0 ;;
+        --kinesis)
+            KINESIS="$(cd "${2:?--kinesis attend le dossier des sources}" && pwd)"
+            [ -f "$KINESIS/crates/kinesis/Cargo.toml" ] || { echo "--kinesis : $KINESIS n'a pas les sources de Kinesis" >&2; exit 2; }
+            shift ;;
         -h|--help) sed -n '2,/^set /p' "$0" | grep '^#' | sed 's/^# \{0,1\}//'; exit 0 ;;
-        *) echo "argument inconnu : $1 (deb, rpm, arch, --release N, --no-build, --conteneur)" >&2; exit 2 ;;
+        *) echo "argument inconnu : $1 (deb, rpm, arch, --release N, --no-build, --conteneur, --kinesis <dossier>, --bureaux)" >&2; exit 2 ;;
     esac
     shift
 done
@@ -61,16 +74,26 @@ if [ "$CONTENEUR" = 1 ]; then
     export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}/debian13"
     mkdir -p "$CARGO_TARGET_DIR"
 fi
+# Ce que cargo compile : tout, ou les seuls programmes des bureaux.
+CIBLES=()
+[ "$APPLICATIONS" = 1 ] || CIBLES=(-p hyprdesk -p hyprdesk-index -p hyprdesk-screensaver -p hyprdesk-helper)
 if [ "$BUILD" = 1 ] && [ "$CONTENEUR" = 1 ]; then
     echo "== build release (Debian 13, glibc $GLIBC_MAX)"
-    docker run --rm -v "$PWD:/src:ro" -v "$CARGO_TARGET_DIR:/cible" -w /src \
+    # shellcheck disable=SC2086 # plusieurs options possibles
+    docker run --rm ${CONTENEUR_OPTIONS:-} -v "$PWD:/src:ro" -v "$CARGO_TARGET_DIR:/cible" -w /src \
+        -e CARGO_BUILD_JOBS -e CARGO_PROFILE_DIST_LTO -e CARGO_PROFILE_DIST_CODEGEN_UNITS -e APPLICATIONS="$APPLICATIONS" \
+        ${KINESIS:+-v "$KINESIS:/kinesis:ro"} -e AVEC_KINESIS="${KINESIS:+1}" \
         -e CARGO_TARGET_DIR=/cible -e PROPRIO="$(id -u):$(id -g)" "$BUILD_IMAGE" bash -euc '
             apt-get -qq update
             apt-get -y -qq install --no-install-recommends pkg-config libpam0g-dev \
                 libwayland-dev libxkbcommon-dev libegl-dev libfontconfig-dev libssl-dev >/dev/null
             trap "chown -R $PROPRIO /cible" EXIT
-            cargo build --profile dist --locked
-            cargo build --profile dist --locked -p hyprdesk-note -p hyprdesk-calc -p hyprdesk-disk'
+            cargo build --profile dist --locked "$@"
+            [ "$APPLICATIONS" = 0 ] || cargo build --profile dist --locked -p hyprdesk-note -p hyprdesk-calc -p hyprdesk-disk
+            [ -z "$AVEC_KINESIS" ] || {
+                cd /kinesis
+                CARGO_TARGET_DIR=/cible/kinesis cargo build --release --locked -p kinesis -p hyprctl
+            }' construire "${CIBLES[@]}"
 elif [ "$BUILD" = 1 ]; then
     # Prérequis manquants (paquets, Rust assez récente) : installés d'abord.
     # HYPRDESK_ROOT est lu par deps.sh, sourcé juste après.
@@ -80,8 +103,15 @@ elif [ "$BUILD" = 1 ]; then
     source scripts/deps.sh
     hyprdesk_deps
     echo "== build release"
-    cargo build --profile dist --locked
-    cargo build --profile dist --locked -p hyprdesk-note -p hyprdesk-calc -p hyprdesk-disk
+    cargo build --profile dist --locked "${CIBLES[@]}"
+    [ "$APPLICATIONS" = 0 ] || cargo build --profile dist --locked -p hyprdesk-note -p hyprdesk-calc -p hyprdesk-disk
+    if [ -n "$KINESIS" ]; then
+        echo "== build de Kinesis"
+        # Cible à part, depuis son dossier (son .cargo/config.toml) : rien
+        # n'est écrit chez lui.
+        cible="$(realpath -m "${CARGO_TARGET_DIR:-target}")/kinesis"
+        (cd "$KINESIS" && CARGO_TARGET_DIR="$cible" cargo build --release --locked -p kinesis -p hyprctl)
+    fi
 fi
 BIN="${CARGO_TARGET_DIR:-target}/dist/hyprdesk"
 [ -x "$BIN" ] || { echo "$BIN absent : lancer sans --no-build" >&2; exit 1; }
@@ -239,7 +269,36 @@ while IFS=$'\t' read -r nom binaire libelle _ requiert; do
     remplir MAINTAINER "$MAINTAINER"
     printf '%s\n' "$TEXTE" > "$DIST/nfpm-$nom.yaml"
     CONFIGS+=("$DIST/nfpm-$nom.yaml")
-done < <(grep -v '^#' packaging/applications.tsv)
+done < <([ "$APPLICATIONS" = 0 ] || grep -v '^#' packaging/applications.tsv)
+
+# kinesis_desktop (MLG-793) : le même bureau sur Kinesis, avec Kinesis. Un
+# gabarit par format : Debian n'accepte pas de « _ » dans un nom de paquet.
+if [ -n "$KINESIS" ]; then
+    SOI="$STAGE/kinesis_desktop"
+    PROGRAMMES="${CARGO_TARGET_DIR:-target}/kinesis/release"
+    bash packaging/kinesis_desktop/install.sh --racine "$SOI" --bureau "$(dirname "$BIN")" \
+        --kinesis "$PROGRAMMES" --credits "$KINESIS/CREDITS.md"
+    SA_GLIBC="$({ echo "$GLIBC"; for b in kinesis hyprctl; do glibc_requise "$PROGRAMMES/$b"; done; } | sort -uV | tail -1)"
+    if [ "$CONTENEUR" = 1 ] && [ "$(printf '%s\n' "$SA_GLIBC" "$GLIBC_MAX" | sort -V | tail -1)" != "$GLIBC_MAX" ]; then
+        echo "kinesis_desktop : glibc $SA_GLIBC requise, $GLIBC_MAX au plus attendue" >&2
+        exit 1
+    fi
+    for f in "${FORMATS[@]}"; do
+        TEXTE="$(cat packaging/kinesis_desktop/nfpm.yaml.in)"
+        nom=kinesis_desktop
+        [ "$f" != deb ] || nom=kinesis-desktop
+        remplir NOM "$nom"
+        remplir CONTENU "$(contenu "$SOI")"
+        remplir SURCHARGES "$(bash packaging/kinesis_desktop/surcharges.sh)"
+        remplir VERSION "$VERSION"
+        remplir RELEASE "$RELEASE"
+        remplir ARCH "$ARCH"
+        remplir GLIBC "$SA_GLIBC"
+        remplir MAINTAINER "$MAINTAINER"
+        printf '%s\n' "$TEXTE" > "$DIST/nfpm-kinesis_desktop.$f.yaml"
+        CONFIGS+=("$DIST/nfpm-kinesis_desktop.$f.yaml")
+    done
+fi
 
 for c in "${CONFIGS[@]}"; do
     if grep -q '@[A-Z_]\+@' < <(grep -v '^\s*#' "$c"); then
@@ -262,6 +321,7 @@ nfpm_run() {
 echo "== hyprdesk $VERSION-$RELEASE ($ARCH, glibc >= $GLIBC)"
 for f in "${FORMATS[@]}"; do
     for c in "${CONFIGS[@]}"; do
+        case "$c" in *kinesis_desktop."$f".yaml) ;; *kinesis_desktop.*) continue ;; esac
         nfpm_run package --config "$c" --packager "$f" --target "$DIST/"
     done
 done

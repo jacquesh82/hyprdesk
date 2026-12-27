@@ -98,7 +98,7 @@ pub enum Msg {
 /// Valeur lisible d'un profil pour une option (`None` : hyprland.lua).
 fn shown(path: &str, v: Option<&OptValue>) -> String {
     match v {
-        None => "hyprland.lua".into(),
+        None => crate::compositeur::fichier().into(),
         Some(OptValue::Bool(b)) => crate::i18n::tr(if *b { "oui" } else { "non" }).into(),
         Some(OptValue::Num(n)) => match crate::fx::opt(path).map(|o| &o.kind) {
             Some(Kind::IntChoice(list)) => list

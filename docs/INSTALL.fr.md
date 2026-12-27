@@ -39,6 +39,31 @@ recettes installent la même release : **Gentoo**, sous OpenRC ou systemd
 [`packaging/arch/PKGBUILD`](../packaging/arch/PKGBUILD) construit le tag de
 la release par `makepkg -si`. hyprdesk n'est pas encore sur l'AUR.
 
+## Deux bureaux, deux paquets
+
+Le même code donne deux bureaux, chacun son compositeur et son paquet :
+
+| | `hyprdesk` | `kinesis_desktop` |
+| --- | --- | --- |
+| Compositeur | Hyprland, demandé à la distribution | Kinesis, dans le paquet |
+| Session | « hyprdesk » | « kinesis_desktop » |
+| Programmes | `/usr/bin` | `/usr/lib/kinesis_desktop`, commande `kinesis_desktop` |
+| Partage d'écran | `xdg-desktop-portal-hyprland` | `xdg-desktop-portal-wlr` |
+| Applications X11 | par le paquet d'Hyprland | `xwayland`, conseillé |
+| Éclairage nocturne | `hyprsunset` | pas encore |
+
+Aucun fichier n'est commun : les deux s'installent côte à côte, et l'écran de
+connexion propose les deux sessions. Sur Debian et Ubuntu, où un nom de paquet
+n'accepte pas de `_`, le second s'appelle `kinesis-desktop`.
+
+`kinesis_desktop` n'est pas publié avec les releases : Kinesis a son propre
+dépôt, [mindlog.kinesis](https://github.com/lelabnet-creator/mindlog.kinesis),
+encore privé. `scripts/package.sh --kinesis <dossier de Kinesis>` construit le
+paquet (`--conteneur` pour qu'il serve aussi à Debian 13 et Fedora 43 ;
+`--bureaux` laisse de côté les applications). L'installateur de Kinesis (`session/installer.sh`) pose lui aussi
+`kinesis-portals.conf` : retirez ce qu'il a posé avant d'installer le paquet
+(`sudo session/installer.sh --retirer`).
+
 ## Ce qui est posé
 
 Le paquet pose ses binaires dans `/usr/bin`, une

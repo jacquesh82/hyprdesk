@@ -38,7 +38,7 @@ pub fn lua_path(config_path: &Path) -> PathBuf {
 
 /// `hyprland.lua`, à côté de `hyprdesk.lua`.
 pub fn hyprland_path(config_path: &Path) -> PathBuf {
-    dir(config_path).join("hyprland.lua")
+    dir(config_path).join(crate::compositeur::fichier())
 }
 
 fn dir(config_path: &Path) -> &Path {

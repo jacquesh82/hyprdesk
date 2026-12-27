@@ -148,7 +148,10 @@ pub struct Outcome {
 /// tout déverrouillage, mot de passe juste compris.
 pub fn service() -> &'static str {
     let read = |s: &str| std::fs::read_to_string(std::path::Path::new("/etc/pam.d").join(s));
-    if std::path::Path::new("/etc/pam.d/hyprdesk-lock").is_file() {
+    let pose = |s: &str| std::path::Path::new("/etc/pam.d").join(s).is_file();
+    if hyprdesk_i18n::bureau::paquet_kinesis() && pose("kinesis_desktop-lock") {
+        "kinesis_desktop-lock"
+    } else if pose("hyprdesk-lock") {
         "hyprdesk-lock"
     } else if read("hyprlock").is_ok_and(|t| declares_account(&t)) {
         "hyprlock"
