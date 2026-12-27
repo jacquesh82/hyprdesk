@@ -94,6 +94,13 @@ sha256sum -c --ignore-missing SHA256SUMS
 signature when `cosign` is installed; set `HYPRDESK_REQUIRE_SIGNATURE=1` to
 make it mandatory).
 
+Updates that hyprdesk installs on its own (`self_update = "install"`, off by
+default) always require the signature. `scripts/update.sh --release X.Y.Z`
+first checks that the release was signed by this repository's `ci.yml` **for
+the commit of its tag** (`--certificate-github-workflow-sha`), then moves the
+clone to that commit, and only then runs its scripts. Without `cosign`,
+nothing is installed: hyprdesk only announces the version.
+
 ## Trust model
 
 What hyprdesk assumes, and what it does not protect against:
@@ -103,9 +110,12 @@ What hyprdesk assumes, and what it does not protect against:
   never runs code you did not accept:
   - an archive (`hyprdesk import`, the **Sharing** package, a theme) is
     checked without running its Lua, read in a sandbox (no files, no
-    commands), and its `hyprdesk.lua` and plugins are only installed after an
-    explicit consent (`--trust-code`); a theme alone carries no code; AI
-    services declared by an archive are ignored;
+    commands), and its `hyprdesk.lua`, settings, plugins, Hyprland
+    configuration and files other than images are only installed after an
+    explicit consent (`--trust-code`); a theme alone carries no code and no
+    command: the paths and the reload command of application themes stay
+    those of your machine, and only images are copied; AI services declared
+    by an archive are ignored;
   - a third-party plugin goes into quarantine first and is installed only
     after its review card (source, commit, SHA-256, start of the code) has
     been accepted; git sources must be `https://` or ssh.

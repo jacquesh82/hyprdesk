@@ -10,7 +10,9 @@
 #
 # Les paquets sont comparés au SHA256SUMS de la release avant d'être repris.
 # Depuis la 0.5.2 : le bureau et un paquet par application
-# (packaging/applications.tsv, MLG-700).
+# (packaging/applications.tsv, MLG-700). Une application arrivée depuis la
+# dernière release est ajoutée aux deux recettes, après celle qui la précède
+# dans la table.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -72,18 +74,31 @@ for a in "${PAQUETS[@]}"; do
     manifest+="DIST $f $(stat -c %s "$TMP/$f") BLAKE2B $(b2sum "$TMP/$f" | cut -d' ' -f1) SHA512 $(sha512sum "$TMP/$f" | cut -d' ' -f1)"$'\n'
 done
 
+# Les deux recettes sont préparées à part : rien n'est écrit si l'une échoue.
 ancienne="$(ebuild_version)"
-[[ "$ancienne" == "$V" ]] \
-    || mv "$GENTOO/hyprdesk-bin-$ancienne.ebuild" "$GENTOO/hyprdesk-bin-$V.ebuild"
-printf '%s' "$manifest" > "$GENTOO/Manifest"
-
+cp "$GENTOO/hyprdesk-bin-$ancienne.ebuild" "$TMP/ebuild"
 cp "$NIX" "$TMP/package.nix"
 sed -i "s/^  version = \".*\";$/  version = \"$V\";/" "$TMP/package.nix"
+avant=""
 for a in "${PAQUETS[@]}"; do
-    grep -q "^    $a = " "$TMP/package.nix" \
-        || { echo "$NIX : pas d'empreinte pour $a" >&2; exit 1; }
+    if ! grep -q "^    $a = " "$TMP/package.nix"; then
+        sed -i -e "/^    $avant = /a\\    $a = \"\";" -e "/^    \"$avant\"$/a\\    \"$a\"" "$TMP/package.nix"
+    fi
+    if ! grep -qF "/$a-\${PV}-1-" "$TMP/ebuild" && [[ "$a" != hyprdesk ]]; then
+        sed -i "/\/$avant-\${PV}-1-/{p;s|/$avant-|/$a-|}" "$TMP/ebuild"
+    fi
     sed -i "s|^\(    $a = \).*;$|\1\"${sri[$a]}\";|" "$TMP/package.nix"
+    if [[ "$a" != hyprdesk ]]; then
+        { grep -q "^    $a = \"sha256-" "$TMP/package.nix" && grep -qx "    \"$a\"" "$TMP/package.nix" \
+            && grep -qF "/$a-\${PV}-1-" "$TMP/ebuild"; } \
+            || { echo "recettes : $a n'a pas pu être ajouté" >&2; exit 1; }
+    fi
+    avant="$a"
 done
+[[ "$ancienne" == "$V" ]] \
+    || mv "$GENTOO/hyprdesk-bin-$ancienne.ebuild" "$GENTOO/hyprdesk-bin-$V.ebuild"
+cat "$TMP/ebuild" > "$GENTOO/hyprdesk-bin-$V.ebuild"
+printf '%s' "$manifest" > "$GENTOO/Manifest"
 cat "$TMP/package.nix" > "$NIX"
 
 bash "$0" --verifier

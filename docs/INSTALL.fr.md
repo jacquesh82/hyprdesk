@@ -35,7 +35,8 @@ recettes installent la même release : **Gentoo**, sous OpenRC ou systemd
 ([`packaging/gentoo`](../packaging/gentoo)), et **NixOS** unstable
 ([`packaging/nix`](../packaging/nix)). Chaque release porte aussi
 `SHA256SUMS`, sa signature Sigstore et une nomenclature CycloneDX
-(`hyprdesk.cdx.json`) ; l'installateur vérifie la signature. Sur Arch,
+(`hyprdesk.cdx.json`) ; l'installateur vérifie toujours l'empreinte, et la
+signature quand `cosign` est installé. Sur Arch,
 [`packaging/arch/PKGBUILD`](../packaging/arch/PKGBUILD) construit le tag de
 la release par `makepkg -si`. hyprdesk n'est pas encore sur l'AUR.
 

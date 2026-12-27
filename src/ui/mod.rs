@@ -1979,8 +1979,8 @@ impl App {
     fn sync_hyprbars(&mut self) -> Task<Msg> {
         // Aperçu et tests : lancés depuis une session Hyprland, ils y
         // chargeraient le plugin, que le démon n'attend pas et laisserait.
-        // Kinesis n'a pas de greffon : rien à compiler ni à charger.
-        if self.preview || crate::compositeur::kinesis() {
+        // Sans greffon, rien à compiler ni à charger.
+        if self.preview || !crate::compositeur::actuel().greffons() {
             return Task::none();
         }
         let bars = crate::window_profile::prefs(&self.cfg).bars;
@@ -6843,6 +6843,14 @@ impl App {
                     && key == keyboard::Key::Named(keyboard::key::Named::Escape)
                 {
                     return self.wizard_update(wizard::WMsg::Finish);
+                }
+                // Tab la parcourt ; Entrée et Espace vont à ses commandes.
+                if self.wizard.as_ref().is_some_and(|w| w.win == id) {
+                    return if key == keyboard::Key::Named(keyboard::key::Named::Tab) {
+                        self.wizard_tab(self.mods.shift(), self.mods.control())
+                    } else {
+                        Task::none()
+                    };
                 }
                 // Carte myMFA : Échap l'annule ; Entrée referme « Coffre prêt » ; Tab
                 // passe du mot de passe à sa confirmation et retour.

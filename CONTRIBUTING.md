@@ -34,8 +34,8 @@ It runs, in order:
 2. `cargo clippy --locked --all-targets -- -D warnings`
 3. `cargo test --locked`
 4. `cargo build --locked`
-5. If `dbus-run-session` is available, two tests that need a session bus
-   (tray watcher, notification server) under an isolated D-Bus. Set
+5. If `dbus-run-session` is available, the tests that need a bus (tray,
+   notifications, portals…), each under its own isolated D-Bus. Set
    `HYPRDESK_SKIP_DBUS=1` to skip them when the tool is missing.
 
 `bash scripts/verify.sh --visual` adds a screenshot of every view at three
@@ -44,6 +44,29 @@ your session, `cargo run --locked -- preview` runs the real views on demo
 data: no IPC, no persistence, no launches.
 
 The CI runs `bash scripts/verify.sh` on every push and pull request.
+
+## Two desktops, one code
+
+The repository builds two packages from the same code: `hyprdesk`, the desktop
+on Hyprland, and `kinesis_desktop`, the desktop on Kinesis, which contains
+nothing from Hyprland. Both compositors speak the same language (`hyprctl`,
+events, the `hl.*` Lua API), so most of the code should not know which one is
+running. What differs lives in one crate,
+[`crates/hyprdesk-compositeur`](crates/hyprdesk-compositeur/src/lib.rs):
+
+- `bureau`: the name, configuration folder and paths of each desktop;
+- `session`: the running session, its folder and its sockets;
+- `hyprctl`: the program that talks to the compositor (never
+  `Command::new("hyprctl")` elsewhere);
+- `Compositeur`: what one has and the other does not (`greffons()`,
+  `partage_par_xdph()`…). A new difference is a new method there, named after
+  what it allows, not an `if kinesis()` where you noticed it.
+
+The `la_frontiere_tient` test in [src/compositeur.rs](src/compositeur.rs) fails
+on a direct call made anywhere else. Package dependencies follow the same rule:
+the last column of `packaging/dependances.tsv` says which desktop needs a line,
+and `packaging/kinesis_desktop/surcharges.sh` derives the second package from
+the first.
 
 ## Commit messages
 

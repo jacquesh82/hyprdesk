@@ -1837,6 +1837,7 @@ dependencies = [
  "flate2",
  "freedesktop-icons",
  "hyprdesk-auth",
+ "hyprdesk-compositeur",
  "hyprdesk-disk",
  "hyprdesk-dnd",
  "hyprdesk-files",
@@ -1894,6 +1895,7 @@ name = "hyprdesk-auth"
 version = "0.5.2"
 dependencies = [
  "futures",
+ "hyprdesk-compositeur",
  "hyprdesk-i18n",
  "libc",
  "tokio",
@@ -1905,6 +1907,7 @@ dependencies = [
 name = "hyprdesk-calc"
 version = "0.1.0"
 dependencies = [
+ "hyprdesk-compositeur",
  "hyprdesk-theme-client",
  "iced",
  "serde",
@@ -1913,9 +1916,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hyprdesk-compositeur"
+version = "0.5.2"
+
+[[package]]
 name = "hyprdesk-disk"
 version = "0.1.0"
 dependencies = [
+ "hyprdesk-compositeur",
  "hyprdesk-i18n",
  "hyprdesk-partitions",
  "hyprdesk-preview",
@@ -1953,6 +1961,7 @@ name = "hyprdesk-files"
 version = "0.1.0"
 dependencies = [
  "freedesktop-icons",
+ "hyprdesk-compositeur",
  "hyprdesk-theme-client",
  "serde",
  "serde_json",
@@ -1963,6 +1972,7 @@ dependencies = [
 name = "hyprdesk-helper"
 version = "0.1.0"
 dependencies = [
+ "hyprdesk-compositeur",
  "hyprdesk-hote",
  "hyprdesk-i18n",
  "libc",
@@ -1980,6 +1990,7 @@ name = "hyprdesk-i18n"
 version = "0.5.2"
 dependencies = [
  "chrono",
+ "hyprdesk-compositeur",
  "toml 1.2.1+spec-1.1.0",
  "tracing",
 ]
@@ -1990,6 +2001,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "flate2",
+ "hyprdesk-compositeur",
  "hyprdesk-i18n",
  "hyprdesk-preview",
  "hyprpanel-core",
@@ -2027,6 +2039,7 @@ dependencies = [
 name = "hyprdesk-note"
 version = "0.1.0"
 dependencies = [
+ "hyprdesk-compositeur",
  "hyprdesk-dnd",
  "hyprdesk-files",
  "hyprdesk-selection",
@@ -2061,6 +2074,7 @@ dependencies = [
 name = "hyprdesk-perfmon"
 version = "0.1.0"
 dependencies = [
+ "hyprdesk-compositeur",
  "hyprdesk-theme-client",
  "iced",
  "libc",
@@ -2088,6 +2102,7 @@ name = "hyprdesk-scout"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "hyprdesk-compositeur",
  "hyprdesk-dnd",
  "hyprdesk-files",
  "hyprdesk-keyring",
@@ -2139,6 +2154,7 @@ name = "hyprdesk-store"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "hyprdesk-compositeur",
  "hyprdesk-theme-client",
  "iced",
  "libc",
@@ -2157,6 +2173,7 @@ version = "0.2.0"
 dependencies = [
  "base64",
  "chrono",
+ "hyprdesk-compositeur",
  "hyprdesk-dnd",
  "hyprdesk-i18n",
  "hyprdesk-keyring",

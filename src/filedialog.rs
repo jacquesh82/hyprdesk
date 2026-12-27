@@ -105,7 +105,7 @@ org.freedesktop.impl.portal.RemoteDesktop=hyprdesk;gtk
 /// d'écran va droit au portail wlr. Base quand le fichier système manque.
 /// Celles du paquet kinesis_desktop nomment son implémentation à lui.
 fn porte_kinesis() -> &'static str {
-    if hyprdesk_i18n::bureau::paquet_kinesis() {
+    if hyprdesk_compositeur::bureau::paquet_kinesis() {
         include_str!("../assets/kinesis_desktop/kinesis-portals.conf")
     } else {
         include_str!("../assets/kinesis-portals.conf")
@@ -147,7 +147,7 @@ impl Backend {
         match self {
             Backend::Gtk => "GTK",
             Backend::Gnome => "GNOME",
-            Backend::Hyprdesk => hyprdesk_i18n::bureau::bureau().nom(),
+            Backend::Hyprdesk => hyprdesk_compositeur::bureau::bureau().nom(),
         }
     }
 
@@ -156,7 +156,7 @@ impl Backend {
         match self {
             Backend::Gtk => "xdg-desktop-portal-gtk",
             Backend::Gnome => "xdg-desktop-portal-gnome",
-            Backend::Hyprdesk => hyprdesk_i18n::bureau::bureau().nom(),
+            Backend::Hyprdesk => hyprdesk_compositeur::bureau::bureau().nom(),
         }
     }
 
@@ -165,7 +165,9 @@ impl Backend {
     /// la déclare), les autres sont seules.
     pub fn conf_value(self) -> &'static str {
         match self {
-            Backend::Hyprdesk if hyprdesk_i18n::bureau::paquet_kinesis() => "kinesis_desktop;gtk",
+            Backend::Hyprdesk if hyprdesk_compositeur::bureau::paquet_kinesis() => {
+                "kinesis_desktop;gtk"
+            }
             Backend::Hyprdesk => "hyprdesk;gtk",
             b => b.id(),
         }

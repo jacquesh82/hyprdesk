@@ -317,6 +317,13 @@ pub const DEPS: &[Dep] = &[
         essential: false,
     },
     Dep {
+        name: "cosign",
+        probe: Probe::Program(&["cosign"]),
+        package: "cosign",
+        feature: "Mise à jour de hyprdesk : signature des releases (obligatoire pour l'installation automatique)",
+        essential: false,
+    },
+    Dep {
         name: "pdftoppm",
         probe: Probe::Program(&["pdftoppm"]),
         package: "poppler",

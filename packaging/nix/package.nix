@@ -13,7 +13,7 @@
   pam,
   vulkan-loader,
   wayland,
-  # Les six applications, un paquet chacune depuis la 0.5.2 (MLG-700).
+  # Les applications, un paquet chacune depuis la 0.5.2 (MLG-700).
   withApps ? true,
 }:
 

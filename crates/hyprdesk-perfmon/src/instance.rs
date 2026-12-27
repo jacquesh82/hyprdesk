@@ -124,17 +124,9 @@ fn transmettre(socket: &std::path::Path, d: &Demande) -> std::io::Result<()> {
     }
 }
 
-/// Focus à la fenêtre existante (Hyprland, configuration Lua).
+/// Focus à la fenêtre existante.
 fn lever_la_fenetre() {
-    let _ = std::process::Command::new("hyprctl")
-        .arg("dispatch")
-        .arg(format!(
-            "hl.dsp.focus({{ window = \"class:{}\" }})",
-            hyprdesk_perfmon::APP_ID
-        ))
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+    hyprdesk_compositeur::hyprctl::lever(&format!("class:{}", hyprdesk_perfmon::APP_ID));
 }
 
 /// Demandes des ouvertures suivantes.

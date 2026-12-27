@@ -1277,6 +1277,9 @@ pub(crate) fn run_action<P, C, E: Executor>(
                     }
                 }
             }
+            // hyprdesk (MLG-806): the operation changed widget state (focus,
+            // scroll offset), often after the frame its message asked for.
+            ev.request_refresh_all(RefreshRequest::NextFrame);
         }
         Action::Window(action) => match action {
             WindowAction::Close(id) => {

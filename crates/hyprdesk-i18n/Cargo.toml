@@ -12,6 +12,8 @@ publish = false
 fixed-lang = []
 
 [dependencies]
+# Hyprland ou Kinesis : la session, son hyprctl, le bureau qui tourne.
+hyprdesk-compositeur = { path = "../hyprdesk-compositeur" }
 toml = "1.2"
 chrono = { version = "0.4", features = ["unstable-locales"] }
 tracing = "0.1"

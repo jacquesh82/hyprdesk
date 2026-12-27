@@ -28,7 +28,7 @@ use iced_layershell::reexport::{
 };
 
 use super::plugins::{self, input::Choice, lock::IdleStep};
-use super::{App, Msg, color, design};
+use super::{App, Msg, color, design, focus};
 use crate::config::{BarPosition, BarStyle, Config, Mode, Selector, WallSource};
 use crate::i18n::text;
 use crate::inputs::Inputs;
@@ -100,6 +100,13 @@ pub const STEPS: [StepInfo; 10] = [
         icon: "object-select",
     },
 ];
+
+/// La carte de l'assistant, aux opérations : le focus y est borné.
+const SCOPE: &str = "hyprdesk-wizard";
+/// Le contenu d'une étape, qui défile.
+const SCROLL: &str = "hyprdesk-wizard-page";
+/// Groupes de Ctrl + Tab : le contenu, le pied, puis l'en-tête.
+const GROUPS: [&str; 3] = ["wizard-page", "wizard-foot", "wizard-head"];
 
 /// Index des étapes, pour la lisibilité.
 pub const WELCOME: usize = 0;
@@ -180,6 +187,9 @@ pub struct Wizard {
     pub kb: Keyboard,
     pub walls: Vec<PathBuf>,
     pub thumbs: HashMap<PathBuf, image::Handle>,
+    /// Étape à peine affichée : le premier Tab va à son contenu, pas à
+    /// l'en-tête.
+    fresh: bool,
     /// Annulation en cours ; message d'erreur.
     pub busy: bool,
     pub error: Option<String>,
@@ -200,6 +210,7 @@ impl Wizard {
             kb: Keyboard::default(),
             walls: Vec::new(),
             thumbs: HashMap::new(),
+            fresh: true,
             busy: false,
             error: None,
         }
@@ -619,7 +630,7 @@ impl App {
             }
             WMsg::Back => {
                 w.back();
-                Task::none()
+                self.wizard_entered()
             }
             WMsg::Finish => self.close_wizard(),
             WMsg::FinishTour => {
@@ -768,12 +779,45 @@ impl App {
         }
     }
 
-    /// Une étape s'affiche : ce dont elle a besoin.
+    /// Une étape s'affiche : ce dont elle a besoin, depuis le haut, sans
+    /// commande choisie — Entrée vaut « Suivant » d'une étape à l'autre.
     fn wizard_entered(&mut self) -> Task<Msg> {
-        match self.wizard.as_ref().map(|w| w.step) {
-            Some(APPS) => self.wizard_icons(),
-            _ => Task::none(),
+        use iced::advanced::widget::{operate, operation};
+        let Some(w) = self.wizard.as_mut() else {
+            return Task::none();
+        };
+        w.fresh = true;
+        let icons = if w.step == APPS {
+            self.wizard_icons()
+        } else {
+            Task::none()
+        };
+        let nowhere = operation::focusable::focus(iced::widget::Id::unique());
+        Task::batch([
+            icons,
+            operate(operation::scope(iced::widget::Id::new(SCOPE), nowhere)),
+            iced::widget::operation::scroll_to(
+                SCROLL,
+                iced::widget::operation::AbsoluteOffset { x: 0.0, y: 0.0 },
+            ),
+        ])
+    }
+
+    /// Tab et Maj + Tab parcourent les commandes de la carte sans en sortir ;
+    /// avec Ctrl (`group`), du contenu au pied, puis à l'en-tête.
+    pub(super) fn wizard_tab(&mut self, previous: bool, group: bool) -> Task<Msg> {
+        use iced::advanced::widget::{operate, operation};
+        let Some(w) = self.wizard.as_mut() else {
+            return Task::none();
+        };
+        let fresh = std::mem::take(&mut w.fresh);
+        let scope = iced::widget::Id::new(SCOPE);
+        if group || (fresh && !previous) {
+            operate(operation::scope(scope, focus::jump(&GROUPS, previous)))
+        } else {
+            focus::step(scope, previous)
         }
+        .chain(focus::reveal(SCROLL))
     }
 
     // -- Vue ----------------------------------------------------------------------
@@ -891,15 +935,36 @@ impl App {
         } else {
             Space::new().into()
         };
-        button(stack![
-            container(content).width(Length::Fill),
-            container(check).width(Length::Fill).align_x(Alignment::End)
-        ])
-        .padding(12)
-        .width(width)
-        .style(tile_style(on, p))
-        .on_press(msg)
-        .into()
+        self.focusable(
+            button(stack![
+                container(content).width(Length::Fill),
+                container(check).width(Length::Fill).align_x(Alignment::End)
+            ])
+            .padding(12)
+            .width(width)
+            .style(tile_style(on, p))
+            .on_press(msg),
+        )
+    }
+
+    /// Délai d'une étape de la veille, de 0 à 120 minutes : à la souris, ou
+    /// minute par minute aux flèches.
+    fn wz_minutes<'a>(&self, step: IdleStep, m: u32) -> Element<'a, Msg> {
+        let bar = slider(0..=120u32, m, move |v| wrap(WMsg::Idle(step, v)))
+            .on_release(wrap(WMsg::IdleCommit))
+            .style(design::bar_slider);
+        if !self.cfg.general.keyboard_access {
+            return bar.into();
+        }
+        focus::adjust_by(
+            bar,
+            m as f32,
+            (0.0, 120.0),
+            1.0,
+            move |v| wrap(WMsg::Idle(step, v.round() as u32)),
+            Some(wrap(WMsg::IdleCommit)),
+            self.ink().fg,
+        )
     }
 
     fn wz_section<'a>(&self, title: &'a str) -> Element<'a, Msg> {
@@ -950,7 +1015,7 @@ impl App {
                     .color(if current { p.on_accent } else { p.dim })
                     .into()
             };
-            tooltip(
+            self.focusable(tooltip(
                 button(container(inner).center(size))
                     .padding(0)
                     .on_press(wrap(WMsg::Go(i)))
@@ -986,13 +1051,12 @@ impl App {
                     .font(self.font)
                     .size(crate::ui::tokens::ts(12.0)),
                 tooltip::Position::Bottom,
-            )
-            .into()
+            ))
         }))
         .spacing(if narrow { 4 } else { 8 })
         .align_y(Alignment::Center);
         // Quitter à toute étape (Échap aussi) : les choix faits restent.
-        let close = tooltip(
+        let close = self.focusable(tooltip(
             button(self.wz_icon("window-close", 16.0, p.fg))
                 .padding(8)
                 .style(button::text)
@@ -1001,7 +1065,7 @@ impl App {
                 .font(self.font)
                 .size(crate::ui::tokens::ts(12.0)),
             tooltip::Position::Bottom,
-        );
+        ));
         let title = row![
             self.wz_badge(info.icon, 44.0),
             column![
@@ -1054,78 +1118,92 @@ impl App {
         let last = w.step == SUMMARY;
         let mut foot = row![].spacing(10).align_y(Alignment::Center);
         if shows_back(w.step) {
-            foot = foot.push(
-                button(
-                    text("Retour")
-                        .font(self.font)
-                        .size(crate::ui::tokens::ts(13.0)),
-                )
-                .padding([9, 18])
-                .style(button::secondary)
-                .on_press_maybe((w.pos() > 0).then(|| wrap(WMsg::Back))),
-            );
+            let back = button(
+                text("Retour")
+                    .font(self.font)
+                    .size(crate::ui::tokens::ts(13.0)),
+            )
+            .padding([9, 18])
+            .style(button::secondary);
+            // Première étape : rien où revenir, Tab passe outre.
+            foot = foot.push(if w.pos() > 0 {
+                self.focusable(back.on_press(wrap(WMsg::Back)))
+            } else {
+                back.into()
+            });
         }
         foot = foot.push(Space::new().width(Length::Fill));
         if last {
             foot = foot.push(
-                button(
-                    text("Annuler l'assistant")
-                        .font(self.font)
-                        .size(crate::ui::tokens::ts(13.0)),
-                )
-                .padding([9, 16])
-                .style(move |_, status| button::Style {
-                    background: Some(
-                        Color {
-                            a: if matches!(status, button::Status::Hovered) {
-                                0.22
-                            } else {
-                                0.10
-                            },
-                            ..p.warn
-                        }
-                        .into(),
-                    ),
-                    text_color: p.fg,
-                    border: Border::default()
-                        .rounded(8)
-                        .width(1)
-                        .color(Color { a: 0.6, ..p.warn }),
-                    ..Default::default()
-                })
-                .on_press_maybe((!w.busy).then(|| wrap(WMsg::Cancel))),
+                self.focusable(
+                    button(
+                        text("Annuler l'assistant")
+                            .font(self.font)
+                            .size(crate::ui::tokens::ts(13.0)),
+                    )
+                    .padding([9, 16])
+                    .style(move |_, status| button::Style {
+                        background: Some(
+                            Color {
+                                a: if matches!(status, button::Status::Hovered) {
+                                    0.22
+                                } else {
+                                    0.10
+                                },
+                                ..p.warn
+                            }
+                            .into(),
+                        ),
+                        text_color: p.fg,
+                        border: Border::default()
+                            .rounded(8)
+                            .width(1)
+                            .color(Color { a: 0.6, ..p.warn }),
+                        ..Default::default()
+                    })
+                    .on_press_maybe((!w.busy).then(|| wrap(WMsg::Cancel))),
+                ),
             );
         } else {
             foot = foot.push(
-                button(
-                    text("Passer")
-                        .font(self.font)
-                        .size(crate::ui::tokens::ts(13.0)),
-                )
-                .padding([9, 14])
-                .style(button::text)
-                .on_press(wrap(WMsg::Skip)),
+                self.focusable(
+                    button(
+                        text("Passer")
+                            .font(self.font)
+                            .size(crate::ui::tokens::ts(13.0)),
+                    )
+                    .padding([9, 14])
+                    .style(button::text)
+                    .on_press(wrap(WMsg::Skip)),
+                ),
             );
         }
+        let main = wrap(if last { WMsg::Finish } else { WMsg::Next });
         foot = foot.push(
-            button(
-                text(if last { "Terminé" } else { "Suivant" })
-                    .font(self.title_font())
-                    .size(crate::ui::tokens::ts(13.0)),
-            )
-            .padding([9, 22])
-            .on_press(wrap(if last { WMsg::Finish } else { WMsg::Next })),
+            self.focusable(
+                button(
+                    text(if last { "Terminé" } else { "Suivant" })
+                        .font(self.title_font())
+                        .size(crate::ui::tokens::ts(13.0)),
+                )
+                .padding([9, 22])
+                .on_press(main.clone()),
+            ),
         );
 
         let card = container(
             column![
-                header,
-                scrollable(container(body).padding(iced::Padding {
-                    right: 14.0,
-                    ..iced::Padding::ZERO
-                }))
-                .height(Length::Fill),
-                foot,
+                focus::group(GROUPS[2], header),
+                focus::group(
+                    GROUPS[0],
+                    scrollable(container(body).padding(iced::Padding {
+                        right: 14.0,
+                        ..iced::Padding::ZERO
+                    }))
+                    .id(SCROLL)
+                    .height(Length::Fill)
+                ),
+                focus::group(GROUPS[1], foot),
             ]
             .spacing(18),
         )
@@ -1142,6 +1220,7 @@ impl App {
             };
             s
         });
+        let card = focus::dialog(SCOPE, card, main);
         container(mouse_area(card).on_press(Msg::Noop))
             .center(Length::Fill)
             .style(|_| container::Style {
@@ -1293,7 +1372,7 @@ impl App {
                      configuration d'avant son ouverture."
                 )),
                 // kinesis_desktop vient d'un paquet, sans les scripts.
-                self.wz_note(if hyprdesk_i18n::bureau::paquet_kinesis() {
+                self.wz_note(if hyprdesk_compositeur::bureau::paquet_kinesis() {
                     crate::i18n::tr(
                         "Pour retrouver un autre bureau, à tout moment : \
                          choisissez sa session à l'écran de connexion.",
@@ -1324,13 +1403,15 @@ impl App {
             return column![
                 self.wz_badge("video-display", 64.0),
                 self.wz_note(crate::i18n::tr("Aucun écran détecté pour l'instant.")),
-                button(
-                    text("Détecter")
-                        .font(self.font)
-                        .size(crate::ui::tokens::ts(13.0))
-                )
-                .padding([6, 14])
-                .on_press(wrap(WMsg::DetectScreens)),
+                self.focusable(
+                    button(
+                        text("Détecter")
+                            .font(self.font)
+                            .size(crate::ui::tokens::ts(13.0))
+                    )
+                    .padding([6, 14])
+                    .on_press(wrap(WMsg::DetectScreens))
+                ),
             ]
             .spacing(14)
             .align_x(Alignment::Center)
@@ -1432,7 +1513,7 @@ impl App {
                     }
                 });
             layers.push(
-                pin(tile)
+                pin(self.focusable(tile))
                     .x(ox + (x - x0) * k + 4.0)
                     .y(oy + (y - y0) * k + 4.0)
                     .into(),
@@ -1541,10 +1622,14 @@ impl App {
                     .font(self.font)
                     .size(crate::ui::tokens::ts(13.0))
                     .color(p.fg),
-                pick_list(all, selected, |c| wrap(WMsg::LayoutPick(c)))
-                    .placeholder(crate::i18n::tr("Choisir…"))
-                    .font(self.font)
-                    .width(300),
+                focus::choose(
+                    pick_list(all, selected, |c| wrap(WMsg::LayoutPick(c)))
+                        .placeholder(crate::i18n::tr("Choisir…"))
+                        .font(self.font)
+                        .width(300),
+                    p.fg,
+                    self.cfg.general.keyboard_access,
+                ),
                 text(crate::tr!("En place : {l}", l = cur.kb_layout))
                     .font(self.font)
                     .size(crate::ui::tokens::ts(12.0))
@@ -1557,6 +1642,8 @@ impl App {
                 &w.kb.try_text
             )
             .on_input(|t| wrap(WMsg::Try(t)))
+            // Entrée fait partie de l'essai : elle ne passe pas l'étape.
+            .on_submit(Msg::Noop)
             .font(self.font)
             .size(crate::ui::tokens::ts(17.0))
             .padding(14)
@@ -1776,6 +1863,7 @@ impl App {
         .width(Length::Fill)
         .style(tile_style(borders, p))
         .on_press(wrap(WMsg::Borders(!borders)));
+        let border_card = self.focusable(border_card);
         column![
             self.wz_section("Thème"),
             self.wz_wrap(themes),
@@ -1916,20 +2004,49 @@ impl App {
         let mut tiles: Vec<Element<'_, Msg>> = (1..=10u8)
             .map(|n| {
                 let full = count.is_some_and(|c| n <= c);
-                button(
-                    container(
-                        text(n.to_string())
-                            .font(self.title_font())
-                            .size(crate::ui::tokens::ts(13.0))
-                            .color(if full { p.on_accent } else { p.dim }),
+                self.focusable(
+                    button(
+                        container(
+                            text(n.to_string())
+                                .font(self.title_font())
+                                .size(crate::ui::tokens::ts(13.0))
+                                .color(if full { p.on_accent } else { p.dim }),
+                        )
+                        .center(40),
                     )
-                    .center(40),
+                    .padding(0)
+                    .on_press(wrap(WMsg::Workspaces(Some(n))))
+                    .style(move |_, st| button::Style {
+                        background: Some(
+                            if full {
+                                p.accent
+                            } else if matches!(st, button::Status::Hovered) {
+                                Color { a: 0.14, ..p.fg }
+                            } else {
+                                Color { a: 0.06, ..p.fg }
+                            }
+                            .into(),
+                        ),
+                        text_color: p.fg,
+                        border: Border::default().rounded(9),
+                        ..Default::default()
+                    }),
                 )
-                .padding(0)
-                .on_press(wrap(WMsg::Workspaces(Some(n))))
+            })
+            .collect();
+        tiles.push(
+            self.focusable(
+                button(
+                    text("À la demande")
+                        .font(self.font)
+                        .size(crate::ui::tokens::ts(13.0))
+                        .color(if count.is_none() { p.on_accent } else { p.fg }),
+                )
+                .padding([11, 14])
+                .on_press(wrap(WMsg::Workspaces(None)))
                 .style(move |_, st| button::Style {
                     background: Some(
-                        if full {
+                        if count.is_none() {
                             p.accent
                         } else if matches!(st, button::Status::Hovered) {
                             Color { a: 0.14, ..p.fg }
@@ -1941,35 +2058,8 @@ impl App {
                     text_color: p.fg,
                     border: Border::default().rounded(9),
                     ..Default::default()
-                })
-                .into()
-            })
-            .collect();
-        tiles.push(
-            button(
-                text("À la demande")
-                    .font(self.font)
-                    .size(crate::ui::tokens::ts(13.0))
-                    .color(if count.is_none() { p.on_accent } else { p.fg }),
-            )
-            .padding([11, 14])
-            .on_press(wrap(WMsg::Workspaces(None)))
-            .style(move |_, st| button::Style {
-                background: Some(
-                    if count.is_none() {
-                        p.accent
-                    } else if matches!(st, button::Status::Hovered) {
-                        Color { a: 0.14, ..p.fg }
-                    } else {
-                        Color { a: 0.06, ..p.fg }
-                    }
-                    .into(),
-                ),
-                text_color: p.fg,
-                border: Border::default().rounded(9),
-                ..Default::default()
-            })
-            .into(),
+                }),
+            ),
         );
         let ws_note = match count {
             Some(n) => crate::tr!(
@@ -2059,6 +2149,7 @@ impl App {
         .width(Length::Fill)
         .style(tile_style(files, p))
         .on_press(wrap(WMsg::DesktopFiles(!files)));
+        let files_card = self.focusable(files_card);
         column![
             self.wz_section("Workspaces permanents"),
             row(tiles).spacing(8).wrap(),
@@ -2227,6 +2318,7 @@ impl App {
         .width(Length::Fill)
         .style(tile_style(i.manage, p))
         .on_press(wrap(WMsg::IdleManage(!i.manage)));
+        let manage_card = self.focusable(manage_card);
         let steps = [
             (IdleStep::Dim, "Assombrir", "display-brightness", i.dim),
             (IdleStep::Lock, "Verrouiller", "system-lock-screen", i.lock),
@@ -2360,9 +2452,7 @@ impl App {
                             .font(self.title_font())
                             .size(crate::ui::tokens::ts(22.0))
                             .color(fg),
-                        slider(0..=120u32, m, move |v| wrap(WMsg::Idle(step, v)))
-                            .on_release(wrap(WMsg::IdleCommit))
-                            .style(design::bar_slider),
+                        self.wz_minutes(step, m),
                     ]
                     .spacing(8),
                 )
@@ -2699,22 +2789,23 @@ impl App {
                         }),
                     );
                 }
-                button(
-                    column![
-                        head,
-                        text(now)
-                            .font(self.font)
-                            .size(crate::ui::tokens::ts(12.0))
-                            .color(p.dim)
-                    ]
-                    .spacing(6),
+                self.focusable(
+                    button(
+                        column![
+                            head,
+                            text(now)
+                                .font(self.font)
+                                .size(crate::ui::tokens::ts(12.0))
+                                .color(p.dim)
+                        ]
+                        .spacing(6),
+                    )
+                    .padding(12)
+                    .width(tw)
+                    .height(86)
+                    .style(tile_style(false, p))
+                    .on_press(wrap(WMsg::Go(i))),
                 )
-                .padding(12)
-                .width(tw)
-                .height(86)
-                .style(tile_style(false, p))
-                .on_press(wrap(WMsg::Go(i)))
-                .into()
             })
             .collect();
         let mut col = column![self.wz_wrap(tiles)].spacing(14);
@@ -2736,7 +2827,7 @@ impl App {
         }
         col.push(
             row![
-                self.wz_note(if hyprdesk_i18n::bureau::paquet_kinesis() {
+                self.wz_note(if hyprdesk_compositeur::bureau::paquet_kinesis() {
                     crate::i18n::tr(
                         "« Annuler l'assistant » rétablit la configuration d'avant son ouverture \
                          (historique : « Assistant de configuration »).",
@@ -2748,14 +2839,16 @@ impl App {
                          hyprdesk : ./scripts/uninstall.sh --restore.",
                     )
                 }),
-                button(
-                    text("Terminer et visiter les Réglages")
-                        .font(self.font)
-                        .size(crate::ui::tokens::ts(13.0))
-                )
-                .padding([7, 14])
-                .style(button::secondary)
-                .on_press(wrap(WMsg::FinishTour)),
+                self.focusable(
+                    button(
+                        text("Terminer et visiter les Réglages")
+                            .font(self.font)
+                            .size(crate::ui::tokens::ts(13.0))
+                    )
+                    .padding([7, 14])
+                    .style(button::secondary)
+                    .on_press(wrap(WMsg::FinishTour))
+                ),
             ]
             .spacing(14)
             .align_y(Alignment::Center),
@@ -2863,6 +2956,207 @@ mod tests {
         // Rouvert depuis les Réglages : toutes les étapes.
         let _ = app.open_wizard();
         assert_eq!(app.wizard.as_ref().unwrap().steps, &ALL);
+    }
+
+    /// La carte affichée, sans fenêtre : ses commandes reçoivent opérations et
+    /// événements comme dans la vraie surface.
+    struct Carte<'a> {
+        vue: Element<'a, Msg>,
+        arbre: iced::advanced::widget::Tree,
+        place: iced::advanced::layout::Node,
+        rendu: iced::Renderer,
+    }
+
+    impl<'a> Carte<'a> {
+        const TAILLE: Size = Size::new(1440.0, 900.0);
+
+        fn new(app: &'a App) -> Self {
+            use iced::advanced::{layout, renderer::Headless, widget::Tree};
+            let rendu = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap()
+                .block_on(<iced::Renderer as Headless>::new(
+                    iced::Font::DEFAULT,
+                    16.0.into(),
+                    Some("tiny-skia"),
+                ))
+                .expect("rendu logiciel");
+            let mut vue = app.view_wizard();
+            let mut arbre = Tree::new(&vue);
+            let limites = layout::Limits::new(Size::ZERO, Self::TAILLE);
+            let place = vue.as_widget_mut().layout(&mut arbre, &rendu, &limites);
+            Carte {
+                vue,
+                arbre,
+                place,
+                rendu,
+            }
+        }
+
+        fn opere(&mut self, op: impl iced::advanced::widget::Operation<Msg> + 'static) {
+            use iced::advanced::{Layout, widget::Operation, widget::operation::*};
+            let op = scope(iced::widget::Id::new(SCOPE), op);
+            let mut op: Box<dyn Operation<Msg>> = Box::new(op);
+            loop {
+                self.vue.as_widget_mut().operate(
+                    &mut self.arbre,
+                    Layout::new(&self.place),
+                    &self.rendu,
+                    &mut black_box(op.as_mut()),
+                );
+                match op.finish() {
+                    Outcome::Chain(suite) => op = suite,
+                    _ => break,
+                }
+            }
+        }
+
+        fn recoit(&mut self, e: iced::Event, souris: iced::mouse::Cursor) -> Vec<String> {
+            use iced::advanced::{Layout, Shell, clipboard};
+            let mut messages = Vec::new();
+            let mut shell = Shell::new(&mut messages);
+            self.vue.as_widget_mut().update(
+                &mut self.arbre,
+                &e,
+                Layout::new(&self.place),
+                souris,
+                &self.rendu,
+                &mut clipboard::Null,
+                &mut shell,
+                &iced::Rectangle::with_size(Self::TAILLE),
+            );
+            messages.iter().map(|m| format!("{m:?}")).collect()
+        }
+
+        fn touche(&mut self, nom: iced::keyboard::key::Named) -> Vec<String> {
+            use iced::keyboard::{Event, Key, Location, Modifiers, key::NativeCode, key::Physical};
+            self.recoit(
+                iced::Event::Keyboard(Event::KeyPressed {
+                    key: Key::Named(nom),
+                    modified_key: Key::Named(nom),
+                    physical_key: Physical::Unidentified(NativeCode::Unidentified),
+                    location: Location::Standard,
+                    modifiers: Modifiers::empty(),
+                    text: None,
+                    repeat: false,
+                }),
+                iced::mouse::Cursor::Unavailable,
+            )
+        }
+
+        fn clic(&mut self, x: f32, y: f32) -> Vec<String> {
+            use iced::mouse::{Button, Cursor, Event};
+            let ici = Cursor::Available(iced::Point::new(x, y));
+            [
+                Event::ButtonPressed(Button::Left),
+                Event::ButtonReleased(Button::Left),
+            ]
+            .into_iter()
+            .flat_map(|e| self.recoit(iced::Event::Mouse(e), ici))
+            .collect()
+        }
+    }
+
+    /// Un message sans la valeur d'un curseur : la souris le pose où elle
+    /// clique, le clavier le déplace d'une minute.
+    fn genre(m: &str) -> String {
+        match m.contains("Idle(") {
+            true => m.chars().filter(|c| !c.is_ascii_digit()).collect(),
+            false => m.to_string(),
+        }
+    }
+
+    /// Tout ce que la souris déclenche, Tab l'atteint et le clavier aussi, à
+    /// chaque étape (MLG-806) ; sans rien de choisi, Entrée passe à la suite.
+    #[test]
+    fn tout_se_fait_au_clavier() {
+        use iced::advanced::widget::operation::focusable;
+        use iced::keyboard::key::Named;
+        use std::collections::BTreeSet;
+        let mut app = app();
+        app.wizard.as_mut().unwrap().kb = Keyboard {
+            layouts: vec![
+                ("fr".into(), "Français".into()),
+                ("us".into(), "Anglais".into()),
+            ],
+            cur: Some(Inputs::default()),
+            before: Some(Inputs::default()),
+            try_text: String::new(),
+        };
+        for etape in ALL {
+            let _ = app.wizard_update(WMsg::Go(etape));
+            let mut carte = Carte::new(&app);
+
+            let suite = carte.touche(Named::Enter);
+            let voulu = if etape == SUMMARY { "Finish" } else { "Next" };
+            assert_eq!(suite, [format!("Wizard({voulu})")], "Entrée, étape {etape}");
+
+            let mut souris = BTreeSet::new();
+            for y in (130..770).step_by(20) {
+                for x in (240..1200).step_by(20) {
+                    souris.extend(carte.clic(x as f32, y as f32));
+                }
+            }
+            souris.remove("Noop");
+
+            // Un tour de Tab : chaque commande reçoit Entrée, puis une flèche.
+            let mut clavier = BTreeSet::new();
+            let mut premiere = None;
+            for rang in 0.. {
+                assert!(rang < 200, "Tab ne boucle pas, étape {etape}");
+                carte.opere(focusable::focus_next());
+                let entree = carte.touche(Named::Enter);
+                let fleche = carte.touche(Named::ArrowRight);
+                assert!(
+                    entree.len() + fleche.len() > 0,
+                    "commande {rang} muette, étape {etape}"
+                );
+                assert!(entree.len() <= 1, "{entree:?} : une action par appui");
+                let ici = (entree.clone(), fleche.clone());
+                if premiere.as_ref() == Some(&ici) {
+                    break;
+                }
+                premiere.get_or_insert(ici);
+                clavier.extend(entree.into_iter().chain(fleche));
+            }
+            let clavier: BTreeSet<String> = clavier.iter().map(|m| genre(m)).collect();
+            let oublies: Vec<_> = souris
+                .iter()
+                .map(|m| genre(m))
+                .filter(|m| !clavier.contains(m))
+                .collect();
+            assert!(
+                souris.len() >= 12,
+                "étape {etape} : la souris ne trouve que {souris:?}"
+            );
+            assert!(
+                oublies.is_empty(),
+                "étape {etape}, à la souris seulement : {oublies:#?}"
+            );
+        }
+    }
+
+    /// Le premier Tab d'une étape va à son contenu, pas à l'en-tête.
+    #[test]
+    fn le_premier_tab_va_au_contenu() {
+        use iced::keyboard::key::Named;
+        let mut app = app();
+        assert!(app.wizard.as_ref().unwrap().fresh);
+        {
+            let mut carte = Carte::new(&app);
+            carte.opere(focus::jump(&GROUPS, false));
+            let choix = carte.touche(Named::Enter);
+            assert!(choix[0].contains("Language"), "{choix:?}");
+            // Ctrl + Tab ensuite : le pied, puis l'en-tête.
+            carte.opere(focus::jump(&GROUPS, false));
+            assert_eq!(carte.touche(Named::Enter), ["Wizard(Skip)"]);
+            carte.opere(focus::jump(&GROUPS, false));
+            assert_eq!(carte.touche(Named::Enter), ["Wizard(Finish)"]);
+        }
+        let _ = app.wizard_tab(false, false);
+        assert!(!app.wizard.as_ref().unwrap().fresh);
+        let _ = app.wizard_update(WMsg::Next);
+        assert!(app.wizard.as_ref().unwrap().fresh, "nouvelle étape");
     }
 
     /// Un choix passe par les réglages et s'applique aussitôt.

@@ -292,7 +292,7 @@ Dans les deux modes, le dialogue de fichiers, les applications par défaut et
 les portails suivent hyprdesk. Pour changer de mode, relancez l'installation
 (`--mode full|hyprland`) ; revenir à *dans Hyprland* rend votre gestionnaire
 de connexion d'avant. L'assistant demande ensuite la langue, le clavier et
-les intégrations. Par défaut, il installe le bureau avec ses six applications,
+les intégrations. Par défaut, il installe le bureau avec ses applications,
 chacune sa case (`--no-hyprterm`, `--no-apps`…) ; LYRA et myMFA restent
 décochés tant que vous ne les choisissez pas.
 
@@ -470,8 +470,9 @@ démon, ses commandes et les binaires dédiés de `src/bin/` (`hyprdesk-lock`,
 `hyprdesk-calc`, `hyprdesk-disk`), l'index de fichiers (`hyprdesk-index`) et les bibliothèques
 qu'elles partagent, comme `hyprdesk-files` (objets fichiers, icônes,
 recherche), `hyprdesk-theme-client` (la palette pour les autres
-applications), `hyprdesk-auth` (PAM, fprintd) et `hyprdesk-i18n`
-(traductions). Le [guide de développement](docs/ADVANCED.md#development) et
+applications), `hyprdesk-auth` (PAM, fprintd), `hyprdesk-i18n`
+(traductions) et `hyprdesk-compositeur` (ce qui distingue Hyprland de
+Kinesis). Le [guide de développement](docs/ADVANCED.md#development) et
 le [guide de contribution](CONTRIBUTING.md) (en anglais) couvrent build,
 vérifications et pull requests.
 

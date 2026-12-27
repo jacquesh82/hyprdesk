@@ -20,6 +20,8 @@ name = "hyprdesk-helper"
 path = "src/main.rs"
 
 [dependencies]
+# Hyprland ou Kinesis : la session, son hyprctl, le bureau qui tourne.
+hyprdesk-compositeur = { path = "../hyprdesk-compositeur" }
 hyprdesk-hote = { path = "../hyprdesk-hote" }
 hyprdesk-i18n = { path = "../hyprdesk-i18n" }
 libc = "0.2"

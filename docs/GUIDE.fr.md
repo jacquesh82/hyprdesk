@@ -168,7 +168,9 @@ et donne le conseil, sans toucher à votre gestionnaire de connexion.
 Au premier démarrage, un assistant de configuration visuel passe en revue
 l'essentiel : langue, écrans, clavier, applications par défaut. Chaque choix
 s'applique aussitôt ; le bouton Fermer de son en-tête, ou Échap, le quitte à
-toute étape. La personnalisation attend : thème et fond d'écran, barre,
+toute étape. Sans souris : Entrée passe à l'étape suivante, Tab atteint chaque
+commande de la page et Espace ou Entrée l'actionne, Ctrl + Tab va de la page
+aux boutons et aux étapes. La personnalisation attend : thème et fond d'écran, barre,
 bureau, performance et veille gardent leurs réglages par défaut. Le bouton
 **Assistant** des Réglages ou `hyprdesk wizard` rouvrent l'assistant avec
 toutes ses étapes.
@@ -238,9 +240,12 @@ releases publiées sur GitHub, une fois par jour par défaut (Réglages → À
 propos → Mises à jour de hyprdesk, ou `self_update` et `self_update_hours`).
 Par défaut, une notification paraît, dont le bouton **Mettre à jour** ouvre
 `scripts/update.sh` dans un terminal ; `install` lance plutôt
-`update.sh --yes` en arrière-plan (le mot de passe administrateur peut être
-demandé, hyprdesk redémarre à la fin, le compte rendu arrive en
-notification) ; `off` coupe le relevé. `hyprdesk self-update` relève à la
+`update.sh --yes --release X.Y.Z` en arrière-plan (le mot de passe
+administrateur peut être demandé, hyprdesk redémarre à la fin, le compte
+rendu arrive en notification) ; `off` coupe le relevé. Avec `install`, rien
+n'est tiré ni installé si [cosign](https://docs.sigstore.dev/) ne confirme pas
+que la release est signée, et pour ce commit précis : sans cosign, hyprdesk se
+contente de vous prévenir. `hyprdesk self-update` relève à la
 main (code de sortie `10` : mise à jour disponible), `--install` lance
 `update.sh`.
 

@@ -38,7 +38,7 @@ fn config_hyprdesk() -> std::path::PathBuf {
     if let Some(p) = std::env::var_os("HYPRDESK_CONFIG") {
         return p.into();
     }
-    hyprdesk_i18n::bureau::dossier_config().join("hyprdesk.lua")
+    hyprdesk_compositeur::bureau::dossier_config().join("hyprdesk.lua")
 }
 
 fn main() -> ExitCode {

@@ -163,12 +163,12 @@ pub trait Hypr {
     fn reload(&self);
 }
 
-/// Hyprland de la session ; sans `HYPRLAND_INSTANCE_SIGNATURE`, rien.
+/// Compositeur de la session ; hors d'elle, rien.
 pub struct Live;
 
 impl Live {
     fn present() -> bool {
-        std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some_and(|s| !s.is_empty())
+        crate::compositeur::session::ouverte()
     }
 }
 
@@ -183,8 +183,7 @@ impl Hypr for Live {
 
     fn reload(&self) {
         if Self::present() {
-            let _ = std::process::Command::new("hyprctl").arg("reload").output();
-            std::thread::sleep(std::time::Duration::from_millis(300));
+            crate::compositeur::hyprctl::recharger_et_attendre();
         }
     }
 }

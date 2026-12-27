@@ -266,7 +266,7 @@ In both modes, the file dialog, default apps, and portals follow hyprdesk.
 Run the installer again (`--mode full|hyprland`) to switch; going back to
 *inside Hyprland* gives back your previous login manager. The assistant then
 asks for your language, keyboard, and integrations. By default it installs
-the desktop with its six applications, each one its own checkbox
+the desktop with its applications, each one its own checkbox
 (`--no-hyprterm`, `--no-apps`…); LYRA and myMFA stay off until you pick them.
 
 Under Wayland the assistant is a hyprdesk window. On a first install, the
@@ -436,7 +436,8 @@ daemon, its command line, and the dedicated binaries in `src/bin/`
 `hyprdesk-store`, `hyprdesk-note`, `hyprdesk-calc`, `hyprdesk-disk`), the file index
 (`hyprdesk-index`), and the libraries they share, such as `hyprdesk-files`
 (file objects, icons, search), `hyprdesk-theme-client` (the palette for other
-apps), `hyprdesk-auth` (PAM, fprintd), and `hyprdesk-i18n` (translations).
+apps), `hyprdesk-auth` (PAM, fprintd), `hyprdesk-i18n` (translations), and
+`hyprdesk-compositeur` (what tells Hyprland from Kinesis).
 The [development guide](docs/ADVANCED.md#development) and the
 [contributing guide](CONTRIBUTING.md) cover builds, checks, and pull
 requests.

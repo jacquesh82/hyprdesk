@@ -1221,10 +1221,12 @@ propose deux portées : **tout le setup**, ou **le thème seul**.
     vérification (`--dry-run`, bouton **Vérifier**) compile le Lua sans
     jamais l'exécuter ;
   - le Lua de l'archive n'est lu que dans un bac à sable (ni fichiers, ni
-    commandes) ; le thème seul n'emporte aucun code ;
-  - tout le setup recopie `hyprdesk.lua`, les plugins et la configuration
-    de Hyprland (raccourcis, démarrage, scripts), qui s'exécuteront ensuite
-    avec vos droits : l'import l'annonce et demande votre accord
+    commandes) ; le thème seul n'emporte ni code, ni commande, et ne dépose
+    que des images ;
+  - tout le setup recopie `hyprdesk.lua`, les réglages (raccourcis et
+    widgets lancent des commandes), les plugins, les fichiers cités et la
+    configuration de Hyprland (raccourcis, démarrage, scripts), qui agiront
+    ensuite avec vos droits : l'import l'annonce et demande votre accord
     (`--trust-code`, ou la case du paquet **Partage**) ;
   - la configuration de Hyprland est posée d'un bloc et vérifiée par
     Hyprland (rendue telle quelle sur erreur) ; `monitors.lua` seulement avec

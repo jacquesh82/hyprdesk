@@ -531,8 +531,7 @@ pub fn migrate(config_path: &Path) -> Result<Option<Done>, String> {
     let new_binds = generate(&new_binds);
     crate::history::write_file(&file, new_binds, "raccourcis").map_err(|e| e.to_string())?;
     crate::history::write_file(&hypr, &s.hyprland, "raccourcis").map_err(|e| e.to_string())?;
-    let _ = std::process::Command::new("hyprctl").arg("reload").output();
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    crate::compositeur::hyprctl::recharger_et_attendre();
     let fresh: Vec<String> = crate::hyprcheck::config_errors()
         .into_iter()
         .filter(|e| !before.contains(e))
@@ -548,7 +547,7 @@ pub fn migrate(config_path: &Path) -> Result<Option<Done>, String> {
                 let _ = std::fs::remove_file(&file);
             }
         }
-        let _ = std::process::Command::new("hyprctl").arg("reload").output();
+        crate::compositeur::hyprctl::recharger();
         return Err(crate::tr!(
             "raccourcis laissés dans hyprland.lua : Hyprland signalait {e}",
             e = fresh.join(" ; ")
@@ -1097,15 +1096,14 @@ pub struct Edited {
 fn write_checked(file: &Path, old: &str, new: &str) -> Result<(), String> {
     let before: BTreeSet<String> = crate::hyprcheck::config_errors().into_iter().collect();
     crate::history::write_file(file, new, "raccourcis").map_err(|e| e.to_string())?;
-    let _ = std::process::Command::new("hyprctl").arg("reload").output();
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    crate::compositeur::hyprctl::recharger_et_attendre();
     let fresh: Vec<String> = crate::hyprcheck::config_errors()
         .into_iter()
         .filter(|e| !before.contains(e))
         .collect();
     if !fresh.is_empty() {
         let _ = std::fs::write(file, old);
-        let _ = std::process::Command::new("hyprctl").arg("reload").output();
+        crate::compositeur::hyprctl::recharger();
         return Err(crate::tr!(
             "binds.lua laissé tel quel : Hyprland signalait {e}",
             e = fresh.join(" ; ")

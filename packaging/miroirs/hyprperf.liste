@@ -5,6 +5,7 @@
 depot   jacquesh82/hyprperf
 paquet  hyprdesk-perfmon
 membre  crates/hyprdesk-perfmon
+membre  crates/hyprdesk-compositeur
 membre  crates/hyprdesk-theme-client
 patch   iced_wgpu
 patch   iced_graphics

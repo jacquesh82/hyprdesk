@@ -161,7 +161,7 @@ fn transmettre(prise: &Path, d: &Demande) -> std::io::Result<()> {
 /// active d'abord. Sans Hyprland : aucune.
 fn sur_ce_bureau(vivantes: &[(u32, PathBuf)]) -> Option<(u32, PathBuf)> {
     let lire = |quoi: &str| -> Option<serde_json::Value> {
-        let o = std::process::Command::new("hyprctl")
+        let o = hyprdesk_compositeur::hyprctl::commande()
             .args(["-j", quoi])
             .stderr(std::process::Stdio::null())
             .output()
@@ -265,14 +265,9 @@ fn uid_du_pair(c: &UnixStream) -> Option<u32> {
     (r == 0).then_some(cred.uid)
 }
 
-/// Focus à la fenêtre de ce processus (Hyprland, configuration Lua).
+/// Focus à la fenêtre de ce processus.
 fn lever(pid: u32) {
-    let _ = std::process::Command::new("hyprctl")
-        .arg("dispatch")
-        .arg(format!("hl.dsp.focus({{ window = \"pid:{pid}\" }})"))
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+    hyprdesk_compositeur::hyprctl::lever(&format!("pid:{pid}"));
 }
 
 /// Ouvre une autre fenêtre, sur une nouvelle note.

@@ -57,7 +57,7 @@ fn lire(args: impl Iterator<Item = std::ffi::OsString>) -> Result<Option<Ligne>,
 
 /// Le fichier de configuration de hyprdesk : seule sa langue est lue.
 fn config_hyprdesk() -> PathBuf {
-    hyprdesk_i18n::bureau::dossier_config().join("hyprdesk.lua")
+    hyprdesk_compositeur::bureau::dossier_config().join("hyprdesk.lua")
 }
 
 fn main() -> ExitCode {
