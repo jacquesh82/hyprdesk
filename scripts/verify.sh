@@ -26,46 +26,67 @@ cargo test --locked --workspace
 cargo build --locked --workspace
 bash scripts/verifier-composants.sh target/debug
 if command -v dbus-run-session >/dev/null && [[ "${HYPRDESK_SKIP_DBUS:-0}" != "1" ]]; then
-    dbus-run-session -- cargo test --locked bus::tests::appels_sur_le_bus -- --ignored --test-threads=1
-    if command -v dbus-test-tool >/dev/null; then
-        # Service activable d'essai, lu par le bus privé à son démarrage.
-        essai_bus="$(mktemp -d)"
-        mkdir -p "$essai_bus/dbus-1/services"
-        printf '[D-BUS Service]\nName=%s\nExec=/usr/bin/dbus-test-tool echo --name=%s\n' \
-            today.mindlog.hyprdesk.Relance today.mindlog.hyprdesk.Relance \
-            > "$essai_bus/dbus-1/services/today.mindlog.hyprdesk.Relance.service"
-        XDG_DATA_HOME="$essai_bus" dbus-run-session -- cargo test --locked bus::tests::relance_sur_le_bus -- --ignored --test-threads=1
-    fi
+    # Le programme de test compilé plus haut, lancé tel quel (MLG-807). « cargo
+    # test » sans --workspace choisit d'autres options pour les dépendances :
+    # il recompilait tout avant le premier essai.
+    essais="$(cargo test --locked --workspace --lib --no-run --message-format=json 2>/dev/null \
+        | sed -n '/"kind":\["lib"\],"crate_types":\["lib"\],"name":"hyprdesk",/s/.*"executable":"\([^"]*\)".*/\1/p')"
+    [[ -x "$essais" ]] || { echo "programme de test de hyprdesk introuvable : « $essais »" >&2; exit 1; }
+    # essai_bus <essai> : sur un bus privé à lui. Un nom inconnu lancerait zéro
+    # essai avec succès : il est refusé.
+    essai_bus() {
+        local sortie
+        sortie="$(dbus-run-session -- "${avant[@]}" "$essais" "$1" --exact --ignored --test-threads=1 2>&1)" \
+            && [[ "$sortie" == *"1 passed"* ]] || { printf '%s\n' "$sortie" >&2; echo "KO $1" >&2; exit 1; }
+        echo "ok $1"
+    }
+    avant=(env)
+    for t in \
+        bus::tests::appels_sur_le_bus \
+        tray::tests::native_watcher_lifecycle \
+        notifications::tests::serveur_sur_le_bus \
+        a11y::bus::tests::pont_sur_le_bus \
+        a11y::daemon::tests::pont_suit_le_lecteur_d_ecran \
+        portal_socle::tests::socle_sur_le_bus \
+        globalmenu::tests::registrar_sur_le_bus \
+        portal_socle::tests::session_sur_le_bus \
+        portal_socle::tests::wallpaper_sur_le_bus \
+        portal_socle::tests::inhibit_sur_le_bus \
+        portal_socle::tests::access_sur_le_bus \
+        portal_socle::tests::appchooser_sur_le_bus \
+        portal_socle::tests::screenshot_sur_le_bus \
+        portal_socle::tests::versions_sur_le_bus \
+        portal_relance::tests::xdph_sur_le_bus \
+        portal_raccourcis_bus::tests::raccourcis_sur_le_bus \
+        portal_raccourcis_bus::tests::dialogue_de_liaison_sur_le_bus \
+        portal_raccourcis_bus::tests::touches_changees_sur_le_bus \
+        portal_impression_bus::tests::impression_sur_le_bus \
+        portal_lanceur_bus::tests::lanceur_sur_le_bus \
+        portal_compte_bus::tests::compte_sur_le_bus \
+        portal_usb_bus::tests::usb_sur_le_bus \
+        portal_screencast_bus::tests::relais_sur_le_bus \
+        portal_bureau_distant_bus::tests::bureau_distant_sur_le_bus \
+        permission_store::tests::magasin_sur_le_bus \
+        filechooser::bus::tests::abandon_sur_le_bus \
+        portal_fichiers::tests::filechooser_sans_le_demon; do
+        essai_bus "$t"
+    done
     # Le bus « système » de cet essai est le bus privé : jamais le vrai logind.
     # L'adresse n'est connue que dans le bus privé : guillemets simples voulus.
     # shellcheck disable=SC2016
-    dbus-run-session -- sh -c 'DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS exec cargo test --locked logind::tests::logind_factice_sur_le_bus -- --ignored --test-threads=1'
-    dbus-run-session -- cargo test --locked tray::tests::native_watcher_lifecycle -- --ignored --test-threads=1
-    dbus-run-session -- cargo test --locked notifications::tests::serveur_sur_le_bus -- --ignored --test-threads=1
-    dbus-run-session -- cargo test --locked a11y::bus::tests::pont_sur_le_bus -- --ignored --test-threads=1
-    dbus-run-session -- cargo test --locked a11y::daemon::tests::pont_suit_le_lecteur_d_ecran -- --ignored --test-threads=1
-    dbus-run-session -- cargo test --locked portal_socle::tests::socle_sur_le_bus -- --ignored --test-threads=1
-    dbus-run-session -- cargo test --locked globalmenu::tests::registrar_sur_le_bus -- --ignored --test-threads=1
-    dbus-run-session -- cargo test --locked portal_socle::tests::session_sur_le_bus -- --ignored --test-threads=1
-    dbus-run-session -- cargo test --locked portal_socle::tests::wallpaper_sur_le_bus -- --ignored --test-threads=1
-    dbus-run-session -- cargo test --locked portal_socle::tests::inhibit_sur_le_bus -- --ignored --test-threads=1 
-    dbus-run-session -- cargo test --locked portal_socle::tests::access_sur_le_bus -- --ignored --test-threads=1
-    dbus-run-session -- cargo test --locked portal_socle::tests::appchooser_sur_le_bus -- --ignored --test-threads=1
-    dbus-run-session -- cargo test --locked portal_socle::tests::screenshot_sur_le_bus -- --ignored --test-threads=1
-    dbus-run-session -- cargo test --locked portal_socle::tests::versions_sur_le_bus -- --ignored --test-threads=1
-    dbus-run-session -- cargo test --locked portal_relance::tests::xdph_sur_le_bus -- --ignored --test-threads=1
-    dbus-run-session -- cargo test --locked portal_raccourcis_bus::tests::raccourcis_sur_le_bus -- --ignored --test-threads=1
-    dbus-run-session -- cargo test --locked portal_raccourcis_bus::tests::dialogue_de_liaison_sur_le_bus -- --ignored --test-threads=1
-    dbus-run-session -- cargo test --locked portal_raccourcis_bus::tests::touches_changees_sur_le_bus -- --ignored --test-threads=1
-    dbus-run-session -- cargo test --locked portal_impression_bus::tests::impression_sur_le_bus -- --ignored --test-threads=1
-    dbus-run-session -- cargo test --locked portal_lanceur_bus::tests::lanceur_sur_le_bus -- --ignored --test-threads=1
-    dbus-run-session -- cargo test --locked portal_compte_bus::tests::compte_sur_le_bus -- --ignored --test-threads=1
-    dbus-run-session -- cargo test --locked portal_usb_bus::tests::usb_sur_le_bus -- --ignored --test-threads=1
-    dbus-run-session -- cargo test --locked portal_screencast_bus::tests::relais_sur_le_bus -- --ignored --test-threads=1
-    dbus-run-session -- cargo test --locked portal_bureau_distant_bus::tests::bureau_distant_sur_le_bus -- --ignored --test-threads=1
-    dbus-run-session -- cargo test --locked permission_store::tests::magasin_sur_le_bus -- --ignored --test-threads=1
-    dbus-run-session -- cargo test --locked filechooser::bus::tests::abandon_sur_le_bus -- --ignored --test-threads=1
-    dbus-run-session -- cargo test --locked portal_fichiers::tests::filechooser_sans_le_demon -- --ignored --test-threads=1
+    avant=(sh -c 'DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS exec "$@"' sh)
+    essai_bus logind::tests::logind_factice_sur_le_bus
+    if command -v dbus-test-tool >/dev/null; then
+        # Service activable d'essai, lu par le bus privé à son démarrage.
+        services="$(mktemp -d)"
+        mkdir -p "$services/dbus-1/services"
+        printf '[D-BUS Service]\nName=%s\nExec=/usr/bin/dbus-test-tool echo --name=%s\n' \
+            today.mindlog.hyprdesk.Relance today.mindlog.hyprdesk.Relance \
+            > "$services/dbus-1/services/today.mindlog.hyprdesk.Relance.service"
+        avant=(env)
+        XDG_DATA_HOME="$services" essai_bus bus::tests::relance_sur_le_bus
+        rm -rf -- "$services"
+    fi
 fi
 if [[ "${1:-}" == "--visual" ]]; then
     output="${2:-/tmp/hyprdesk-visual}"
