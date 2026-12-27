@@ -34,8 +34,8 @@ It runs, in order:
 2. `cargo clippy --locked --all-targets -- -D warnings`
 3. `cargo test --locked`
 4. `cargo build --locked`
-5. If `dbus-run-session` is available, two tests that need a session bus
-   (tray watcher, notification server) under an isolated D-Bus. Set
+5. If `dbus-run-session` is available, the tests that need a bus (tray,
+   notifications, portals…), each under its own isolated D-Bus. Set
    `HYPRDESK_SKIP_DBUS=1` to skip them when the tool is missing.
 
 `bash scripts/verify.sh --visual` adds a screenshot of every view at three
