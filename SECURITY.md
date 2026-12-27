@@ -94,6 +94,13 @@ sha256sum -c --ignore-missing SHA256SUMS
 signature when `cosign` is installed; set `HYPRDESK_REQUIRE_SIGNATURE=1` to
 make it mandatory).
 
+Updates that hyprdesk installs on its own (`self_update = "install"`, off by
+default) always require the signature. `scripts/update.sh --release X.Y.Z`
+first checks that the release was signed by this repository's `ci.yml` **for
+the commit of its tag** (`--certificate-github-workflow-sha`), then moves the
+clone to that commit, and only then runs its scripts. Without `cosign`,
+nothing is installed: hyprdesk only announces the version.
+
 ## Trust model
 
 What hyprdesk assumes, and what it does not protect against:

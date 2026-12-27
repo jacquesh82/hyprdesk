@@ -40,7 +40,7 @@
 #   - LYRA et myMFA, s'ils ont été installés par hyprdesk : leurs sources
 #     (~/.local/share/hyprdesk/src) qui ne sont pas à la release attendue par
 #     la version de hyprdesk tirée (scripts/versions.sh).
-# Application : git pull --ff-only ; install.sh avec les options de la
+# Application : git merge --ff-only du commit relevé ; install.sh avec les options de la
 # dernière installation (install-options) ; LYRA et myMFA recompilés s'ils
 # ont changé ; copie du binaire de l'écran de connexion rafraîchie ; session
 # « hyprdesk » remise à jour ;
@@ -53,24 +53,33 @@
 # --check, le lisent comme données). HYPRDESK_REQUIRE_SIGNATURE=1 : le commit
 # tiré doit porter une signature valide (git verify-commit), sinon rien n'est
 # tiré ni lancé.
+#   --release X.Y.Z   s'arrête au commit de cette release, au lieu de la tête
+#                     de la branche, et seulement si la release est signée pour
+#                     ce commit (cosign, scripts/release.sh) ; ses paquets
+#                     doivent l'être aussi. C'est la mise à jour que hyprdesk
+#                     lance seul (self_update = install, src/self_update.rs) :
+#                     personne n'est là pour la relire.
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 
 CHECK=0
 YES=0
 OPT_DEPS=""
+RELEASE=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --check) CHECK=1 ;;
         --yes|-y) YES=1 ;;
         --optional-deps) OPT_DEPS="${2:?--optional-deps ask|all|none}"; shift ;;
+        --release) RELEASE="${2:?--release X.Y.Z}"; shift ;;
         --verbose) export HYPRDESK_VERBOSE=1 ;;
-        -h|--help) sed -n '7,52p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '7,60p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "argument inconnu / unknown argument : $1 (--help)" >&2; exit 2 ;;
     esac
     shift
 done
 case "$OPT_DEPS" in ""|ask|all|none) ;; *) echo "--optional-deps : ask, all ou none" >&2; exit 2 ;; esac
+[[ -z "$RELEASE" || "$RELEASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "--release : X.Y.Z" >&2; exit 2; }
 if [[ -z "$OPT_DEPS" ]]; then
     if ((!YES)) && [[ -t 0 ]]; then OPT_DEPS=ask; else OPT_DEPS=none; fi
 fi
@@ -113,14 +122,30 @@ if ! hd_run "$(t "dépôt de hyprdesk" "hyprdesk repository") ($UP)" git fetch -
 fi
 HEAD_C="$(git rev-parse HEAD)"
 UP_C="$(git rev-parse "$UP" 2>/dev/null || echo "$HEAD_C")"
+# shellcheck source=release.sh disable=SC1091
+source scripts/release.sh
+if [[ -n "$RELEASE" ]]; then
+    # Le commit du tag chez le dépôt distant : un tag local ne prouve rien.
+    if ! git fetch -q --no-tags "${UP%%/*}" "refs/tags/v$RELEASE" >>"$HD_LOG" 2>&1 \
+        || ! UP_C="$(git rev-parse --verify -q 'FETCH_HEAD^{commit}')"; then
+        hd_die_line "$(t "tag v$RELEASE introuvable : rien n'est installé" "tag v$RELEASE not found: nothing installed")"
+        exit 1
+    fi
+    if ! hd_run "$(t "signature de la release" "release signature") v$RELEASE" release_verify_commit "$RELEASE" "$UP_C"; then
+        hd_die_line "$(t "release v$RELEASE non signée pour le commit ${UP_C:0:12}, ou signature invérifiable : rien n'est installé" \
+                         "release v$RELEASE not signed for commit ${UP_C:0:12}, or signature not verifiable: nothing installed")"
+        exit 1
+    fi
+    UP="v$RELEASE"
+    # install.sh, lancé plus bas, l'exige alors de chaque paquet.
+    export HYPRDESK_REQUIRE_SIGNATURE=1
+fi
 BEHIND="$(git rev-list --count "HEAD..$UP_C" 2>/dev/null || echo 0)"
 AHEAD="$(git rev-list --count "$UP_C..HEAD" 2>/dev/null || echo 0)"
 DIRTY="$(git status --porcelain --untracked-files=no)"
 
 # La release publiée pilote la mise à jour de hyprdesk : son paquet
 # précompilé est installé par install.sh (scripts/release.sh).
-# shellcheck source=release.sh disable=SC1091
-source scripts/release.sh
 # La version qu'installera install.sh après le git pull : celle du
 # Cargo.toml distant (lu comme donnée, validé), sinon du dépôt local.
 REL="$(git show "$UP_C:Cargo.toml" 2>/dev/null | sed -n 's/^version = "\([0-9A-Za-z.+-]*\)"$/\1/p' | head -1)"
@@ -136,7 +161,8 @@ fi
 # Binaire de la session : compilé (~/.local/bin) ou du paquet (/usr/bin).
 INSTALLED_BIN="$BIN_DIR/hyprdesk"
 [[ "$FROM_SOURCE" == 1 && -x "$INSTALLED_BIN" ]] || INSTALLED_BIN=/usr/bin/hyprdesk
-INSTALLED_V="$("$INSTALLED_BIN" --version 2>/dev/null | sed -n 's/^hyprdesk //p')"
+# Absent (127) : version inconnue, l'installation est proposée plus bas.
+INSTALLED_V="$("$INSTALLED_BIN" --version 2>/dev/null | sed -n 's/^hyprdesk //p')" || INSTALLED_V=""
 # Les binaires du dépôt, là où l'installation les pose (MLG-442).
 BINS_DIR="$BIN_DIR"
 [[ "$FROM_SOURCE" == 1 ]] || BINS_DIR=/usr/bin
@@ -272,7 +298,7 @@ fi
 # n'est plus celle de sa compilation (sinon Hyprland refuse le plugin). La
 # version ne suffit pas : un paquet recompilé garde la sienne.
 HYPRBARS_NEW=""
-if [[ "$(hyprdesk_compositeur)" != kinesis && -d "/var/cache/hyprpm/$USER/hyprland-plugins" ]] && command -v hyprpm >/dev/null 2>&1; then
+if [[ "$(hyprdesk_compositeur)" != kinesis && -d "/var/cache/hyprpm/${USER:-$(id -un)}/hyprland-plugins" ]] && command -v hyprpm >/dev/null 2>&1; then
     HB_RUN="$(hyprdesk_hyprland_abi || true)"
     HB_BUILT="$(cat "$STATE_DIR/hyprbars-hyprland" 2>/dev/null || true)"
     # hyprdesk compile lui-même Hyprbars pour chaque ABI, sans root
@@ -348,7 +374,7 @@ FAILED=()   # ce qui n'a pas pu être mis à jour (bilan, verdict de la fenêtre
 [[ -n "$HYPRBARS_NEW" ]] && hd_event plan update-hyprbars "🪟" "Hyprbars"
 greeter_stale && hd_event plan update-greeter "🚪" "$(t "Écran de connexion" "Login screen")"
 session_stale && hd_event plan update-session "🖥" "Session"
-if ((BEHIND > 0)) && [[ -z "$DIRTY" ]] && [[ "${HYPRDESK_REQUIRE_SIGNATURE:-0}" == 1 ]]; then
+if ((BEHIND > 0)) && [[ -z "$DIRTY" && -z "$RELEASE" ]] && [[ "${HYPRDESK_REQUIRE_SIGNATURE:-0}" == 1 ]]; then
     # Rien n'est tiré ni lancé si le commit distant n'est pas signé par une
     # clé de confiance (gpg.ssh.allowedSignersFile ou trousseau GnuPG).
     if ! git verify-commit "$UP_C" >>"$HD_LOG" 2>&1; then
@@ -360,7 +386,9 @@ fi
 if ((BEHIND > 0)) && [[ -z "$DIRTY" ]]; then
     HD_STEP_ID=update-pull
     hd_step "⬇" "Récupération" "Pull"
-    hd_run "git pull --ff-only" git pull -q --ff-only "${UP%%/*}" "${UP#*/}"
+    # Le commit relevé (et vérifié) plus haut, pas ce que le dépôt distant
+    # donnerait maintenant.
+    hd_run "git merge --ff-only ${UP_C:0:12}" git merge -q --ff-only "$UP_C"
 fi
 if [[ " ${PENDING[*]} " == *" hyprdesk "* ]]; then
     # Les options de la dernière installation : mêmes choix, sans repasser

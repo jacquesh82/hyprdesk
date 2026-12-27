@@ -143,6 +143,13 @@ and this project adheres to
 
 ### Fixed
 
+- **Security: automatic updates require a signature** — with *Install by
+  itself*, hyprdesk pulled the latest code and ran its scripts before checking
+  anything. It now moves to the commit of the release only, once `cosign` has
+  confirmed that the release is signed for that commit; without `cosign`, it
+  tells you about the new version instead of installing it (MLG-804).
+- `scripts/update.sh` stopped without a word when hyprdesk was not installed;
+  it now offers to install it, as intended (MLG-804).
 - **Security: importing a theme could run a command** — an imported theme
   could replace the reload command of an application theme, or drop a program or
   a launcher in the home folder, without asking. A theme now

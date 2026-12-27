@@ -20,6 +20,7 @@ fi
 bash scripts/verifier-demarrage.sh
 bash scripts/verifier-connexion.sh
 bash scripts/verifier-compositeur.sh
+bash scripts/verifier-mise-a-jour.sh
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo build --locked --workspace
