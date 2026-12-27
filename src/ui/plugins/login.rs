@@ -287,9 +287,17 @@ impl App {
             crate::i18n::tr("démon de connexion (paquet greetd)").to_string(),
         ));
         col = col.push(self.login_check(
-            s.hyprland || s.cage,
-            if s.hyprland { "Hyprland" } else { "cage" },
+            s.hyprland || s.kinesis || s.cage,
             if s.hyprland {
+                "Hyprland"
+            } else if s.kinesis {
+                "Kinesis"
+            } else {
+                "cage"
+            },
+            if s.kinesis {
+                crate::i18n::tr("Kinesis, qui affiche l'écran de connexion").to_string()
+            } else if s.hyprland {
                 crate::i18n::tr(
                     "Hyprland réduit qui affiche l'écran de connexion (cage en secours)",
                 )
@@ -323,8 +331,8 @@ impl App {
                 },
             ),
         );
-        if !(s.greetd && (s.hyprland || s.cage)) {
-            let quoi = if s.hyprland {
+        if !(s.greetd && (s.hyprland || s.kinesis || s.cage)) {
+            let quoi = if s.hyprland || s.kinesis {
                 "Installer greetd"
             } else {
                 "Installer greetd et cage"
@@ -628,7 +636,7 @@ impl App {
         } else if !s.ready() {
             col = col.push(small(
                 crate::i18n::tr(
-                    "Pour basculer, il faut greetd, Hyprland ou cage, l'utilisateur greeter, hyprdesk dans /usr \
+                    "Pour basculer, il faut greetd, Hyprland, Kinesis ou cage, l'utilisateur greeter, hyprdesk dans /usr \
                      et la configuration écrite par hyprdesk.",
                 )
                 .to_string(),

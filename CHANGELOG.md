@@ -10,6 +10,10 @@ and this project adheres to
 
 ### Added
 
+- **Login screen on Kinesis** — on a machine without Hyprland, the hyprdesk login
+  screen runs on Kinesis, and cage is no longer needed there. Sessions whose
+  program is not installed (`TryExec`) are no longer offered: on such a machine,
+  the first one is “hyprdesk on Kinesis” (QUO-18).
 - **hyprdesk on Kinesis: installation and diagnosis** — hyprdesk recognises the
   compositor in use. On Kinesis, `hyprdesk doctor`, the installer and Settings no
   longer ask for Hyprland, its portal, hyprpm or Hyprbars: screen sharing goes

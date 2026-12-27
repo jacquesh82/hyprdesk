@@ -25,6 +25,7 @@ systeme="$PATH"
 PATH="$d/bin"
 
 attendu "rien d'installé" hyprland "$(hyprdesk_compositeur)"
+attendu "écran de connexion sans compositeur" "greetd cage" "$(hyprdesk_greeter_needs | paste -sd' ')"
 attendu "portail d'Hyprland" xdg-desktop-portal-hyprland "$(portails)"
 sortie="$(hyprdesk_preflight 2>&1)" || true
 [[ "$sortie" == *"Hyprland absent"* || "$sortie" == *"Hyprland not installed"* ]] || attendu "sans compositeur" "Hyprland demandé" "$sortie"
@@ -32,6 +33,7 @@ sortie="$(hyprdesk_preflight 2>&1)" || true
 printf '#!/bin/sh\n' > "$d/usr/lib/kinesis/kinesis"
 "$(PATH="$systeme" type -P chmod)" +x "$d/usr/lib/kinesis/kinesis"
 attendu "Kinesis seul" kinesis "$(hyprdesk_compositeur)"
+attendu "écran de connexion sur Kinesis" greetd "$(hyprdesk_greeter_needs | paste -sd' ')"
 attendu "portail de Kinesis" xdg-desktop-portal-wlr "$(portails)"
 sortie="$(hyprdesk_preflight 2>&1)" || true
 [[ "$sortie" == *Kinesis* && "$sortie" != *"Hyprland absent"* && "$sortie" != *"Hyprland not installed"* ]] \
