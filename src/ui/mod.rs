@@ -436,6 +436,11 @@ impl Fade {
     fn done(&self, now: Instant) -> bool {
         now.saturating_duration_since(self.start) >= self.dur
     }
+    /// Il restait du mouvement à dessiner à la trame `last` : l'arrivée d'un
+    /// fondu fini depuis compte, sinon il se figerait juste avant.
+    fn moved_since(&self, last: Option<Instant>) -> bool {
+        last.is_none_or(|t| self.start + self.dur >= t)
+    }
 }
 
 /// Ce qu'un écran affiche comme fond : une image décodée ou un aplat.
@@ -530,6 +535,8 @@ pub struct App {
     fade: Option<Fade>,
     panel_fade: Option<Fade>,
     hover_fades: HashMap<String, Fade>,
+    /// Dernière trame d'animation traitée ([`Self::frame_damage`]).
+    last_frame: Option<Instant>,
     walls: HashMap<WallKey, image::Handle>,
     /// Trame courante des fonds vidéo, en bandes (voir `video::Tiles` : sans
     /// elles, le fond clignote).
@@ -1198,6 +1205,7 @@ impl App {
             fade: None,
             panel_fade: None,
             hover_fades: HashMap::new(),
+            last_frame: None,
             walls: HashMap::new(),
             video_walls: HashMap::new(),
             loading: HashSet::new(),
@@ -4504,7 +4512,14 @@ impl App {
             self.tour_note(c);
         }
         self.count_msg(&msg);
-        let damage = self.damage_of(&msg);
+        let mut damage = self.damage_of(&msg);
+        // Une trame qui solde une animation (surface fermée, fenêtres
+        // replacées) redessine tout, une fois.
+        let before = matches!(msg, Msg::Frame).then(|| self.frame_state());
+        let t = self.update_inner(msg);
+        if before.is_some_and(|b| b != self.frame_state()) {
+            damage = Damage::All;
+        }
         // Rien à redessiner, ou seulement des bureaux (trame vidéo) : l'arbre
         // d'accessibilité, fait de la barre et du dock, n'a pas changé.
         let still = !matches!(damage, Damage::All);
@@ -4513,7 +4528,6 @@ impl App {
             Damage::None => iced_layershell::damage::none(),
             Damage::Only(ids) => iced_layershell::damage::only(ids),
         }
-        let t = self.update_inner(msg);
         self.publish_status();
         if !still {
             self.a11y_publish();
@@ -4547,8 +4561,174 @@ impl App {
             || self.expose.as_ref().is_some_and(|e| e.press.is_some())
     }
 
+    /// Surfaces dont une animation est en cours, ou finie depuis la dernière
+    /// trame (MLG-805). Une animation nouvelle s'ajoute ici et dans
+    /// [`Self::animating`] : `chaque_animation_redessine_sa_surface` le vérifie.
+    fn frame_damage(&mut self) -> Damage {
+        // Panneaux du style Convexe : barre, cadre et dock bougent ensemble.
+        if self.convex_options().is_some() && self.convex_animating() {
+            return Damage::All;
+        }
+        let now = Instant::now();
+        let last = self.last_frame.replace(now);
+        let mut ids: HashSet<Id> = HashSet::new();
+        // Le bureau apparaît ou disparaît : son fond, et le dock avec lui.
+        if self.fade.is_some() {
+            ids.extend(self.surfaces.keys());
+            ids.extend(self.launcher_surfaces.keys());
+        }
+        // Fondu enchaîné d'un fond d'écran.
+        ids.extend(
+            self.surfaces
+                .iter()
+                .filter(|(_, m)| self.shown.get(*m).is_some_and(|s| s.prev.is_some()))
+                .map(|(id, _)| *id),
+        );
+        if self.panel_fade.is_some() {
+            ids.extend(self.panel.as_ref().map(|p| p.surface));
+        }
+        // Commandes à bascule : dans un menu de la barre, un widget du bureau
+        // ou un panneau du style Convexe.
+        let mut controls =
+            !self.control_since.is_empty() && self.cfg.general.transition != Transition::None;
+        for (key, _) in self.hover_fades.iter().filter(|(_, f)| f.moved_since(last)) {
+            if let Some(rest) = key.strip_prefix("desktop:") {
+                ids.extend(
+                    self.surfaces
+                        .keys()
+                        .filter(|id| rest.starts_with(&format!("{id:?}:"))),
+                );
+            } else if let Some(rest) = key.strip_prefix("dock-wave:") {
+                ids.extend(self.docks_of(|m| rest.starts_with(&format!("{m}:"))));
+            } else if key.starts_with("toggle:") {
+                controls = true;
+            } else {
+                return Damage::All;
+            }
+        }
+        if controls {
+            ids.extend(self.popover.as_ref().map(|p| p.win));
+            ids.extend(self.convex_frames.keys());
+            if self
+                .cfg
+                .widgets
+                .iter()
+                .any(|w| matches!(w.kind, WidgetKind::Controls))
+            {
+                ids.extend(self.surfaces.keys());
+            }
+        }
+        // Dock : apparition, lancements en cours, bulle.
+        let docks = &self.launcher_runtime.docks;
+        ids.extend(self.docks_of(|m| docks.get(m).is_some_and(|f| f.moved_since(last))));
+        if !self.launcher_runtime.launches.is_empty() {
+            ids.extend(self.launcher_surfaces.keys());
+            ids.extend(self.launcher_popup.as_ref().map(|p| p.id));
+        }
+        ids.extend(
+            self.launcher_popup
+                .as_ref()
+                .filter(|p| p.fade.moved_since(last))
+                .map(|p| p.id),
+        );
+        // Ses trames suivent le dessin d'une surface : sans elle, plus aucune.
+        if self.launcher_animating() && self.convex_options().is_none() {
+            ids.extend(self.launcher_driver());
+        }
+        if self.toasts_animating() {
+            ids.extend(self.toasts.win);
+        }
+        // La barre s'efface derrière un menu qui sort d'elle.
+        if let Some(p) = self.popover.as_ref().filter(|p| p.animating(now)) {
+            ids.extend([p.win, p.bar]);
+        }
+        ids.extend(
+            self.search
+                .as_ref()
+                .filter(|s| {
+                    [s.visibility, s.opening]
+                        .iter()
+                        .flatten()
+                        .any(|f| f.moved_since(last))
+                })
+                .map(|s| s.win),
+        );
+        ids.extend(
+            self.overview
+                .as_ref()
+                .filter(|o| o.visibility.moved_since(last))
+                .map(|o| o.win),
+        );
+        ids.extend(
+            self.expose
+                .as_ref()
+                .filter(|e| e.visibility.moved_since(last))
+                .map(|e| e.win),
+        );
+        ids.extend(
+            self.quicklook
+                .as_ref()
+                .filter(|q| q.opening.moved_since(last))
+                .map(|q| q.win),
+        );
+        Damage::Only(ids.into_iter().collect())
+    }
+
+    fn docks_of(&self, monitor: impl Fn(&str) -> bool) -> Vec<Id> {
+        self.launcher_surfaces
+            .iter()
+            .filter(|(_, s)| monitor(&s.monitor))
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    /// Le dock dont le dessin donne les trames ([`Self::subscription`]) :
+    /// celui de l'écran actif, sinon le premier, sinon la bulle.
+    fn launcher_driver(&self) -> Option<Id> {
+        let focused = self
+            .monitors
+            .iter()
+            .find(|m| m.focused)
+            .map(|m| m.name.as_str());
+        self.launcher_surfaces
+            .iter()
+            .find(|(_, s)| Some(s.monitor.as_str()) == focused)
+            .or_else(|| self.launcher_surfaces.iter().next())
+            .map(|(id, _)| *id)
+            .or_else(|| self.launcher_popup.as_ref().map(|p| p.id))
+    }
+
+    /// Ce qu'une trame solde quand une animation se termine.
+    fn frame_state(&self) -> impl PartialEq + use<> {
+        (
+            [
+                self.panel.is_some(),
+                self.launcher_popup.is_some(),
+                self.popover.is_some(),
+                self.toasts.win.is_some(),
+                self.search.is_some(),
+                self.overview.is_some(),
+                self.expose.is_some(),
+                self.fade.is_some(),
+            ],
+            self.launcher_runtime.launches.len(),
+            self.shown.values().filter(|s| s.prev.is_some()).count(),
+        )
+    }
+
     fn damage_of(&mut self, msg: &Msg) -> Damage {
         match msg {
+            Msg::Frame => self.frame_damage(),
+            // Courbes, onde et halo du Panorama : ses surfaces seules.
+            Msg::Panorama(panorama::PMsg::GraphFrame) => Damage::Only(
+                self.panorama
+                    .surfaces
+                    .keys()
+                    .chain(self.panorama.halo.keys())
+                    .copied()
+                    .chain(self.panorama.preview.map(|p| p.win))
+                    .collect(),
+            ),
             Msg::Noop | Msg::DrawerFullscreen(..) | Msg::DrawerFloats(..) => Damage::None,
             // Fantôme de HyprFiles : sa surface seule, à chaque trame.
             Msg::Desk(desktop::DMsg::GhostTick) | Msg::SnapDragTick => Damage::None,
@@ -7214,18 +7394,7 @@ impl App {
         }
         if self.animating() {
             if self.launcher_animating() && self.convex_options().is_none() {
-                let focused = self
-                    .monitors
-                    .iter()
-                    .find(|m| m.focused)
-                    .map(|m| m.name.as_str());
-                let driver = self
-                    .launcher_surfaces
-                    .iter()
-                    .find(|(_, s)| Some(s.monitor.as_str()) == focused)
-                    .or_else(|| self.launcher_surfaces.iter().next())
-                    .map(|(id, _)| *id)
-                    .or_else(|| self.launcher_popup.as_ref().map(|p| p.id));
+                let driver = self.launcher_driver();
                 subs.push(
                     iced::event::listen_raw(|event, _, id| {
                         matches!(
@@ -7938,7 +8107,7 @@ mod regression_tests {
             "deuxième relevé dans la même minute"
         );
         // Message ordinaire : tout, par prudence.
-        assert!(matches!(app.damage_of(&Msg::Frame), Damage::All));
+        assert!(matches!(app.damage_of(&Msg::OpenPanel), Damage::All));
         // Trame d'une vidéo que personne ne montre : aucune surface.
         let source: WallKey = (
             PathBuf::from("/tmp/fond.mp4"),
@@ -7957,6 +8126,113 @@ mod regression_tests {
             app.damage_of(&Msg::VideoFrame(source, frame)),
             Damage::Only(ref ids) if ids.is_empty()
         ));
+    }
+
+    /// Une trame d'animation redessine la surface qui bouge, jusqu'à son
+    /// arrivée comprise, et pas les autres (MLG-805).
+    #[test]
+    fn chaque_animation_redessine_sa_surface() {
+        let trame = |app: &mut App| match app.damage_of(&Msg::Frame) {
+            Damage::Only(ids) => ids.into_iter().collect::<HashSet<Id>>(),
+            Damage::None => HashSet::new(),
+            Damage::All => panic!("tout l'écran est redessiné"),
+        };
+        let court = |dur: u64| Fade {
+            from: 0.0,
+            to: 1.0,
+            start: Instant::now(),
+            dur: Duration::from_millis(dur),
+        };
+        let mut app = app();
+        app.monitors = vec![monitor("A", true), monitor("B", false)];
+        let [bureau_a, bureau_b, dock_a, dock_b] = [(); 4].map(|_| Id::unique());
+        app.surfaces = HashMap::from([(bureau_a, "A".into()), (bureau_b, "B".into())]);
+        for (id, m) in [(dock_a, "A"), (dock_b, "B")] {
+            app.launcher_surfaces.insert(
+                id,
+                plugins::dock::LauncherSurface {
+                    monitor: m.into(),
+                    position: crate::config::LauncherPosition::Bottom,
+                    thickness: 64,
+                    over_fullscreen: false,
+                },
+            );
+        }
+        assert!(!app.animating());
+        assert!(trame(&mut app).is_empty(), "rien ne bouge");
+
+        // Survol d'une icône du bureau : ce bureau, et son arrivée quand le
+        // fondu finit entre deux trames ; puis plus rien.
+        app.hover_fades
+            .insert(format!("desktop:{bureau_b:?}:3"), court(15));
+        assert!(app.animating());
+        assert_eq!(trame(&mut app), HashSet::from([bureau_b]));
+        std::thread::sleep(Duration::from_millis(25));
+        assert!(!app.animating());
+        assert_eq!(trame(&mut app), HashSet::from([bureau_b]), "l'arrivée");
+        assert!(trame(&mut app).is_empty(), "arrivé");
+        app.hover_fades.clear();
+
+        // Loupe du dock de B : lui, et celui de l'écran actif, dont le dessin
+        // donne les trames.
+        app.hover_fades.insert("dock-wave:B:0".into(), court(9_000));
+        assert!(app.launcher_animating());
+        assert_eq!(app.launcher_driver(), Some(dock_a));
+        assert_eq!(trame(&mut app), HashSet::from([dock_a, dock_b]));
+        app.hover_fades.clear();
+
+        // Bureau qui apparaît : fonds et docks.
+        app.fade = Some(court(9_000));
+        assert_eq!(
+            trame(&mut app),
+            HashSet::from([bureau_a, bureau_b, dock_a, dock_b])
+        );
+        app.fade = None;
+
+        // Fond d'écran qui change sur A.
+        app.shown.insert(
+            "A".into(),
+            Shown {
+                current: Wall::Color(app.cfg.general.background),
+                prev: Some(Wall::Color(app.cfg.general.background)),
+                since: Instant::now(),
+            },
+        );
+        assert!(app.animating());
+        assert_eq!(trame(&mut app), HashSet::from([bureau_a]));
+        app.shown.clear();
+
+        // Lancement en cours, bascule en attente sans rien qui la montre.
+        let _ = app.launcher_launch_started("firefox".into());
+        assert_eq!(trame(&mut app), HashSet::from([dock_a, dock_b]));
+        app.launcher_runtime.launches.clear();
+        app.control_since.insert("wifi".into(), Instant::now());
+        assert!(app.animating());
+        assert!(trame(&mut app).is_empty());
+        app.control_since.clear();
+
+        // Surfaces à elles : espaces, Exposé, tiroir des réglages.
+        let win = Id::unique();
+        app.overview = Some(overview::Overview::new(win, "A".into(), court(9_000)));
+        assert_eq!(trame(&mut app), HashSet::from([win]));
+        app.overview = None;
+        app.expose = Some(expose::Expose::new(win, "A".into(), false, court(9_000)));
+        assert_eq!(trame(&mut app), HashSet::from([win]));
+        app.expose = None;
+        let _ = app.update_inner(Msg::OpenPanel);
+        let tiroir = app.panel.as_ref().expect("tiroir ouvert").surface;
+        app.panel_fade = Some(court(9_000));
+        assert_eq!(trame(&mut app), HashSet::from([tiroir]));
+
+        // La trame qui solde une fermeture change l'état : tout est redessiné.
+        let avant = app.frame_state();
+        app.panel_fade = Some(Fade {
+            from: 1.0,
+            to: 0.0,
+            ..court(0)
+        });
+        let _ = app.update_inner(Msg::Frame);
+        assert!(app.panel.is_none() && avant != app.frame_state());
     }
 
     #[test]
