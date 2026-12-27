@@ -337,14 +337,15 @@ impl PreviewProvider for Vector {
 }
 
 pub fn render_svg(data: &[u8], edge: u32) -> Result<Preview, String> {
-    let options = resvg::usvg::Options {
-        image_href_resolver: resvg::usvg::ImageHrefResolver {
-            resolve_data: Box::new(|_, _, _| None),
-            resolve_string: Box::new(|_, _| None),
+    let options = resvg::usvg::Options::default();
+    let resolvers = resvg::usvg::Resolvers {
+        image_href: resvg::usvg::ImageHrefResolver {
+            resolve_data: Box::new(|_, _, _, _| None),
+            resolve_string: Box::new(|_, _, _| None),
         },
-        ..Default::default()
     };
-    let tree = resvg::usvg::Tree::from_data(data, &options).map_err(|e| e.to_string())?;
+    let tree =
+        resvg::usvg::Tree::from_data(data, &options, &resolvers).map_err(|e| e.to_string())?;
     let size = tree.size();
     let scale = edge as f32 / size.width().max(size.height());
     let width = (size.width() * scale).ceil().max(1.) as u32;
