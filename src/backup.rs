@@ -1041,7 +1041,7 @@ fn summarize_core(
 const ALPHABET: &[u8] = b"abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 /// Mot de passe de dépôt : 6 groupes de 5 lettres (environ 175 bits).
-pub fn generate_password(rng: &mut impl rand::Rng) -> String {
+pub fn generate_password(rng: &mut impl rand::RngExt) -> String {
     (0..6)
         .map(|_| {
             (0..5)
