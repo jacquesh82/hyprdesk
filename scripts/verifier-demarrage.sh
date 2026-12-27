@@ -76,5 +76,22 @@ end)" "hl.on(\"hyprland.start\", function()
     -- $ancienne
 end)"
 [[ "$(demarrage_etat "$d/rien.lua" "$cmd")" == absent ]] || { echo "KO fichier absent" >&2; fails=$((fails + 1)); }
+
+# unite <nom> <attendu> <dossier…> : l'unit d'un paquet qui lance autre chose.
+unite() {
+    local nom="$1" attendu="$2" rendu
+    shift 2
+    rendu="$(demarrage_unite_autre /home/x/.local/bin/hyprdesk "$@" || true)"
+    [[ "$rendu" == "$attendu" ]] && return
+    printf 'KO %s : « %s », attendu « %s »\n' "$nom" "$rendu" "$attendu" >&2
+    fails=$((fails + 1))
+}
+mkdir -p "$d/vide" "$d/paquet" "$d/meme"
+printf '[Service]\nExecStart=/usr/bin/hyprdesk daemon --replace\n' > "$d/paquet/hyprdesk.service"
+printf '[Service]\nExecStart=/home/x/.local/bin/hyprdesk start\n' > "$d/meme/hyprdesk.service"
+unite "aucune unit de paquet" "" "$d/vide"
+unite "unit d'un paquet" "$d/paquet/hyprdesk.service" "$d/vide" "$d/paquet"
+unite "unit du même programme" "" "$d/meme"
+unite "la première seule compte" "" "$d/meme" "$d/paquet"
 ((fails == 0)) || { printf '%d essai(s) en échec\n' "$fails" >&2; exit 1; }
 echo "ligne de démarrage : essais ok"
