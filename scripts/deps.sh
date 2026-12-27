@@ -733,7 +733,8 @@ hyprdesk_autologin_notes() {
 # Hyprland n'est pas là pour le porter.
 hyprdesk_greeter_needs() {
     echo greetd
-    command -v start-hyprland >/dev/null 2>&1 || command -v Hyprland >/dev/null 2>&1 || echo cage
+    command -v start-hyprland >/dev/null 2>&1 || command -v Hyprland >/dev/null 2>&1 \
+        || [[ -x "${HYPRDESK_RACINE:-}/usr/lib/kinesis/kinesis" ]] || echo cage
 }
 
 # hyprdesk_greeter_probe <gestionnaire de paquets> : pose

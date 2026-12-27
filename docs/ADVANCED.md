@@ -406,8 +406,9 @@ no animations. The greeter shows on one screen, chosen in Settings (the
 primary screen by default), and the other screens stay black. When the
 session opens, the greeter closes, Hyprland exits and greetd starts the
 session through your login shell (`$SHELL -l`), so `~/.profile` and
-`~/.bash_profile` are read, as with GDM. Without Hyprland, cage is used as a
-fallback: `cage -s -- hyprdesk greeter --window`, where `--window` opens a
+`~/.bash_profile` are read, as with GDM. Without Hyprland, Kinesis carries the
+same configuration when it is installed in `/usr/lib/kinesis`; otherwise cage is
+the fallback: `cage -s -- hyprdesk greeter --window`, where `--window` opens a
 regular full-screen window because cage has no layer-shell. A background can
 be set for landscape screens and another one for a rotated (vertical) login
 screen. Without the myMFA module, `/etc/pam.d/greetd` gets
