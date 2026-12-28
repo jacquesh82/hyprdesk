@@ -1471,6 +1471,7 @@ mod tests {
             monitor: String::new(),
             windows: 0,
             fullscreen: false,
+            layout: String::new(),
         };
         assert_eq!(next_workspace(&[]), Some(1));
         assert_eq!(next_workspace(&[ws(-98), ws(2)]), Some(3));
@@ -1584,6 +1585,7 @@ mod tests {
                 monitor: "A".into(),
                 windows: 1,
                 fullscreen: false,
+                layout: String::new(),
             })
             .collect();
         // Une seule fenêtre dans l'espace 1 : sa miniature couvre le centre
@@ -1666,6 +1668,7 @@ mod tests {
                 monitor: "A".into(),
                 windows: 1,
                 fullscreen: false,
+                layout: String::new(),
             })
             .collect();
         let bas = |app: &App| {
@@ -1734,6 +1737,7 @@ mod tests {
             monitor: "A".into(),
             windows: 1,
             fullscreen: false,
+            layout: String::new(),
         };
         app.workspaces = (1..=4).map(ws).collect();
         app.overview.as_mut().unwrap().selected = 2;
@@ -1784,6 +1788,7 @@ mod tests {
                 monitor: "A".into(),
                 windows: 1,
                 fullscreen: false,
+                layout: String::new(),
             })
             .collect();
         app.ws_geos = vec![crate::hypr::WindowGeo {

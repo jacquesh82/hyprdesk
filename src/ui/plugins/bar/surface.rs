@@ -39,6 +39,35 @@ pub const DESKTOP_WINDOWS_ICON: &str = "hyprdesk-desktop-windows-symbolic";
 /// Icône du bureau masqué (no-desktop), dessinée par hyprdesk.
 pub const DESKTOP_OFF_ICON: &str = "hyprdesk-desktop-off-symbolic";
 
+/// Rangements proposés par la barre : (nom, icône, infobulle).
+const LAYOUTS: &[(&str, &str, &str)] = &[
+    (
+        "dwindle",
+        "hyprdesk-plan-dwindle-symbolic",
+        "chaque fenêtre partage la place de la précédente",
+    ),
+    (
+        "master",
+        "hyprdesk-plan-master-symbolic",
+        "une grande fenêtre, les autres à côté",
+    ),
+    (
+        "scrolling",
+        "hyprdesk-plan-scrolling-symbolic",
+        "une bande de colonnes qui défile",
+    ),
+    (
+        "monocle",
+        "hyprdesk-plan-monocle-symbolic",
+        "une fenêtre à la fois",
+    ),
+    (
+        crate::compositeur::PLAN_LIBRE,
+        "hyprdesk-plan-free-symbolic",
+        "canevas sans bords, les fenêtres s'aimantent",
+    ),
+];
+
 /// Losange « fenêtre urgente » dessiné par hyprdesk, à côté du numéro d'un
 /// espace qui porte une fenêtre demandant l'attention.
 pub const URGENT_ICON: &str = "hyprdesk-urgent-symbolic";
@@ -50,6 +79,11 @@ pub const STATIC_ICONS: &[&str] = &[
     "user-desktop-symbolic",
     DESKTOP_WINDOWS_ICON,
     DESKTOP_OFF_ICON,
+    "hyprdesk-plan-dwindle-symbolic",
+    "hyprdesk-plan-master-symbolic",
+    "hyprdesk-plan-scrolling-symbolic",
+    "hyprdesk-plan-monocle-symbolic",
+    "hyprdesk-plan-free-symbolic",
     "audio-volume-muted-symbolic",
     "audio-volume-low-symbolic",
     "audio-volume-medium-symbolic",
@@ -2354,7 +2388,8 @@ impl App {
             }
             // Interrupteur à trois états : no-desktop, launcher-only,
             // full-desktop ; le mode en cours en couleur d'accent, un clic
-            // sur un autre y passe.
+            // sur un autre y passe. À côté, les rangements que connaît le
+            // compositeur ; une barre compacte garde les seuls modes.
             BarItem::Desktop => {
                 use crate::ui::DesktopMode as M;
                 // Le mode de cet écran (celui du workspace qu'il affiche) ;
@@ -2378,78 +2413,91 @@ impl App {
                     design::on_accent(accent, color(pal.fg, alpha), color(pal.bg, alpha))
                 };
                 let h = (bar.height as f32 * 0.66).round();
-                let seg = |m: M, icon: &str, cmd: control::Command, tip: &'static str| {
-                    let active = mode == m;
-                    let tint = if active { on_accent } else { fg };
-                    let glyph = self.icon_named(icon, isz * 0.9, tint).unwrap_or_else(|| {
-                        self.label(m.as_str().chars().take(1).collect::<String>(), size, tint)
-                    });
-                    iced::widget::tooltip(
-                        motion::press(
-                            button(
-                                container(glyph)
-                                    .center_x(Length::Fill)
-                                    .center_y(Length::Fill),
+                let seg =
+                    |active: bool, name: &'static str, icon: &str, msg: Msg, tip: &'static str| {
+                        let tint = if active { on_accent } else { fg };
+                        let glyph = self.icon_named(icon, isz * 0.9, tint).unwrap_or_else(|| {
+                            self.label(name.chars().take(1).collect::<String>(), size, tint)
+                        });
+                        iced::widget::tooltip(
+                            motion::press(
+                                button(
+                                    container(glyph)
+                                        .center_x(Length::Fill)
+                                        .center_y(Length::Fill),
+                                )
+                                .width(h * 1.25)
+                                .height(h)
+                                .padding(0)
+                                .on_press(Msg::On(monitor.clone(), Box::new(msg)))
+                                .style(move |_, st| {
+                                    button::Style {
+                                        background: if active {
+                                            Some(Background::Color(accent))
+                                        } else if matches!(st, button::Status::Hovered) {
+                                            Some(Background::Color(Color {
+                                                a: 0.14 * alpha,
+                                                ..fgc
+                                            }))
+                                        } else {
+                                            None
+                                        },
+                                        text_color: tint,
+                                        border: Border::default().rounded(h / 2.0),
+                                        ..Default::default()
+                                    }
+                                }),
+                                self.bar_duration(90),
+                            ),
+                            container(
+                                text(crate::tr!("{m} — {t}", m = name, t = crate::i18n::tr(tip)))
+                                    .font(self.font)
+                                    .size(crate::ui::tokens::ts(12.0)),
                             )
-                            .width(h * 1.25)
-                            .height(h)
-                            .padding(0)
-                            .on_press(Msg::On(monitor.clone(), Box::new(Msg::Control(cmd))))
-                            .style(move |_, st| button::Style {
-                                background: if active {
-                                    Some(Background::Color(accent))
-                                } else if matches!(st, button::Status::Hovered) {
-                                    Some(Background::Color(Color {
-                                        a: 0.14 * alpha,
-                                        ..fgc
-                                    }))
-                                } else {
-                                    None
-                                },
-                                text_color: tint,
-                                border: Border::default().rounded(h / 2.0),
+                            .padding([4, 8])
+                            .style(move |_| container::Style {
+                                background: Some(Background::Color(color(pal.bg, 0.96))),
+                                border: Border::default().rounded(8),
+                                text_color: Some(fgc),
                                 ..Default::default()
                             }),
-                            self.bar_duration(90),
-                        ),
-                        container(
-                            text(crate::tr!(
-                                "{m} — {t}",
-                                m = m.as_str(),
-                                t = crate::i18n::tr(tip)
-                            ))
-                            .font(self.font)
-                            .size(crate::ui::tokens::ts(12.0)),
+                            if bar.position == BarPosition::Top {
+                                tooltip::Position::Bottom
+                            } else {
+                                tooltip::Position::Top
+                            },
                         )
-                        .padding([4, 8])
+                    };
+                let track = |segments: Element<'a, Msg>| {
+                    container(segments)
+                        .padding(2)
                         .style(move |_| container::Style {
-                            background: Some(Background::Color(color(pal.bg, 0.96))),
-                            border: Border::default().rounded(8),
-                            text_color: Some(fgc),
+                            background: (!uni).then_some(Background::Color(Color {
+                                a: 0.10 * alpha,
+                                ..fgc
+                            })),
+                            border: Border::default().rounded(h / 2.0 + 2.0),
                             ..Default::default()
-                        }),
-                        if bar.position == BarPosition::Top {
-                            tooltip::Position::Bottom
-                        } else {
-                            tooltip::Position::Top
-                        },
-                    )
+                        })
                 };
-                container(
+                let desk = |m: M, icon: &str, cmd: control::Command, tip: &'static str| {
+                    seg(mode == m, m.as_str(), icon, Msg::Control(cmd), tip)
+                };
+                let desks = track(
                     row![
-                        seg(
+                        desk(
                             M::NoDesktop,
                             DESKTOP_OFF_ICON,
                             control::Command::Hide,
                             "bureau masqué"
                         ),
-                        seg(
+                        desk(
                             M::LauncherOnly,
                             DESKTOP_WINDOWS_ICON,
                             control::Command::LauncherOnly,
                             "fenêtres et lanceur"
                         ),
-                        seg(
+                        desk(
                             M::FullDesktop,
                             "user-desktop-symbolic",
                             control::Command::Show,
@@ -2457,18 +2505,26 @@ impl App {
                         ),
                     ]
                     .spacing(2)
-                    .align_y(Alignment::Center),
-                )
-                .padding(2)
-                .style(move |_| container::Style {
-                    background: (!uni).then_some(Background::Color(Color {
-                        a: 0.10 * alpha,
-                        ..fgc
-                    })),
-                    border: Border::default().rounded(h / 2.0 + 2.0),
-                    ..Default::default()
-                })
-                .into()
+                    .align_y(Alignment::Center)
+                    .into(),
+                );
+                let known = self.bar_layouts();
+                if compact || known.is_empty() {
+                    return desks.into();
+                }
+                let here = self.layout_on(&monitor);
+                let mut plans = row![].spacing(2).align_y(Alignment::Center);
+                for (name, icon, tip) in LAYOUTS {
+                    if known.contains(name) {
+                        let msg = Msg::SetLayout(name.to_string());
+                        plans = plans.push(seg(here == Some(*name), name, icon, msg, tip));
+                    }
+                }
+                let plans = track(plans.into());
+                row![desks, plans]
+                    .spacing(6)
+                    .align_y(Alignment::Center)
+                    .into()
             }
             BarItem::Volume => {
                 let label = match self.volume {

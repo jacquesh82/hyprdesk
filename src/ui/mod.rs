@@ -187,6 +187,8 @@ pub enum Msg {
     BarWorkspace(String, String),
     /// Barre : molette sur les workspaces (écran, ±1).
     BarScroll(String, i32),
+    /// Barre : rangement des fenêtres (`dwindle`, `master`…).
+    SetLayout(String),
     BarAnchor(Id, String, iced::Rectangle),
     ConvexFrameReady(Id),
     /// Coins actifs (MLG-364).
@@ -2556,6 +2558,24 @@ impl App {
             return DesktopMode::NoDesktop;
         }
         self.ws_mode(ws)
+    }
+
+    /// Rangements proposés par la barre : ceux que connaît le compositeur.
+    /// Aucun si le paquet Layouts, qui les pose sur Hyprland, est coupé.
+    pub(super) fn bar_layouts(&self) -> &'static [&'static str] {
+        let compositor = crate::compositeur::actuel();
+        if compositor.retient_le_rangement() || self.cfg.plugin_on(plugins::layouts::INFO.id) {
+            compositor.rangements()
+        } else {
+            &[]
+        }
+    }
+
+    /// Rangement de l'espace affiché par cet écran.
+    pub(super) fn layout_on(&self, name: &str) -> Option<&str> {
+        let shown = &self.monitors.iter().find(|m| m.name == name)?.workspace;
+        let w = self.workspaces.iter().find(|w| w.name == *shown)?;
+        Some(w.layout.as_str()).filter(|l| !l.is_empty())
     }
 
     /// Mode appliqué à un écran (surfaces, fenêtres) à la dernière synchronisation.
@@ -5368,6 +5388,31 @@ impl App {
                 },
                 |_| Msg::Noop,
             ),
+            // Le bouton répond aussitôt ; le compositeur a le dernier mot. Un
+            // espace qui a son propre rangement (Réglages → Layouts) le garde.
+            Msg::SetLayout(name) => {
+                let own = &self.cfg.general.tiling.workspaces;
+                for w in &mut self.workspaces {
+                    if !own.contains_key(&w.name) && !own.contains_key(&w.id.to_string()) {
+                        w.layout.clone_from(&name);
+                    }
+                }
+                if crate::compositeur::actuel().retient_le_rangement() {
+                    Task::perform(
+                        async move {
+                            let set = move || hypr::set_layout(&name);
+                            let _ = tokio::task::spawn_blocking(set).await;
+                            hypr::workspaces_async().await
+                        },
+                        |list| Msg::Hypr(hypr::Update::Workspaces(list)),
+                    )
+                } else {
+                    // Le même réglage que la page Layouts.
+                    Task::done(plugins::layouts::wrap(plugins::layouts::Msg::Default(
+                        Some(name),
+                    )))
+                }
+            }
             Msg::VolumeMute => self.volume_action(vec![
                 "set-mute".into(),
                 "@DEFAULT_AUDIO_SINK@".into(),
@@ -8262,6 +8307,7 @@ mod regression_tests {
             monitor: "DP-1".into(),
             windows: 1,
             fullscreen: true,
+            layout: String::new(),
         }];
         assert!(!app.screen_visible("DP-1"), "plein écran par-dessus");
         app.workspaces[0].fullscreen = false;
@@ -10022,6 +10068,33 @@ mod regression_tests {
         assert!(app.expose.as_ref().is_none_or(|e| e.visibility.to == 0.0));
     }
 
+    /// Barre, rangements : le bouton répond aussitôt, pour tous les espaces
+    /// sauf celui qui a le sien.
+    #[test]
+    fn rangement_choisi_dans_la_barre() {
+        let mut app = app();
+        app.monitors = vec![monitor("DP-1", true)];
+        let shown = app.monitors[0].workspace.clone();
+        let json = serde_json::json!([
+            {"id": 1, "name": shown, "monitor": "DP-1", "tiledLayout": "dwindle"},
+            {"id": 77, "name": "77", "monitor": "DP-1", "tiledLayout": "monocle"},
+            {"id": 78, "name": "78", "monitor": "DP-1"},
+        ]);
+        let list = hypr::parse_workspaces(&json);
+        let _ = app.update_inner(Msg::Hypr(hypr::Update::Workspaces(list)));
+        assert_eq!(app.layout_on("DP-1"), Some("dwindle"));
+        assert_eq!(app.layout_on("inconnu"), None);
+        let own = &mut std::sync::Arc::make_mut(&mut app.cfg)
+            .general
+            .tiling
+            .workspaces;
+        own.insert("77".into(), "monocle".into());
+        let _ = app.update_inner(Msg::SetLayout("master".into()));
+        assert_eq!(app.layout_on("DP-1"), Some("master"));
+        let layouts: Vec<&str> = app.workspaces.iter().map(|w| w.layout.as_str()).collect();
+        assert_eq!(layouts, ["master", "monocle", "master"]);
+    }
+
     /// MLG-363 : la rangée des espaces de l'écran surmonte les vignettes ;
     /// une vignette glissée sur un autre espace y envoie sa fenêtre (elle
     /// quitte la vue) et le départ s'annule ; un clic sans glisser l'affiche ;
@@ -10037,6 +10110,7 @@ mod regression_tests {
             monitor: mon.into(),
             windows: 0,
             fullscreen: false,
+            layout: String::new(),
         };
         app.workspaces = vec![
             ws(2, "2", "DP-1"),

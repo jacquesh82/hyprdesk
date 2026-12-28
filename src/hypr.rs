@@ -52,6 +52,8 @@ pub struct Workspace {
     pub windows: u32,
     /// Une fenêtre y est en plein écran (`hasfullscreen`).
     pub fullscreen: bool,
+    /// Son rangement (`tiledLayout`) : `dwindle`, `master`…
+    pub layout: String,
 }
 
 pub fn parse_workspaces(v: &Value) -> Vec<Workspace> {
@@ -66,6 +68,7 @@ pub fn parse_workspaces(v: &Value) -> Vec<Workspace> {
                         monitor: w["monitor"].as_str().unwrap_or("").to_string(),
                         windows: w["windows"].as_u64().unwrap_or(0) as u32,
                         fullscreen: w["hasfullscreen"].as_bool().unwrap_or(false),
+                        layout: w["tiledLayout"].as_str().unwrap_or("").to_string(),
                     })
                 })
                 .filter(|w| !w.name.starts_with("special:"))
@@ -161,6 +164,19 @@ pub fn focus_workspace(target: &str) -> Result<(), ipc::IpcError> {
             "{}",
             crate::tr!("workspace {target} : {r}", target = target, r = r)
         );
+    }
+    Ok(())
+}
+
+/// Change le rangement de tous les espaces. Kinesis seulement : il le retient
+/// avec la session ; sur Hyprland, c'est un réglage (`crate::tiling`).
+pub fn set_layout(name: &str) -> Result<(), ipc::IpcError> {
+    let r = ipc::dispatch(&format!(
+        "hl.dsp.layout({{ name = \"{}\" }})",
+        ipc::lua_escape(name)
+    ))?;
+    if r.trim() != "ok" {
+        tracing::warn!("rangement {name} : {r}");
     }
     Ok(())
 }
