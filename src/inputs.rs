@@ -271,6 +271,10 @@ fn ours(content: &str) -> bool {
 
 /// Applique à chaud (Hyprland relit aussitôt).
 pub fn apply(i: &Inputs) -> Result<(), String> {
+    // Enregistré, il s'applique : rien à poser d'avance.
+    if crate::declarations::ici() {
+        return Ok(());
+    }
     let r = ipc::eval(&i.lua()).map_err(|e| e.to_string())?;
     if r.trim() != "ok" {
         return Err(r.trim().to_string());
@@ -280,6 +284,10 @@ pub fn apply(i: &Inputs) -> Result<(), String> {
 
 /// Enregistre `inputs.lua` ; celui d'un autre outil est gardé une fois en `.bak`.
 pub fn save(path: &Path, i: &Inputs) -> std::io::Result<()> {
+    if crate::declarations::ici() {
+        return crate::declarations::poser(crate::declarations::ENTREES, &i.lua(), path)
+            .map_err(std::io::Error::other);
+    }
     let previous = std::fs::read_to_string(path).unwrap_or_default();
     if !previous.is_empty() && !ours(&previous) {
         let bak = path.with_extension("lua.bak");

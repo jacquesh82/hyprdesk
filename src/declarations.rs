@@ -38,6 +38,18 @@ const GROUPES: &[&str] = &[
     crate::genfiles::ENTREES,
 ];
 
+/// Page Clavier et souris (`inputs.lua` sur Hyprland).
+pub const ENTREES: &str = "inputs";
+/// Page Écrans (`monitors.lua`).
+const ECRANS: &str = "monitors";
+/// Page Démarrage automatique (`autostart.lua`).
+const DEMARRAGE: &str = "autostart";
+/// La liste de cette page, lignes coupées comprises : [active, commande].
+const DEMARRAGE_LISTE: &str = "autostart.list";
+/// Une disposition d'écrans revient d'elle-même au bout de ces secondes. Plus
+/// long que le compte à rebours de la page, qui la rend le premier.
+const ECRANS_SECONDES: u32 = 20;
+
 /// Une sorte et un nom : ce qu'une déclaration remplace.
 type Cle = (String, String);
 
@@ -308,9 +320,24 @@ fn groupe(chemin: &Path) -> Option<&'static str> {
     GROUPES.iter().find(|g| **g == nom).copied()
 }
 
+/// Les réglages du compositeur vont dans sa base, et non dans des fichiers.
+pub fn ici() -> bool {
+    crate::compositeur::actuel().reglages_en_base()
+}
+
+/// Le compositeur sait faire ce que règle cette option de Hyprland. Une option
+/// qu'il ne connaît pas n'a rien à faire sur une page.
+pub fn reglable(option: &str) -> bool {
+    !ici() || reglage(option).is_some()
+}
+
 /// Ce changement va dans la base du compositeur, et non dans un fichier.
 pub fn en_base(c: &Change) -> bool {
     groupe(&c.path).is_some()
+}
+
+fn ouvrir() -> Result<Base, String> {
+    Base::ouvrir().ok_or_else(|| crate::i18n::tr("Kinesis introuvable").to_string())
 }
 
 /// Range ces groupes dans la base au lieu d'écrire leurs fichiers.
@@ -322,13 +349,154 @@ pub fn ecrire(changements: &[&Change]) -> Result<usize, String> {
     let Some(premier) = changements.first() else {
         return Ok(0);
     };
-    let base = Base::ouvrir().ok_or_else(|| crate::i18n::tr("Kinesis introuvable"))?;
-    let n = ranger(&base, &groupes, &crate::history::motif(&premier.path))?;
+    let bilan = ranger(&ouvrir()?, &groupes, &crate::history::motif(&premier.path))?;
     // D'un bureau d'avant : la base tient désormais ce qu'ils disaient.
-    for c in changements.iter().filter(|c| c.path.is_file()) {
-        crate::config::depot::mettre_de_cote(&c.path);
+    for c in changements {
+        mettre_de_cote(&c.path);
     }
-    Ok(n)
+    Ok(bilan.changees)
+}
+
+/// Le fichier d'un bureau d'avant, que Kinesis ne lit plus.
+fn mettre_de_cote(chemin: &Path) {
+    if chemin.is_file() {
+        crate::config::depot::mettre_de_cote(chemin);
+    }
+}
+
+/// Range le groupe d'une page. Ce que Kinesis ne sait pas faire revient en
+/// erreur : le reste est enregistré, et la page dit pourquoi ce choix-là ne
+/// change rien.
+pub fn poser(groupe: &str, lua: &str, fichier: &Path) -> Result<(), String> {
+    let motif = crate::history::motif(fichier);
+    let bilan = ranger(&ouvrir()?, &[(groupe, lua)], &motif)?;
+    mettre_de_cote(fichier);
+    match bilan.sans_effet.as_slice() {
+        [] => Ok(()),
+        l => Err(crate::tr!(
+            "enregistré, mais Kinesis ne sait pas encore faire : {l}",
+            l = l.join(", ")
+        )),
+    }
+}
+
+/// Un réglage déclaré, du nom que Kinesis lui donne.
+pub fn declare(nom: &str) -> Option<Value> {
+    let c = Base::ouvrir()?.lire_configuration().ok()?;
+    let d = |d: &Declaration| d.kind == "setting" && d.name == nom;
+    c.declarations.into_iter().find(d)?.value
+}
+
+/// Tout ce qui est déclaré, dans la forme que relit `kinesis config apply`.
+pub fn copie() -> Result<String, String> {
+    let c = ouvrir()?.lire_configuration().map_err(|e| e.to_string())?;
+    serde_json::to_string_pretty(&c.declarations).map_err(|e| e.to_string())
+}
+
+/// Le lot d'écrans que Kinesis reprendra si personne ne le confirme.
+static ECRANS_EN_ATTENTE: std::sync::Mutex<Option<i64>> = std::sync::Mutex::new(None);
+
+fn ecrans_en_attente() -> Option<i64> {
+    ECRANS_EN_ATTENTE.lock().ok()?.take()
+}
+
+/// Applique une disposition à l'essai : sans [`garder_ecrans`], Kinesis la
+/// reprend de lui-même, même si le bureau a disparu entre-temps.
+pub fn essayer_ecrans(lua: &str) -> Result<(), String> {
+    let base = ouvrir()?;
+    // Il refuse un second essai sur les mêmes écrans : le premier est rendu.
+    if let Some(lot) = ecrans_en_attente() {
+        let _ = base.reprendre(lot);
+    }
+    let lot = essai_ecrans(&base, lua)?;
+    if let Ok(mut attente) = ECRANS_EN_ATTENTE.lock() {
+        *attente = lot;
+    }
+    Ok(())
+}
+
+fn essai_ecrans(base: &Base, lua: &str) -> Result<Option<i64>, String> {
+    let dire = |e: Echec| e.to_string();
+    let mut voulus = du_lua(ECRANS, lua)?.declarations;
+    let en_place = en_place(base)?;
+    let registre = base.lire(DOMAINE).map_err(dire)?;
+    // Un écran débranché garde sa place pour son retour.
+    for cle in registre.values.get(ECRANS).map(tenus).unwrap_or_default() {
+        if let (false, Some(v)) = (voulus.contains_key(&cle), en_place.get(&cle)) {
+            voulus.insert(cle, v.clone());
+        }
+    }
+    let motif = crate::i18n::tr("Écrans");
+    let mut lot = lot(&[(ECRANS, voulus)].into(), &en_place, &registre, motif);
+    if lot.changes.is_empty() {
+        return Ok(None);
+    }
+    lot.confirm_within = Some(ECRANS_SECONDES);
+    let r = base.configurer(&lot).map_err(dire)?;
+    Ok(r.confirm_within.map(|_| r.batch))
+}
+
+/// Garde la disposition à l'essai.
+pub fn garder_ecrans() -> Result<(), String> {
+    match ecrans_en_attente() {
+        Some(lot) => ouvrir()?.confirmer(lot).map_err(|e| e.to_string()),
+        None => Ok(()),
+    }
+}
+
+/// Rend la disposition d'avant l'essai ; faux s'il n'y en avait pas.
+pub fn rendre_ecrans() -> Result<bool, String> {
+    let Some(lot) = ecrans_en_attente() else {
+        return Ok(false);
+    };
+    ouvrir()?.reprendre(lot).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// Oublie toute disposition, écrans débranchés compris.
+pub fn oublier_ecrans() -> Result<(), String> {
+    ranger(&ouvrir()?, &[(ECRANS, "")], crate::i18n::tr("Écrans")).map(|_| ())
+}
+
+/// Les programmes lancés à l'ouverture de session : (actif, commande).
+pub fn demarrage() -> Vec<(bool, String)> {
+    let liste = || {
+        Some(
+            Base::ouvrir()?
+                .lire(DOMAINE)
+                .ok()?
+                .values
+                .remove(DEMARRAGE_LISTE)?,
+        )
+    };
+    liste().map(|v| lignes(&v)).unwrap_or_default()
+}
+
+fn lignes(v: &Value) -> Vec<(bool, String)> {
+    let ligne = |l: &Value| Some((l[0].as_bool()?, l[1].as_str()?.to_string()));
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(ligne)
+        .collect()
+}
+
+pub fn poser_demarrage(liste: &[(bool, String)]) -> Result<(), String> {
+    ranger_demarrage(&ouvrir()?, liste)
+}
+
+fn ranger_demarrage(base: &Base, liste: &[(bool, String)]) -> Result<(), String> {
+    let mut t = Traduction::default();
+    for (_, commande) in liste.iter().filter(|(actif, _)| *actif) {
+        t.rang(DEMARRAGE, "exec", json!(commande));
+    }
+    let notes = [(
+        DEMARRAGE_LISTE.to_string(),
+        (!liste.is_empty()).then(|| json!(liste)),
+    )];
+    let voulus = [(DEMARRAGE, t.declarations)].into();
+    let motif = crate::i18n::tr("Démarrage automatique");
+    envoyer(base, voulus, notes.into(), motif).map(|_| ())
 }
 
 /// Les noms qu'un groupe a déclarés, tels que [`DOMAINE`] les retient.
@@ -341,12 +509,17 @@ fn tenus(v: &Value) -> BTreeSet<Cle> {
         .collect()
 }
 
-/// Met ces groupes en accord avec leur Lua, d'un seul lot ; rend le nombre de
-/// déclarations changées. Ce que Kinesis refuse n'empêche pas le reste, et
-/// revient en erreur avec ses raisons.
-fn ranger(base: &Base, groupes: &[(&str, &str)], motif: &str) -> Result<usize, String> {
-    let dire = |e: Echec| e.to_string();
-    let mut voulus: BTreeMap<&str, BTreeMap<Cle, Value>> = BTreeMap::new();
+/// Ce qu'un rangement a changé.
+#[derive(Debug, Default, PartialEq)]
+struct Bilan {
+    changees: usize,
+    sans_effet: Vec<String>,
+}
+
+/// Met ces groupes en accord avec leur Lua, d'un seul lot.
+fn ranger(base: &Base, groupes: &[(&str, &str)], motif: &str) -> Result<Bilan, String> {
+    let mut voulus = BTreeMap::new();
+    let mut sans_effet = Vec::new();
     for (g, lua) in groupes {
         let t = du_lua(g, lua).map_err(|e| format!("{g} : {e}"))?;
         if !t.sans_effet.is_empty() {
@@ -359,19 +532,44 @@ fn ranger(base: &Base, groupes: &[(&str, &str)], motif: &str) -> Result<usize, S
                 )
             );
         }
-        voulus.insert(g, t.declarations);
+        sans_effet.extend(t.sans_effet);
+        voulus.insert(*g, t.declarations);
     }
-    let en_place: BTreeMap<Cle, Value> = base
-        .lire_configuration()
-        .map_err(dire)?
-        .declarations
+    Ok(Bilan {
+        changees: envoyer(base, voulus, BTreeMap::new(), motif)?,
+        sans_effet,
+    })
+}
+
+fn en_place(base: &Base) -> Result<BTreeMap<Cle, Value>, String> {
+    let c = base.lire_configuration().map_err(|e| e.to_string())?;
+    let paire = |d: Declaration| Some(((d.kind, d.name), d.value?));
+    Ok(c.declarations.into_iter().filter_map(paire).collect())
+}
+
+/// Envoie ce qui a changé et rend le nombre de déclarations changées. Ce que
+/// Kinesis refuse n'empêche pas le reste, et revient en erreur avec ses
+/// raisons. `notes` : ce que [`DOMAINE`] retient en plus des noms.
+fn envoyer(
+    base: &Base,
+    mut voulus: BTreeMap<&str, BTreeMap<Cle, Value>>,
+    notes: BTreeMap<String, Option<Value>>,
+    motif: &str,
+) -> Result<usize, String> {
+    let en_place = en_place(base)?;
+    let registre = base.lire(DOMAINE).map_err(|e| e.to_string())?;
+    let notes: BTreeMap<_, _> = notes
         .into_iter()
-        .filter_map(|d| Some(((d.kind, d.name), d.value?)))
+        .filter(|(nom, v)| registre.values.get(nom) != v.as_ref())
         .collect();
-    let registre = base.lire(DOMAINE).map_err(dire)?;
     let mut fautes: Vec<Faute> = Vec::new();
     loop {
-        let lot = lot(&voulus, &en_place, &registre, motif);
+        let mut lot = lot(&voulus, &en_place, &registre, motif);
+        if !notes.is_empty() {
+            let depot = lot.domains.entry(DOMAINE.into());
+            let depot = depot.or_insert_with(|| depot_de(&registre));
+            depot.values.extend(notes.clone());
+        }
         let n = lot.changes.len();
         if n == 0 && lot.domains.is_empty() {
             break fini(0, &fautes);
@@ -385,14 +583,17 @@ fn ranger(base: &Base, groupes: &[(&str, &str)], motif: &str) -> Result<usize, S
             }
             Err(Echec::Refus(dites)) => {
                 let avant = fautes.len();
+                let mut autres = Vec::new();
                 for f in dites {
                     let cle = (f.kind.clone().unwrap_or_default(), f.name.clone());
-                    let retire = voulus.values_mut().any(|v| v.remove(&cle).is_some());
-                    if retire {
-                        fautes.push(f);
-                    } else if fautes.len() == avant {
-                        return Err(Echec::Refus(vec![f]).to_string());
+                    match voulus.values_mut().any(|v| v.remove(&cle).is_some()) {
+                        true => fautes.push(f),
+                        false => autres.push(f),
                     }
+                }
+                // Rien à retirer : le même lot serait refusé sans fin.
+                if fautes.len() == avant {
+                    return Err(Echec::Refus(autres).to_string());
                 }
             }
             Err(e) => return Err(e.to_string()),
@@ -404,6 +605,15 @@ fn fini(n: usize, fautes: &[Faute]) -> Result<usize, String> {
     match fautes {
         [] => Ok(n),
         _ => Err(Echec::Refus(fautes.to_vec()).to_string()),
+    }
+}
+
+/// Une écriture vide dans [`DOMAINE`], à la bonne version.
+fn depot_de(registre: &crate::kinesis_db::Domaine) -> Depot {
+    Depot {
+        version: VERSION,
+        from: (registre.version < VERSION).then_some(registre.version),
+        values: BTreeMap::new(),
     }
 }
 
@@ -456,14 +666,11 @@ fn lot(
         .collect();
     let mut domains = BTreeMap::new();
     if !noms.is_empty() {
-        domains.insert(
-            DOMAINE.to_string(),
-            Depot {
-                version: VERSION,
-                from: (registre.version < VERSION).then_some(registre.version),
-                values: noms,
-            },
-        );
+        let depot = Depot {
+            values: noms,
+            ..depot_de(registre)
+        };
+        domains.insert(DOMAINE.to_string(), depot);
     }
     Lot {
         reason: motif.to_string(),
@@ -691,6 +898,10 @@ mod tests {
         assert!(tout.contains_key(&cle("env", "XDG_CURRENT_DESKTOP")));
     }
 
+    fn changees(b: &Base, groupes: &[(&str, &str)], motif: &str) -> usize {
+        ranger(b, groupes, motif).unwrap().changees
+    }
+
     fn noms(k: &Papier) -> Vec<(String, Value)> {
         let t = k.tenu.lock().unwrap();
         let mut v: Vec<_> = t
@@ -723,20 +934,14 @@ mod tests {
         let regles = "hl.window_rule({ match = { class = \"a\" }, float = true })\n\
                       hl.window_rule({ match = { class = \"b\" }, float = true })";
         let env = "hl.env(\"A\", \"1\")";
-        assert_eq!(
-            ranger(&b, &[("rules", regles), ("env", env)], "essai"),
-            Ok(3)
-        );
+        assert_eq!(changees(&b, &[("rules", regles), ("env", env)], "essai"), 3);
         assert_eq!(noms(&k).len(), 4);
         // Déjà ainsi : aucun lot.
-        assert_eq!(
-            ranger(&b, &[("rules", regles), ("env", env)], "essai"),
-            Ok(0)
-        );
+        assert_eq!(changees(&b, &[("rules", regles), ("env", env)], "essai"), 0);
         assert_eq!(lots(&k), 1);
         // Une règle de moins ; l'autre groupe n'est pas concerné.
         let moins = "hl.window_rule({ match = { class = \"b\" }, float = true })";
-        assert_eq!(ranger(&b, &[("rules", moins)], "essai"), Ok(2));
+        assert_eq!(changees(&b, &[("rules", moins)], "essai"), 2);
         assert_eq!(
             noms(&k),
             [
@@ -760,7 +965,7 @@ mod tests {
         let b = k.base();
         let a = "hl.env(\"A\", \"1\")";
         ranger(&b, &[("env", a), ("system", a)], "essai").unwrap();
-        assert_eq!(ranger(&b, &[("env", "")], "essai"), Ok(0));
+        assert_eq!(changees(&b, &[("env", "")], "essai"), 0);
         assert_eq!(noms(&k), [("env A".to_string(), json!("1"))]);
         ranger(&b, &[("system", "")], "essai").unwrap();
         assert!(noms(&k).is_empty());
@@ -791,6 +996,101 @@ mod tests {
         // Un domaine refusé arrête tout.
         k.tenu.lock().unwrap().refus = Some("non".into());
         assert!(ranger(&b, &[("env", "hl.env(\"B\", \"1\")")], "essai").is_err());
+    }
+
+    #[test]
+    fn des_ecrans_a_l_essai() {
+        let k = Papier::lancer("ecrans");
+        let b = k.base();
+        let deux = "hl.monitor({ output = \"DP-1\", mode = \"1920x1080@60\", scale = 1 })\n\
+                    hl.monitor({ output = \"DP-2\", mode = \"1280x720@60\", scale = 1 })";
+        assert!(essai_ecrans(&b, deux).unwrap().is_some());
+        // DP-2 débranché : sa place reste, seul DP-1 change.
+        let un = "hl.monitor({ output = \"DP-1\", disabled = true })";
+        assert!(essai_ecrans(&b, un).unwrap().is_some());
+        assert_eq!(
+            noms(&k),
+            [
+                ("monitor DP-1".to_string(), json!({"disabled": true})),
+                (
+                    "monitor DP-2".into(),
+                    json!({"mode": "1280x720@60", "scale": 1})
+                ),
+            ]
+        );
+        assert_eq!(essai_ecrans(&b, un), Ok(None), "déjà ainsi");
+        let t = k.tenu.lock().unwrap();
+        let delais: Vec<_> = t
+            .recues
+            .iter()
+            .filter_map(|r| r.get("configure")?.get("confirm_within"))
+            .collect();
+        assert_eq!(delais, [&json!(20), &json!(20)]);
+    }
+
+    #[test]
+    fn le_demarrage_garde_ses_lignes_coupees() {
+        let k = Papier::lancer("demarrage");
+        let b = k.base();
+        let liste = [
+            (true, "a".to_string()),
+            (false, "b".into()),
+            (true, "c".into()),
+        ];
+        ranger_demarrage(&b, &liste).unwrap();
+        assert_eq!(
+            noms(&k),
+            [
+                ("exec autostart/000".to_string(), json!("a")),
+                ("exec autostart/001".into(), json!("c")),
+            ]
+        );
+        let relue = |b: &Base| lignes(&b.lire(DOMAINE).unwrap().values[DEMARRAGE_LISTE]);
+        assert_eq!(relue(&b), liste);
+        // Une ligne coupée seule change la liste, pas les déclarations.
+        ranger_demarrage(&b, &[(true, "a".into()), (true, "c".into())]).unwrap();
+        assert_eq!((noms(&k).len(), relue(&b).len()), (2, 2));
+        ranger_demarrage(&b, &[]).unwrap();
+        assert!(noms(&k).is_empty() && b.lire(DOMAINE).unwrap().values.is_empty());
+    }
+
+    /// Contre un Kinesis en marche, dans une session d'essai jetable :
+    /// `KINESIS_ECRAN=<sortie>` et `--ignored`.
+    #[test]
+    #[ignore = "demande un Kinesis d'essai en marche"]
+    fn kinesis_en_marche() {
+        let ecran = std::env::var("KINESIS_ECRAN").unwrap();
+        let lua = |echelle: &str| {
+            format!(
+                "hl.monitor({{ output = \"{ecran}\", mode = \"1600x900@60\", \
+                 position = \"0x0\", scale = {echelle}, transform = 0, vrr = 0 }})"
+            )
+        };
+        let tenu = || {
+            let cle = cle("monitor", &ecran);
+            en_place(&ouvrir().unwrap()).unwrap().remove(&cle)
+        };
+        assert!(ici());
+        // Rendu à la demande.
+        essayer_ecrans(&lua("2")).unwrap();
+        assert_eq!(tenu().unwrap()["scale"], json!(2));
+        assert_eq!(rendre_ecrans(), Ok(true));
+        assert_eq!((tenu(), rendre_ecrans()), (None, Ok(false)));
+        // Deux essais de suite, puis gardé.
+        essayer_ecrans(&lua("2")).unwrap();
+        essayer_ecrans(&lua("1.25")).unwrap();
+        garder_ecrans().unwrap();
+        assert_eq!(tenu().unwrap()["scale"], json!(1.25));
+        // Oublié sans confirmation : Kinesis le reprend seul.
+        essayer_ecrans(&lua("2")).unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(ECRANS_SECONDES as u64 + 2));
+        assert_eq!(tenu().unwrap()["scale"], json!(1.25));
+        let demarrage = [
+            (true, "touch /tmp/lance".to_string()),
+            (false, "touch /tmp/coupe".into()),
+        ];
+        poser_demarrage(&demarrage).unwrap();
+        assert_eq!(super::demarrage(), demarrage);
     }
 
     /// Sur Hyprland, tout reste en fichiers.

@@ -444,12 +444,24 @@ pub fn detect() -> Result<Vec<Screen>, ipc::IpcError> {
 
 /// Applique une disposition à chaud.
 pub fn apply(list: &[Screen]) -> Result<(), String> {
+    if crate::declarations::ici() {
+        let lua: Vec<String> = list.iter().map(Screen::lua).collect();
+        return crate::declarations::essayer_ecrans(&lua.join("\n"));
+    }
     let lua: Vec<String> = list.iter().map(Screen::lua_live).collect();
     let r = ipc::eval(&lua.join("\n")).map_err(|e| e.to_string())?;
     if r.trim() != "ok" {
         return Err(r.trim().to_string());
     }
     Ok(())
+}
+
+/// Rend la disposition d'avant le dernier [`apply`].
+pub fn revert(previous: &[Screen]) -> Result<(), String> {
+    if crate::declarations::ici() && crate::declarations::rendre_ecrans()? {
+        return Ok(());
+    }
+    apply(previous)
 }
 
 // ---------------------------------------------------------------------------
@@ -761,6 +773,9 @@ fn ours(content: &str) -> bool {
 /// Enregistre la disposition. Un `monitors.lua` d'un autre outil est gardé
 /// une fois en `.bak`.
 pub fn save(path: &Path, list: &[Screen]) -> std::io::Result<()> {
+    if crate::declarations::ici() {
+        return crate::declarations::garder_ecrans().map_err(std::io::Error::other);
+    }
     let previous = std::fs::read_to_string(path).unwrap_or_default();
     if !previous.is_empty() && !ours(&previous) {
         let bak = path.with_extension("lua.bak");

@@ -466,6 +466,10 @@ pub fn apply(config_path: &Path, plan: &Plan, opts: Apply) -> Result<PathBuf, St
     {
         std::fs::write(backup.join("settings.lua"), s).map_err(|e| e.to_string())?;
     }
+    if crate::declarations::ici() && opts.live {
+        let copie = crate::declarations::copie()?;
+        std::fs::write(backup.join("kinesis.json"), copie).map_err(|e| e.to_string())?;
+    }
     for h in &plan.held {
         match h {
             Held::Binds => keep(&crate::binds_file::path(config_path), "binds.lua")?,
@@ -569,6 +573,10 @@ fn reset_held(
                 crate::inputs::apply(&i)?;
             }
             Ok(())
+        }
+        Held::Monitors if crate::declarations::ici() => crate::declarations::oublier_ecrans(),
+        Held::Autostart if crate::declarations::ici() => {
+            crate::session_start::save_ours(config_path, &[])
         }
         Held::Monitors => {
             let p = crate::screens::monitors_path(config_path);

@@ -8037,3 +8037,5 @@
 "Lua personnel (kinesis.db) : lua | lua export <dossier> | lua import <fichier|dossier>" = "Personal Lua (kinesis.db): lua | lua export <folder> | lua import <file|folder>"
 "Kinesis introuvable" = "Kinesis not found"
 "sans effet sur Kinesis ({g}) : {liste}" = "without effect on Kinesis ({g}): {liste}"
+"enregistré, mais Kinesis ne sait pas encore faire : {l}" = "saved, but Kinesis cannot do this yet: {l}"
+"Kinesis ne propose pas encore ce réglage." = "Kinesis does not offer this setting yet."

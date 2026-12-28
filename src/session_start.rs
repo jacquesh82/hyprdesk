@@ -291,6 +291,17 @@ pub fn without_line(src: &str, line: usize, command: &str) -> Option<String> {
 
 /// Les deux listes : (hyprdesk, hyprland.lua). hyprland.lua absent : vide.
 pub fn read(config_path: &Path) -> (Vec<Item>, Vec<Item>) {
+    if crate::declarations::ici() {
+        let ours = crate::declarations::demarrage().into_iter().enumerate();
+        let item = |(line, (enabled, command))| Item {
+            command,
+            enabled,
+            note: None,
+            line,
+            locked: false,
+        };
+        return (ours.map(item).collect(), Vec::new());
+    }
     let ours = std::fs::read_to_string(lua_path(config_path))
         .map(|s| scan_ours(&s))
         .unwrap_or_default();
@@ -311,6 +322,9 @@ fn backup(path: &Path, src: &str) -> std::io::Result<()> {
 
 /// Enregistre `autostart.lua`, puis s'assure que hyprland.lua le charge.
 pub fn save_ours(config_path: &Path, items: &[(bool, String)]) -> Result<(), String> {
+    if crate::declarations::ici() {
+        return crate::declarations::poser_demarrage(items);
+    }
     let hypr = hyprland_path(config_path);
     let src = std::fs::read_to_string(&hypr)
         .map_err(|e| crate::tr!("{p} illisible : {e}", p = hypr.display(), e = e))?;

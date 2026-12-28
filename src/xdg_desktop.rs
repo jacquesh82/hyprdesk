@@ -79,7 +79,11 @@ pub fn explicit(env: &[(String, String)]) -> Option<&str> {
 /// Ligne de `env.lua` : la valeur de hyprdesk, sauf choix explicite (la
 /// ligne de l'utilisateur est alors écrite avec ses autres variables).
 pub fn env_line(env: &[(String, String)]) -> Option<(&'static str, &'static str)> {
-    explicit(env).is_none().then_some((VAR, VALUE))
+    let valeur = match crate::compositeur::actuel() {
+        crate::compositeur::Compositeur::Kinesis => VALUE_KINESIS,
+        crate::compositeur::Compositeur::Hyprland => VALUE,
+    };
+    explicit(env).is_none().then_some((VAR, valeur))
 }
 
 /// Option de Hyprland qui tait l'avertissement « XDG_CURRENT_DESKTOP géré

@@ -179,9 +179,13 @@ pub(in crate::ui) fn load_scaling(
 pub(in crate::ui) const SCREENS_CONFIRM_SECS: u64 = 12;
 /// Applique une disposition, puis relit l'état réel.
 pub(in crate::ui) fn apply_screens(list: Vec<Screen>) -> Task<UiMsg> {
+    then_detect(move || screens::apply(&list))
+}
+
+fn then_detect(f: impl FnOnce() -> Result<(), String> + Send + 'static) -> Task<UiMsg> {
     Task::perform(
         async move {
-            tokio::task::spawn_blocking(move || screens::apply(&list))
+            tokio::task::spawn_blocking(f)
                 .await
                 .map_err(|e| e.to_string())
                 .and_then(|r| r)
@@ -1366,7 +1370,7 @@ impl App {
             p.screens.color_asked = None;
         }
         self.screens = previous.clone();
-        apply_screens(previous)
+        then_detect(move || screens::revert(&previous))
     }
     /// Échéance passée sans confirmation : retour à la disposition d'avant.
     pub(in crate::ui) fn screens_tick(&mut self) -> Task<UiMsg> {

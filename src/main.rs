@@ -76,15 +76,19 @@ fn keyboard_cli(config_path: &std::path::Path, args: &[String]) -> ExitCode {
         );
     }
     let path = inputs::inputs_path(config_path);
+    let lieu = match hyprdesk::declarations::ici() {
+        true => "kinesis.db".to_string(),
+        false => path.display().to_string(),
+    };
     match inputs::save(&path, &i) {
         Ok(()) => {
-            println!("{}", hyprdesk::tr!("écrit : {p0}", p0 = path.display()));
+            println!("{}", hyprdesk::tr!("écrit : {p0}", p0 = lieu));
             ExitCode::SUCCESS
         }
         Err(e) => {
             eprintln!(
                 "{}",
-                hyprdesk::tr!("{p0} : {e}", p0 = path.display(), e = e.to_string())
+                hyprdesk::tr!("{p0} : {e}", p0 = lieu, e = e.to_string())
             );
             ExitCode::FAILURE
         }
