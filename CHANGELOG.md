@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-28
+
 ### Added
 
 - **Settings in their own window: `hyprdesk-settings`** — Settings are now a
@@ -106,7 +108,6 @@ and this project adheres to
   server or a project is recognized at a glance. The tint applies to every
   pane of the tab, follows the terminal when it moves to another tab or
   window, and holds when the theme changes (MLG-767).
-
 - **Settings → Backup: an overview of your data** — the page now opens on a
   dashboard: one sentence says whether your data is safe, then what is left to
   do, where every copy is (each known repository, active or not: plugged in or
@@ -116,7 +117,6 @@ and this project adheres to
   is not the active one, and from backups made by another restic tool; next to
   the original or in a folder of your choice, up to the whole backup, with its
   progress. When a repository cannot be read, the page says why (MLG-781).
-
 - **HyprFiles: every folder remembers its view** — icons, list, columns or
   gallery, sort order and icon size come back as you left them in the folder,
   after a restart too, and follow a folder renamed or moved in HyprFiles.

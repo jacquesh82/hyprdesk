@@ -37,13 +37,12 @@ Hyprland checks every write, and any change can be rolled back.
 
 <sub>70-second film; click it for the video with sound.</sub>
 
-**New in 0.5.2:** every application has [its own package](#packages) and
-installs without the desktop. HyprNote grows into a
-[text editor](#its-own-applications): tabs, a file explorer and search, syntax
-colors, files of any size, column selection, LYRA and Lua plugins. HyprFiles
-gets a Get Info window in tabs and zoom, HyprTerm hands the keyboard to the
-pane under the mouse, and Gentoo and NixOS get recipes.
-[Release notes](https://github.com/jacquesh82/hyprdesk/wiki/Release-Notes-0.5.2)
+**New in 0.6.0:** Settings open in their own window, and
+[HyprDisk](#its-own-applications) shows what takes up space on your disks.
+HyprFiles manages partitions and remembers the view of every folder, Settings
+→ Backup restores from any repository, and HyprTerm tints a terminal. Two
+security fixes concern imported themes and automatic updates.
+[Release notes](https://github.com/jacquesh82/hyprdesk/wiki/Release-Notes-0.6.0)
 
 Since 0.5, hyprdesk also runs [without systemd](#also-on-board), and windows
 can behave [the Windows 11 or the macOS way](#windows-your-way).
@@ -280,17 +279,18 @@ keyboard, theme, bar, and default apps.
 
 | Package | Debian, Ubuntu (amd64) | Fedora, openSUSE (x86_64) | Arch Linux (x86_64) | Repository |
 | --- | --- | --- | --- | --- |
-| **The desktop** (`hyprdesk`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprdesk_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprdesk-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprdesk-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/hyprdesk](https://github.com/jacquesh82/hyprdesk) |
-| **HyprFiles** (`hyprfiles`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprfiles_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprfiles-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprfiles-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/hyprfiles](https://github.com/jacquesh82/hyprfiles) |
-| **HyprTerm** (`hyprterm`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprterm_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprterm-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprterm-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/hyprterm](https://github.com/jacquesh82/hyprterm) |
-| **HyprNote** (`hyprnote`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprnote_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprnote-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprnote-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/hyprnote](https://github.com/jacquesh82/hyprnote) |
-| **HyprCalc** (`hyprcalc`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprcalc_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprcalc-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprcalc-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/hyprcalc](https://github.com/jacquesh82/hyprcalc) |
-| **HyprPerf** (`hyprperf`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprperf_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprperf-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprperf-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/hyprperf](https://github.com/jacquesh82/hyprperf) |
-| **HyprStore (preview)** (`hyprstore`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprstore_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprstore-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprstore-0.5.2-1-x86_64.pkg.tar.zst) | in hyprdesk |
+| **The desktop** (`hyprdesk`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprdesk_0.6.0-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprdesk-0.6.0-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprdesk-0.6.0-1-x86_64.pkg.tar.zst) | [jacquesh82/hyprdesk](https://github.com/jacquesh82/hyprdesk) |
+| **HyprFiles** (`hyprfiles`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprfiles_0.6.0-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprfiles-0.6.0-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprfiles-0.6.0-1-x86_64.pkg.tar.zst) | [jacquesh82/hyprfiles](https://github.com/jacquesh82/hyprfiles) |
+| **HyprTerm** (`hyprterm`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprterm_0.6.0-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprterm-0.6.0-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprterm-0.6.0-1-x86_64.pkg.tar.zst) | [jacquesh82/hyprterm](https://github.com/jacquesh82/hyprterm) |
+| **HyprNote** (`hyprnote`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprnote_0.6.0-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprnote-0.6.0-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprnote-0.6.0-1-x86_64.pkg.tar.zst) | [jacquesh82/hyprnote](https://github.com/jacquesh82/hyprnote) |
+| **HyprCalc** (`hyprcalc`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprcalc_0.6.0-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprcalc-0.6.0-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprcalc-0.6.0-1-x86_64.pkg.tar.zst) | [jacquesh82/hyprcalc](https://github.com/jacquesh82/hyprcalc) |
+| **HyprDisk** (`hyprdisk`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprdisk_0.6.0-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprdisk-0.6.0-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprdisk-0.6.0-1-x86_64.pkg.tar.zst) | in hyprdesk |
+| **HyprPerf** (`hyprperf`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprperf_0.6.0-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprperf-0.6.0-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprperf-0.6.0-1-x86_64.pkg.tar.zst) | [jacquesh82/hyprperf](https://github.com/jacquesh82/hyprperf) |
+| **HyprStore (preview)** (`hyprstore`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprstore_0.6.0-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprstore-0.6.0-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprstore-0.6.0-1-x86_64.pkg.tar.zst) | in hyprdesk |
 
 The `hyprdesk` package holds the desktop alone; each application installs
 with it or on its own
-([release page](https://github.com/jacquesh82/hyprdesk/releases/tag/v0.5.2)).
+([release page](https://github.com/jacquesh82/hyprdesk/releases/tag/v0.6.0)).
 The application repositories are mirrors of this one, with their own
 packaging and CI; so is [hyprindex](https://github.com/jacquesh82/hyprindex),
 the file index of the `hyprdesk` package. Issues and pull requests go here.

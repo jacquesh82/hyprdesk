@@ -22,7 +22,7 @@ carries one package for the desktop and one per application, each as `.deb` (amd
 | `hyprstore` | HyprStore, the software center (preview) | no |
 | `hyprnote` | HyprNote, the text editor | no |
 | `hyprcalc` | HyprCalc, the calculator | no |
-| `hyprdisk` (after 0.5.2) | HyprDisk, the disk usage analyzer | no |
+| `hyprdisk` | HyprDisk, the disk usage analyzer | no |
 
 Until 0.5.1, the `hyprdesk` package also held HyprFiles, HyprTerm, HyprPerf
 and HyprStore, and `hyprdesk-apps` held HyprNote and HyprCalc. **When you

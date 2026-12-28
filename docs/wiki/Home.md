@@ -38,17 +38,15 @@ GTK, Qt, Electron and Flatpak apps find their dialogs and services in place.
 
 ## Current release: @VERSION@
 
-Every application now has a package of its own and installs without the
-desktop. HyprNote grows into a text editor: tabs, a file explorer and search,
-syntax colors, files of any size, column selection, LYRA and Lua plugins.
-HyprFiles gets a Get Info window in tabs and zoom, and Gentoo and NixOS get
-recipes.
+Settings open in a window of their own, and HyprDisk, a disk usage analyzer,
+joins the applications. HyprFiles manages partitions and remembers the view of
+every folder. Settings → Backup becomes a dashboard that restores from any
+repository. Two security fixes concern imported themes and automatic updates.
 
-Since 0.5, hyprdesk runs without systemd, on OpenRC with elogind. In full
-desktop, windows can behave the Windows 11 or the macOS way, with matching
-title bars and snapping. HyprTerm gains profiles, plugins and images,
-HyprFiles behavior profiles and video thumbnails, and the Panorama a YouTube
-module.
+Since 0.5, every application has a package of its own, HyprNote is a text
+editor with tabs and a file explorer, and hyprdesk runs without systemd, on
+OpenRC with elogind. In full desktop, windows can behave the Windows 11 or the
+macOS way, with matching title bars and snapping.
 
 [What's new in @VERSION@](Release-Notes-@VERSION@) ·
 [What's new in 0.5.0](Release-Notes-0.5.0) ·

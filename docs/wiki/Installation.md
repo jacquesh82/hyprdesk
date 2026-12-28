@@ -58,8 +58,8 @@ To build the repository as it stands instead of the release, use
 From 0.5.2 on, the `hyprdesk` package holds the desktop alone, and each
 application has a package of its own on the
 [release page](https://github.com/jacquesh82/hyprdesk/releases/tag/@TAG@):
-`hyprfiles`, `hyprterm`, `hyprperf`, `hyprstore`, `hyprnote` and `hyprcalc`.
-They install without the desktop too.
+`hyprfiles`, `hyprterm`, `hyprperf`, `hyprstore`, `hyprnote`, `hyprcalc` and
+`hyprdisk`. They install without the desktop too.
 
 **Gentoo** (OpenRC or systemd) and **NixOS** unstable have their own recipes,
 which install the same release:
@@ -94,6 +94,7 @@ to `~/.local/bin`):
 | `hyprdesk-store` (`hyprstore`) | HyprStore, the software center (package `hyprstore`) |
 | `hyprdesk-note` (`hyprnote`) | HyprNote, the notepad (package `hyprnote`) |
 | `hyprdesk-calc` (`hyprcalc`) | HyprCalc, the calculator (package `hyprcalc`) |
+| `hyprdesk-disk` (`hyprdisk`) | HyprDisk, the disk usage analyzer (package `hyprdisk`) |
 
 ### Optional programs
 

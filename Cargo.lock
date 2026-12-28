@@ -1829,7 +1829,7 @@ dependencies = [
 
 [[package]]
 name = "hyprdesk"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -1892,7 +1892,7 @@ dependencies = [
 
 [[package]]
 name = "hyprdesk-auth"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "futures",
  "hyprdesk-compositeur",
@@ -1917,7 +1917,7 @@ dependencies = [
 
 [[package]]
 name = "hyprdesk-compositeur"
-version = "0.5.2"
+version = "0.6.0"
 
 [[package]]
 name = "hyprdesk-disk"
@@ -1987,7 +1987,7 @@ version = "0.1.0"
 
 [[package]]
 name = "hyprdesk-i18n"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "chrono",
  "hyprdesk-compositeur",

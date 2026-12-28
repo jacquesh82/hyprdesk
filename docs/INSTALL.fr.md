@@ -22,7 +22,7 @@ porte un paquet pour le bureau et un par application, chacun en `.deb` (amd64), 
 | `hyprstore` | HyprStore, le centre logiciel (avant-première) | non |
 | `hyprnote` | HyprNote, l'éditeur de texte | non |
 | `hyprcalc` | HyprCalc, la calculatrice | non |
-| `hyprdisk` (après la 0.5.2) | HyprDisk, l'analyseur d'occupation des disques | non |
+| `hyprdisk` | HyprDisk, l'analyseur d'occupation des disques | non |
 
 Jusqu'à la 0.5.1, le paquet `hyprdesk` contenait aussi HyprFiles, HyprTerm,
 HyprPerf et HyprStore, et `hyprdesk-apps` HyprNote et HyprCalc. **Pour une
