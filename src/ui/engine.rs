@@ -90,6 +90,13 @@ impl App {
         if self.preview {
             return Task::none();
         }
+        // Programme des Réglages : le bureau pose le thème choisi, la fenêtre
+        // lit celui qui est en vigueur. Bureau arrêté, elle le pose elle-même :
+        // au démarrage, le thème du moteur l'emporte sur celui des réglages.
+        if self.fenetre && !(self.sans_bureau && theme_changed && !first) {
+            self.engine_synced = true;
+            return if first { lecture() } else { Task::none() };
+        }
         self.engine_synced = true;
         let moment = if first {
             Moment::Start
@@ -105,6 +112,9 @@ impl App {
     pub(super) fn on_theme_engine_changed(&self) -> Task<Msg> {
         if self.preview {
             return Task::none();
+        }
+        if self.fenetre {
+            return lecture();
         }
         self.engine_job(Moment::External)
     }
@@ -148,6 +158,22 @@ impl App {
         }
         Task::none()
     }
+}
+
+/// Le thème en vigueur au moteur, sans rien y écrire ni toucher aux réglages.
+/// Aucun thème actif : la palette des réglages, déjà posée, reste.
+pub(super) fn lecture() -> Task<Msg> {
+    Task::perform(
+        async { tokio::task::spawn_blocking(|| bridge::active(&Roots::from_env())).await },
+        |r| match r {
+            Ok(Some(a)) => Msg::ThemeEngine(Ok((
+                a.resolved.palette,
+                a.resolved.design,
+                a.resolved.variant,
+            ))),
+            _ => Msg::Noop,
+        },
+    )
 }
 
 fn job(moment: Moment, theme: &Theme, config_path: &Path, roots: &Roots) -> Outcome {

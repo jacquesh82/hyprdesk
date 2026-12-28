@@ -272,7 +272,7 @@ impl App {
             "Un mode Concentration fait taire les notifications, sauf celles des applications qu'il autorise : elles vont à l'historique sans bulle, et un résumé les propose quand il s'éteint."
         )]
         .spacing(10);
-        if !self.toasts.active && !self.preview {
+        if !self.toasts.active && !self.preview && !self.sans_bureau {
             col = col.push(
                 text("Les notifications sont affichées par un autre démon (wayle, mako…) : les modes Concentration de hyprdesk n'ont pas d'effet.")
                     .font(self.font)

@@ -1594,6 +1594,13 @@ impl App {
                 // sont surlignés —, `SearchOpen` quitte la liste des
                 // résultats et montre le paquet : l'ordre compte.
                 let close = self.close_search();
+                if self.reglages_en_fenetre() {
+                    let page = match e.tab {
+                        Some(t) => format!("{}/{t}?{q}", e.page),
+                        None => format!("{}?{q}", e.page),
+                    };
+                    return Task::batch([close, self.ouvrir_reglages(&page)]);
+                }
                 let open = self.open_panel();
                 Task::batch([
                     close,

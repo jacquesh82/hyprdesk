@@ -441,6 +441,9 @@ pub struct Toasts {
     pub list: Vec<Toast>,
     /// hyprdesk tient le service (sinon wayle, mako… affichent).
     pub active: bool,
+    /// Copie de l'état du bureau, dans le programme des Réglages : lui seul
+    /// le publie.
+    pub copie: bool,
     /// Historique (les plus récentes d'abord), hors notifications `transient`.
     pub history: Vec<Notification>,
     /// Ne pas déranger : pas de bulle, sauf pour une notification critique.
@@ -593,7 +596,7 @@ pub(super) fn silence_ends(until: i64) -> impl Stream<Item = TMsg> {
 impl Toasts {
     /// Écrit l'état lu par le module de barre et `hyprdesk notifications`.
     fn publish(&self) {
-        if self.active {
+        if self.active && !self.copie {
             let mut state =
                 crate::notifications::render_state(self.dnd, self.dnd_until, &self.history);
             // Les demandes de silence des applications (MLG-479).
@@ -1526,6 +1529,9 @@ impl App {
         Task::none()
     }
     fn sync_convex_toasts(&mut self) -> Task<Msg> {
+        if self.fenetre {
+            return Task::none();
+        }
         let n = self.toasts.list.len();
         let duration = self.bar_duration(self.convex_options().map_or(180, |o| o.duration as u64));
         if n == 0 {
@@ -1644,6 +1650,9 @@ impl App {
     }
 
     pub(super) fn sync_toasts(&mut self) -> Task<Msg> {
+        if self.fenetre {
+            return Task::none();
+        }
         // Plus de bulle : la pile rend le clavier, quel que soit le style
         // (HIG ENT-01).
         if self.toasts.list.is_empty() && self.toasts.keyboard {

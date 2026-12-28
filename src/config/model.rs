@@ -1947,6 +1947,9 @@ pub struct General {
     pub autostart: bool,
     /// Bureau type gestionnaire de fichiers : le dossier Bureau XDG en icônes (`crate::desktop_files`).
     pub desktop_files: bool,
+    /// Les Réglages dans leur programme et leur fenêtre (MLG-799), sinon dans
+    /// le tiroir du bureau.
+    pub settings_window: bool,
     pub suspend_binds: bool,
     /// Fenêtres ouvertes depuis le bureau resté affiché : flottantes et centrées,
     /// le bureau autour d'elles.
@@ -2162,6 +2165,7 @@ impl Default for General {
             // sans doublon avec hyprland.lua ni systemd (`crate::autostart`).
             autostart: true,
             desktop_files: false,
+            settings_window: true,
             float_launched: true,
             window_profile: Default::default(),
             full_desktop_style: Default::default(),

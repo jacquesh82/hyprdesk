@@ -864,7 +864,7 @@ application launcher its button opens is the `launcher` package:
   - in `launcher-only`, a click focuses the window;
   - in `full-desktop`, the chosen window comes back alone on top of the desktop,
     and the others stay set aside;
-  - ⚙ opens the settings in their own layer.
+  - ⚙ opens Settings in their own window (`settings_window = false`: in a desktop drawer).
 
 ## 4. The three desktop modes
 

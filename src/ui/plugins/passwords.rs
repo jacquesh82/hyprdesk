@@ -398,6 +398,22 @@ impl App {
 
     pub(in crate::ui) fn passwords_update(&mut self, m: Msg) -> Task<UiMsg> {
         use super::super::mymfa::MMsg;
+        // Programme des Réglages : la carte et la recherche sont au bureau.
+        if self.fenetre {
+            let commande = match &m {
+                Msg::Fenetre => Some("open".to_string()),
+                Msg::Unlock => Some("unlock".to_string()),
+                Msg::Lock => Some("lock".to_string()),
+                Msg::Init(None) => Some("setup".to_string()),
+                Msg::Init(Some(p)) => Some(format!("setup {}", p.display())),
+                Msg::Search(p) if p.starts_with(":2fa") => Some("codes".to_string()),
+                Msg::Search(_) => Some("logins".to_string()),
+                _ => None,
+            };
+            if let Some(c) = commande {
+                return crate::ui::reglages::au_bureau(crate::control::Command::Mymfa(c));
+            }
+        }
         match m {
             Msg::Loaded(s) => {
                 if let Some(p) = self.panel.as_mut() {

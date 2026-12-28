@@ -26,7 +26,7 @@ DISTRIBUTIONS=("$@")
 HYPRDESK_ROOT="$PWD"
 # shellcheck source=deps.sh disable=SC1091
 source scripts/deps.sh
-BUREAU="${HYPRDESK_BINARIES[*]} hyprdesk-helper"
+BUREAU="${HYPRDESK_BINARIES[*]} hyprdesk-helper $HYPRDESK_REGLAGES"
 
 # Dans le conteneur : <gestionnaire> <programmes attendus> <fichiers…>, et APPS,
 # les commandes de packaging/applications.tsv.
@@ -104,6 +104,13 @@ if [ -d "$k" ]; then
            [ -e /usr/lib/systemd/user/hyprdesk.service ] && ko "l'unit de hyprdesk est là" ;;
     esac
 fi
+# Les Réglages en programme (MLG-799) : le lien mène au bureau et se nomme.
+case " $attendus " in *" hyprdesk "*)
+    [ "$(readlink /usr/bin/hyprdesk-settings)" = hyprdesk ] || ko "lien hyprdesk-settings absent"
+    v="$(hyprdesk-settings --version 2>&1 </dev/null | head -1)"
+    case "$v" in "hyprdesk-settings "[0-9]*) ;; *) ko "hyprdesk-settings --version : $v" ;; esac
+    [ -f /usr/share/applications/hyprdesk-settings.desktop ] || ko "entrée de menu des Réglages absente" ;;
+esac
 for d in /usr/share/applications/io.github.jacquesh82.Hypr*.desktop; do
     [ -e "$d" ] || continue
     x="$(sed -n 's/^Exec=\([^ ]*\).*/\1/p' "$d" | head -1)"

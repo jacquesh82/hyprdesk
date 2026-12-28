@@ -120,7 +120,7 @@ macro_rules! components {
 
 components! {
     "desktop" => [
-        clipboard_history, autostart, desktop_files, float_launched, focus, hyprbars,
+        clipboard_history, autostart, desktop_files, settings_window, float_launched, focus, hyprbars,
         window_profile, full_desktop_style, desktop_styles, hyprbars_exclude,
         hyprbars_path, show_on, mode, glass_opacity, close_on_launch,
         forced_modes, desktops, font, font_size, font_rendering, language,

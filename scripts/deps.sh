@@ -418,6 +418,34 @@ hyprdesk_bins_place() {
     done
 }
 
+# Les Réglages en programme (MLG-799) : hyprdesk sous un second nom, son
+# entrée de menu et son icône.
+HYPRDESK_REGLAGES=hyprdesk-settings
+
+# hyprdesk_reglages_place <dossier des binaires> [données] : compilation, pose
+# le lien, l'entrée et l'icône pour l'utilisateur. Un fichier du même nom qui
+# n'est pas ce lien reste.
+hyprdesk_reglages_place() {
+    local dir="$1" data="${2:-${XDG_DATA_HOME:-$HOME/.local/share}}" n="$HYPRDESK_REGLAGES" ici
+    ici="$(dirname "${BASH_SOURCE[0]}")/../packaging/reglages"
+    if [[ -e "$dir/$n" && ! -L "$dir/$n" ]]; then
+        hd_ko "$dir/$n : $(hyprdesk_t "nom déjà pris" "name already in use")"
+        return 1
+    fi
+    ln -sfn -- hyprdesk "$dir/$n" \
+        && install -Dm644 -- "$ici/$n.desktop" "$data/applications/$n.desktop" \
+        && install -Dm644 -- "$ici/$n.svg" "$data/icons/hicolor/scalable/apps/$n.svg"
+}
+
+# hyprdesk_reglages_remove <dossier des binaires> [données] : les retire.
+# Écrit le nom retiré.
+hyprdesk_reglages_remove() {
+    local dir="$1" data="${2:-${XDG_DATA_HOME:-$HOME/.local/share}}" n="$HYPRDESK_REGLAGES"
+    [[ -L "$dir/$n" ]] || return 0
+    rm -f -- "${dir:?}/$n" "$data/applications/$n.desktop" \
+        "$data/icons/hicolor/scalable/apps/$n.svg" && echo "$n"
+}
+
 # hyprdesk_bins_missing <dossier> : les binaires absents du dossier, un par
 # ligne.
 hyprdesk_bins_missing() {

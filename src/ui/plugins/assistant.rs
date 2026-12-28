@@ -138,6 +138,9 @@ impl App {
     /// Ouvre l'assistant : LYRA si elle est là, sinon l'outil IA choisi, dans
     /// le terminal. Comme le lanceur, ne change pas le mode du bureau.
     pub(in crate::ui) fn open_assistant(&mut self) -> Task<UiMsg> {
+        if self.fenetre {
+            return crate::ui::reglages::au_bureau(crate::control::Command::Assistant);
+        }
         // Tiroir affiché sur cet écran : le même geste le cache (la session
         // continue) ; sur un autre écran : il vient sur celui du clic.
         if self.chat_shown() {
@@ -216,6 +219,9 @@ impl App {
     /// LYRA présentée comme le tiroir des réglages (règle Hyprland sur sa
     /// classe `lyra`), recalculée si l'écran principal ou sa zone réservée change.
     pub(in crate::ui) fn sync_lyra_drawer(&mut self) -> Task<UiMsg> {
+        if self.fenetre {
+            return Task::none();
+        }
         let on = self.cfg.plugin_on("assistant")
             && self.cfg.general.assistant_mode == AssistantMode::Window
             && assistant::lyra_installed();

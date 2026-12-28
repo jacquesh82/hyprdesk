@@ -549,6 +549,10 @@ pub static KEYS: &[Key] = keys![
         |c| on_off(c.general.desktop_files),
         |s, v, c| { s.desktop_files = Some(parse_bool(v)?); Ok(()) },
         |s| s.desktop_files = None;
+    "settings_window", "desktop", "on | off — les Réglages s'ouvrent dans leur fenêtre ; off : dans le tiroir du bureau",
+        |c| on_off(c.general.settings_window),
+        |s, v, c| { s.settings_window = Some(parse_bool(v)?); Ok(()) },
+        |s| s.settings_window = None;
     "font", "desktop", "nom de famille — police de l'interface",
         |c| c.general.font.clone().unwrap_or_default(),
         |s, v, c| { s.font = Some(v.to_string()); Ok(()) },

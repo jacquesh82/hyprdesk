@@ -175,6 +175,7 @@ pub enum Msg {
     Autostart(bool),
     AutostartEntry(String, bool),
     DesktopFiles(bool),
+    SettingsWindow(bool),
     ComponentRestart(String),
     FloatLaunched(bool),
     /// Focus en plein bureau, enregistré ; `FocusLive` : appliqué pendant le
@@ -299,6 +300,11 @@ impl App {
                 "Fichiers du dossier Bureau et Corbeille",
                 "desktop_files",
                 self.focusable(self.toggle(g.desktop_files).on_toggle(|v| wrap(Msg::DesktopFiles(v)))),
+            ),
+            self.field(
+                "Réglages dans leur propre fenêtre (sinon dans un tiroir du bureau)",
+                "settings_window",
+                self.focusable(self.toggle(g.settings_window).on_toggle(|v| wrap(Msg::SettingsWindow(v)))),
             ),
             self.field(
                 "Bureau resté affiché : fenêtres ouvertes flottantes et centrées",
@@ -1021,7 +1027,8 @@ impl App {
         let mut col = column![].spacing(10);
         // Services qu'un autre programme tient déjà : LYRA peut aider à
         // laisser la main à hyprdesk.
-        let conflicts = crate::takeover::cached(self.toasts.active, g.clipboard_history);
+        let conflicts =
+            crate::takeover::cached(self.toasts.active || self.sans_bureau, g.clipboard_history);
         if !conflicts.is_empty() {
             col = col.push(self.section("Tenu par un autre programme"));
             col = col.push(
@@ -1249,6 +1256,10 @@ impl App {
                 }
                 Task::none()
             }
+            Msg::ForgetWindowPlaces if self.fenetre => {
+                crate::ui::reglages::au_bureau(crate::control::Command::ForgetWindowPlaces)
+                    .chain(Task::done(wrap(Msg::WindowPlacesForgotten(Ok(())))))
+            }
             Msg::ForgetWindowPlaces => {
                 let reply = self.windows.forget();
                 Task::perform(
@@ -1330,6 +1341,10 @@ impl App {
             }
             Msg::Autostart(v) => {
                 self.settings.autostart = Some(v);
+                self.commit()
+            }
+            Msg::SettingsWindow(v) => {
+                self.settings.settings_window = Some(v);
                 self.commit()
             }
             Msg::DesktopFiles(v) => {

@@ -274,6 +274,7 @@ pub struct Settings {
     pub index_autostart: Option<bool>,
     pub autostart: Option<bool>,
     pub desktop_files: Option<bool>,
+    pub settings_window: Option<bool>,
     pub float_launched: Option<bool>,
     /// Focus en plein bureau (`focus`).
     pub focus: Option<crate::config::DesktopFocus>,
@@ -586,6 +587,7 @@ impl Settings {
             index_autostart: has("index_autostart").then_some(g.index_autostart),
             autostart: has("autostart").then_some(g.autostart),
             desktop_files: has("desktop_files").then_some(g.desktop_files),
+            settings_window: has("settings_window").then_some(g.settings_window),
             float_launched: has("float_launched").then_some(g.float_launched),
             focus: has("focus").then_some(g.desktop_focus),
             window_profile: has("window_profile").then_some(g.window_profile),
@@ -961,6 +963,7 @@ impl Settings {
         set!(index_autostart, "index_autostart", g.index_autostart);
         set!(autostart, "autostart", g.autostart);
         set!(desktop_files, "desktop_files", g.desktop_files);
+        set!(settings_window, "settings_window", g.settings_window);
         set!(float_launched, "float_launched", g.float_launched);
         set!(focus, "focus", g.desktop_focus);
         set!(window_profile, "window_profile", g.window_profile);
@@ -1540,6 +1543,9 @@ impl Settings {
         }
         if let Some(v) = self.desktop_files {
             cfg.push(format!("desktop_files = {v}"));
+        }
+        if let Some(v) = self.settings_window {
+            cfg.push(format!("settings_window = {v}"));
         }
         if let Some(v) = self.hyprbars {
             cfg.push(format!("hyprbars = {v}"));

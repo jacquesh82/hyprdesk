@@ -26,7 +26,7 @@ pub static SERVED: AtomicBool = AtomicBool::new(false);
 /// Notifications gardées pour l'historique.
 pub const HISTORY: usize = 50;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum Urgency {
     Low,
     #[default]
@@ -44,7 +44,7 @@ pub enum Reason {
     Undefined = 4,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Notification {
     pub id: u32,
     pub app: String,
