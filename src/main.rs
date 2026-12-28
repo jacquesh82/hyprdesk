@@ -437,7 +437,7 @@ fn daemon(path: PathBuf, replace: bool) -> ExitCode {
                 "{}",
                 hyprdesk::tr!(
                     "configuration d'exemple écrite dans {p0}",
-                    p0 = path.display()
+                    p0 = config::depot::ou(&path)
                 )
             );
             hypr::notify(
@@ -445,7 +445,7 @@ fn daemon(path: PathBuf, replace: bool) -> ExitCode {
                 6000,
                 &hyprdesk::tr!(
                     "hyprdesk : configuration d'exemple créée — {p0}",
-                    p0 = path.display()
+                    p0 = config::depot::ou(&path)
                 ),
             );
         }
@@ -1056,7 +1056,7 @@ fn main() -> ExitCode {
             Ok(true) => {
                 println!(
                     "{}",
-                    hyprdesk::tr!("écrit : {p0}", p0 = config_path.display())
+                    hyprdesk::tr!("écrit : {p0}", p0 = config::depot::ou(&config_path))
                 );
                 install_example_widgets(&config_path);
                 ExitCode::SUCCESS
@@ -1064,12 +1064,12 @@ fn main() -> ExitCode {
             Ok(false) => {
                 println!(
                     "{}",
-                    if config_path.exists() {
-                        hyprdesk::tr!("existe déjà : {p0}", p0 = config_path.display())
+                    if config::depot::existe(&config_path) {
+                        hyprdesk::tr!("existe déjà : {p0}", p0 = config::depot::ou(&config_path))
                     } else {
                         hyprdesk::tr!(
                             "configuration déjà en place (Réglages : {p0}) ; hyprdesk.lua, facultatif, n'est pas recréé",
-                            p0 = config::lua::settings_path(&config_path).display()
+                            p0 = config::depot::ou(&config::lua::settings_path(&config_path))
                         )
                     }
                 );

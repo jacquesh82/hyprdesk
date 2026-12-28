@@ -708,6 +708,11 @@ réglage : ses seuls messages sont `Tab`, `Close`, `Commit` et `Plugin(..)`.
 4. Le démon surveille `hyprdesk/` : une écriture venue d'ailleurs (CLI,
    éditeur) est relue de la même façon.
 
+Chez `kinesis_desktop`, il n'y a pas de `settings.lua` : les mêmes réglages sont
+dans `kinesis.db`. Un paquet n'a rien à y changer, tant qu'il passe par
+`apply()` et `commit()` et qu'il lit un fichier de configuration par
+`crate::config::depot`, jamais par `std::fs`.
+
 `settings.lua` est chargé **avant** `hyprdesk.lua` : ce que l'utilisateur écrit
 à la main garde le dernier mot, et `field(…, "clé")` le signale dans la vue.
 `settings.lua` est aussi relu **seul**, sans `hyprdesk.lua`, pour l'état de

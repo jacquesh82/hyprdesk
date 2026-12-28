@@ -14,13 +14,19 @@ pub fn revision() -> u64 {
 }
 
 /// Écriture atomique ; un fichier de configuration suivi passe d'abord par
-/// l'historique (`crate::history`), qui en garde l'état d'avant.
+/// l'historique (`crate::history`), qui en garde l'état d'avant. Les réglages
+/// de kinesis_desktop vont dans `kinesis.db` (`crate::config::depot`).
 pub fn write(path: &Path, contents: &[u8], revision: u64) -> io::Result<()> {
     crate::history::before_write(path);
     let mut writes = WRITES
         .lock()
         .map_err(|_| io::Error::other("verrou d'enregistrement indisponible"))?;
     if writes.get(path).is_some_and(|last| *last > revision) {
+        return Ok(());
+    }
+    if crate::config::depot::ecrire(path, contents, &crate::history::motif(path))? {
+        writes.insert(path.to_path_buf(), revision);
+        crate::history::note(path);
         return Ok(());
     }
     let parent = path.parent().unwrap_or(Path::new("."));

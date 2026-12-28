@@ -276,6 +276,17 @@ to return to. The SUPER + Tab switcher filters it out too.
 - **Command line.** `hyprdesk config list [package] | get | set | unset` has
   the same effect as the drawer: it writes to `settings.lua`, which the daemon
   reloads right away.
+- **On Kinesis, a database instead of files.** `kinesis_desktop` keeps the same
+  settings in `~/.config/kinesis/kinesis.db`, in the domain `desktop`, through
+  the socket `$KINESIS_SOCKET` (or the `kinesis` program when no session runs).
+  `settings.lua` becomes one named value per setting (`theme.accent`,
+  `bar.height`; icons and widgets are lists), and only the differences are
+  written. `hyprdesk.lua` and the modules it requires are the Lua of that
+  domain: `kinesis_desktop config lua [export <folder> | import <file|folder>]`.
+  The rest of this page applies as is: the settings are turned back into the
+  same Lua before they are loaded. `src/config/depot.rs` is the only place that
+  knows the difference. With `--config` or `$HYPRDESK_CONFIG`, a configuration
+  stays in files.
 - **Hyprland files written by hyprdesk.** What Settings holds for Hyprland is
   written to small files next to `hyprland.lua`, loaded by a block of
   `require` at its end so they win over what comes before: `env.lua`,

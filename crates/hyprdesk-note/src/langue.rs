@@ -7,14 +7,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 static FR: AtomicBool = AtomicBool::new(true);
 
 /// `HYPRDESK_LANG`, sinon la langue de hyprdesk quand il est là
-/// (`language = "…"` de settings.lua), sinon `LC_ALL`, `LC_MESSAGES`, `LANG`.
+/// (`language = "…"` de settings.lua, ou de kinesis.db), sinon `LC_ALL`, `LC_MESSAGES`, `LANG`.
 pub fn choisir() {
     let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     let reglage = || {
         // Le bureau de cette session : hyprdesk, ou kinesis_desktop.
-        let dossier = hyprdesk_compositeur::bureau::dossier_config();
-        let src = std::fs::read_to_string(dossier.join("hyprdesk/settings.lua")).ok()?;
-        reglage_hyprdesk(&src).filter(|v| v != "auto")
+        hyprdesk_compositeur::base::reglage("language")
+            .or_else(|| {
+                let dossier = hyprdesk_compositeur::bureau::dossier_config();
+                let src = std::fs::read_to_string(dossier.join("hyprdesk/settings.lua")).ok()?;
+                reglage_hyprdesk(&src)
+            })
+            .filter(|v| v != "auto")
     };
     let choix = var("HYPRDESK_LANG")
         .or_else(reglage)

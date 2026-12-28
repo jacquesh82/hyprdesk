@@ -36,6 +36,8 @@ pub struct Facts {
     pub smartui_icons: usize,
     /// Fichiers Lua de ~/.config/hypr : (nom, généré par hyprdesk).
     pub files: Vec<(String, bool)>,
+    /// Les réglages du bureau sont dans `kinesis.db`.
+    pub base: bool,
     /// Lignes de hyprland.lua reprises par hyprdesk (`-- [hyprdesk]`).
     pub adopted: usize,
     /// Historique : nombre d'instantanés, et le plus récent (date, motif).
@@ -193,6 +195,10 @@ fn facts(config_path: &std::path::Path) -> Facts {
         })
         .collect();
     files.sort_by(|a, b| (a.1, &a.0).cmp(&(b.1, &b.0)));
+    let base = crate::config::depot::dans_la_base(config_path);
+    if base {
+        files.insert(0, ("kinesis.db".into(), true));
+    }
     let adopted = std::fs::read_to_string(dir.join(crate::compositeur::fichier()))
         .map(|s| {
             s.lines()
@@ -246,6 +252,7 @@ fn facts(config_path: &std::path::Path) -> Facts {
         deps,
         smartui_icons,
         files,
+        base,
         adopted,
         history,
     }
@@ -281,11 +288,13 @@ impl App {
                 s.to_string()
             }
         };
-        let settings = self
-            .config_path
-            .parent()
-            .map(|d| d.join("hyprdesk/settings.lua"))
-            .unwrap_or_default();
+        let (config, settings) = if f.base {
+            let base = self.config_path.with_file_name("kinesis.db");
+            (base.clone(), base)
+        } else {
+            let settings = crate::config::lua::settings_path(&self.config_path);
+            (self.config_path.clone(), settings)
+        };
         [
             format!(
                 "hyprdesk {} ({})",
@@ -310,11 +319,7 @@ impl App {
                     .clone()
                     .unwrap_or_else(|| crate::i18n::tr("absente").to_string())
             ),
-            format!(
-                "{} : {}",
-                crate::i18n::tr("Configuration"),
-                tilde(&self.config_path)
-            ),
+            format!("{} : {}", crate::i18n::tr("Configuration"), tilde(&config)),
             format!("{} : {}", crate::i18n::tr("Réglages"), tilde(&settings)),
             crate::tr!(
                 "Dépendances : {n}/{m} présentes",
@@ -465,7 +470,11 @@ impl App {
             self.section("Mises à jour de hyprdesk"),
             self.about_updates(p),
             self.section("Fichiers de configuration"),
-            text("Dans ~/.config/hypr : les fichiers générés par hyprdesk sont réécrits par les Réglages (ne pas les éditer) ; hyprland.lua et les autres restent à vous. Chaque changement est gardé 30 jours dans l'historique.")
+            text(if p.about.facts.as_ref().is_some_and(|f| f.base) {
+                "Vos réglages sont dans kinesis.db, avec ceux de Kinesis, qui les vérifie et garde chaque changement. Votre Lua y est aussi : « kinesis_desktop config lua export » le rend en fichiers, « config lua import » le reprend."
+            } else {
+                "Dans ~/.config/hypr : les fichiers générés par hyprdesk sont réécrits par les Réglages (ne pas les éditer) ; hyprland.lua et les autres restent à vous. Chaque changement est gardé 30 jours dans l'historique."
+            })
                 .font(self.font)
                 .size(crate::ui::tokens::ts(12.0))
                 .color(dim),

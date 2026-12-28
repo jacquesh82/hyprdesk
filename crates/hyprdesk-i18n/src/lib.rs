@@ -119,7 +119,24 @@ pub fn init_cli(config_path: &std::path::Path) {
 
 /// Réglage texte lu avant le chargement de la config (langue, moteur de
 /// rendu) : settings.lua puis le fichier de config, le dernier trouvé gagne.
+///
+/// Chez kinesis_desktop, `kinesis.db` passe avant eux ; ils valent encore tant
+/// qu'elle n'a rien (`src/config/depot.rs` les y reprend).
 pub fn early_setting(config_path: &std::path::Path, key: &str) -> Option<String> {
+    use hyprdesk_compositeur::{base, bureau};
+    let dans_la_base = config_path.parent() == Some(&bureau::dossier_config());
+    dans_la_base
+        .then(|| {
+            // Le Lua personnel garde le dernier mot.
+            base::lua_du_bureau()
+                .and_then(|s| setting_line(&s, key))
+                .or_else(|| base::reglage(key))
+        })
+        .flatten()
+        .or_else(|| early_setting_in_files(config_path, key))
+}
+
+fn early_setting_in_files(config_path: &std::path::Path, key: &str) -> Option<String> {
     let settings = config_path
         .parent()
         .map(|d| d.join("hyprdesk").join("settings.lua"));

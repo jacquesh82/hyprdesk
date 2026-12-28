@@ -1,8 +1,10 @@
 //! Configuration Lua : modèle, chargement, résolution par bureau, surveillance.
 
+pub mod depot;
 pub mod lua;
 pub mod model;
 pub mod resolve;
+pub mod valeurs;
 
 use std::path::{Path, PathBuf};
 
@@ -14,6 +16,24 @@ pub fn default_path() -> PathBuf {
         return PathBuf::from(p);
     }
     hyprdesk_compositeur::bureau::dossier_config().join("hyprdesk.lua")
+}
+
+/// Ce qui accompagne la configuration sans en être : widgets installés, thèmes
+/// personnels, calibrations, copies de sauvegarde. À côté d'elle chez hyprdesk ;
+/// `~/.config/kinesis` ne reçoit plus de fichier du bureau (tout y est dans
+/// `kinesis.db`), ils vont avec les données de l'utilisateur.
+pub fn dossier_annexe(config_dir: &Path) -> PathBuf {
+    use hyprdesk_compositeur::bureau::{Bureau, bureau, dossier_config};
+    if bureau() == Bureau::Kinesis && config_dir == dossier_config() {
+        return std::env::var_os("XDG_DATA_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share")
+            })
+            .join(Bureau::Kinesis.nom());
+    }
+    config_dir.join("hyprdesk")
 }
 
 /// Config d'exemple, écrite au premier lancement si aucune n'existe
@@ -78,14 +98,20 @@ pub fn starter_config(path: &Path) -> std::io::Result<Config> {
 /// clé, combinaison, commande qui la tient) : ce qui est répondu n'est plus
 /// demandé ; effacé à l'installation et à la remise à zéro (MLG-209).
 pub fn keys_answers_path(path: &Path) -> PathBuf {
-    lua::settings_path(path).with_file_name(".raccourcis-repondus")
+    a_cote(path, KEYS_ANSWERS)
 }
 
 /// Installation ou remise à zéro des raccourcis : les réponses aux conflits
 /// s'effacent, la question se pose de nouveau.
 pub fn forget_key_answers(path: &Path) {
     let _ = std::fs::remove_file(keys_answers_path(path));
-    let _ = std::fs::remove_file(lua::settings_path(path).with_file_name(".raccourcis-a-revoir"));
+    let _ = std::fs::remove_file(a_cote(path, ".raccourcis-a-revoir"));
+}
+
+const KEYS_ANSWERS: &str = ".raccourcis-repondus";
+
+fn a_cote(path: &Path, nom: &str) -> PathBuf {
+    dossier_annexe(path.parent().unwrap_or(Path::new("."))).join(nom)
 }
 
 pub fn example() -> &'static str {
@@ -99,9 +125,22 @@ pub fn example() -> &'static str {
 /// et le bureau de départ (`settings.lua`). Rien n'est recréé si l'un des
 /// deux existe : `hyprdesk.lua` supprimé ne revient pas tant que les Réglages
 /// sont là. `Ok(true)` : configuration créée.
+///
+/// Dans `kinesis.db`, d'anciens fichiers sont d'abord repris ; il n'y a pas
+/// d'exemple à écrire.
 pub fn ensure_exists(path: &Path) -> std::io::Result<bool> {
-    if path.exists() || lua::settings_path(path).exists() {
+    for p in depot::reprendre(path)? {
+        tracing::info!(
+            "{}",
+            crate::tr!("repris dans kinesis.db : {p}", p = p.display())
+        );
+    }
+    if depot::existe(path) || depot::existe(&lua::settings_path(path)) {
         return Ok(false);
+    }
+    if depot::dans_la_base(path) {
+        write_starter_settings(path)?;
+        return Ok(true);
     }
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;

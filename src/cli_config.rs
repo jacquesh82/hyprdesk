@@ -2849,6 +2849,7 @@ fx.<section.option> <valeur> | hyprland ; fx.anim.<élément> on | off | <vitess
 forced.<écran> | forced.ws:<workspace> no-desktop | launcher-only | full-desktop | none
 screen_zones.<écran> 1 | 1x2 | 1x2:1/3 | 1x3 | 1x3:1/2 | 2x2 | 3x3
 panorama.zones.<1x2|1x3|2x2|3x3>.panes <widget>,… ; panorama.zones.<1x2|1x3>.first 1/2 | 1/3 | auto
+Lua personnel (kinesis.db) : lua | lua export <dossier> | lua import <fichier|dossier>
 Historique (30 jours) : history [--json] | diff <id> | rollback <id|AAAA-MM-JJ[THH:MM]> [--yes]";
 
 /// `fx.anim.<élément>` : `on`, `off`, ou `<vitesse> [courbe] [style]`.
@@ -2906,6 +2907,37 @@ pub fn run(config_path: &Path, args: &[String]) -> Result<String, String> {
     let _reason = crate::history::reason("cli");
     match args.first().map(String::as_str).unwrap_or("list") {
         "history" | "historique" => history_list(config_path, args.iter().any(|a| a == "--json")),
+        // `hyprdesk.lua`, là où il n'est pas un fichier que l'on ouvre.
+        "lua" => {
+            use crate::config::depot;
+            let chemin = |i: usize| args.get(i).map(Path::new).ok_or_else(usage);
+            let dit = |e: std::io::Error| match e.kind() {
+                std::io::ErrorKind::NotFound => {
+                    crate::i18n::tr("aucun Lua personnel : tout vient des Réglages").to_string()
+                }
+                _ => e.to_string(),
+            };
+            match args.get(1).map(String::as_str) {
+                None => depot::lire(config_path).map_err(dit),
+                Some("export") => {
+                    let faits = depot::exporter(config_path, chemin(2)?).map_err(dit)?;
+                    let faits: Vec<_> = faits.iter().map(|p| p.display().to_string()).collect();
+                    Ok(faits.join("\n"))
+                }
+                Some("import") => {
+                    let de = chemin(2)?;
+                    crate::history::before(config_path, "cli");
+                    depot::importer(config_path, de, &crate::history::reason_label("cli"))
+                        .map_err(|e| format!("{} : {e}", de.display()))?;
+                    crate::history::note(config_path);
+                    Ok(crate::tr!(
+                        "Lua personnel rangé dans {p}",
+                        p = depot::ou(config_path)
+                    ))
+                }
+                Some(_) => Err(usage()),
+            }
+        }
         "diff" => {
             let id = args.get(1).ok_or_else(usage)?;
             let (snap, diffs) = crate::history::diff(config_path, id)?;
