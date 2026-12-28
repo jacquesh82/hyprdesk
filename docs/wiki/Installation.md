@@ -3,7 +3,8 @@
 | Requirement     | Details                                                                        |
 | --------------- | ------------------------------------------------------------------------------ |
 | System          | Linux on x86_64 or aarch64, systemd or OpenRC with elogind, and `sudo` access |
-| Desktop         | Hyprland 0.57+ and a Vulkan or GL driver                                       |
+| Compositor      | Kinesis, installed with the desktop; or Hyprland 0.57+, installed beforehand   |
+| Graphics        | a Vulkan or GL driver                                                          |
 | Package manager | pacman (Arch), apt (Debian/Ubuntu), dnf (Fedora), or zypper (openSUSE)         |
 | Build           | Rust 1.99+ and ~4 GiB free, only to build the repository or LYRA and myMFA     |
 
@@ -11,8 +12,8 @@ See [Compatibility](Compatibility) for what is tested and what is known.
 
 ## The installer
 
-Run it from a terminal in your Hyprland session. It checks your system and
-shows the selected options before making changes.
+Run it from a terminal, in a graphical session or a console. It checks your
+system and shows the selected options before making changes.
 
 ```bash
 git clone https://github.com/jacquesh82/hyprdesk
@@ -26,16 +27,26 @@ the setup assistant is a hyprdesk window; outside Wayland, or with
 `--no-gui`, it asks the same questions in the terminal. Nothing is installed
 before you confirm, and administrator steps go through your polkit agent.
 
-The assistant first asks how to install hyprdesk:
+The assistant first asks for the compositor (`--compositor kinesis|hyprland`):
 
-- **Inside Hyprland** (the default on a first install): your Hyprland
-  session and login manager stay, and hyprdesk starts from `hyprland.lua`.
-- **Full desktop**: the hyprdesk login screen (greetd) and a “hyprdesk”
-  session as well.
+- **Kinesis** (the default): the `kinesis_desktop` package brings the
+  compositor and the desktop together, and needs nothing else.
+- **Hyprland**: the `hyprdesk` package, on your own Hyprland, 0.57 or newer,
+  installed first.
+
+`kinesis_desktop` joins the releases with 0.6.0; until then,
+`./scripts/install_nightly_build.sh` builds it. Then comes how to install the
+desktop:
+
+- **Inside Kinesis**, or **inside Hyprland** (the default on a first install):
+  your login manager stays. It opens the “kinesis_desktop” session, or your
+  Hyprland session, where hyprdesk starts from `hyprland.lua`.
+- **Full desktop**: the hyprdesk login screen (greetd) as well, and on
+  Hyprland a “hyprdesk” session.
 
 In both modes, the file dialog, default apps and portals follow hyprdesk.
 Run the installer again with `--mode full|hyprland` to switch; going back
-to *inside Hyprland* gives back your previous login manager. The assistant
+to the first mode gives back your previous login manager. The assistant
 then asks for your language, keyboard and integrations. By default it
 installs the desktop with its six applications, each one its own checkbox
 (`--no-hyprterm`, `--no-apps`…); LYRA and myMFA stay off until you pick them.

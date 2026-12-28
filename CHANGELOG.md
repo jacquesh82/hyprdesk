@@ -10,6 +10,18 @@ and this project adheres to
 
 ### Added
 
+- **The installer brings Kinesis** — the setup assistant now asks for the
+  compositor first, in its window and in the terminal (`--compositor
+  kinesis|hyprland`). Kinesis is the default: the `kinesis_desktop` package holds
+  the compositor and the desktop, and needs no Hyprland. Hyprland remains a
+  choice, on version 0.57 or newer installed beforehand; without it, the
+  installer stops before any change and says what to do. A desktop already
+  installed keeps its compositor. `install_nightly_build.sh` builds Kinesis too,
+  at a commit pinned in `scripts/versions.sh`, and installs the same files as the
+  package. `update.sh` and `uninstall.sh` follow the desktop in use, or the one
+  named by `--compositor`; removing one leaves the other, its applications and
+  its theme in place. Releases publish the `kinesis_desktop` packages from 0.6.0
+  on (MLG-823).
 - **Settings in their own window: `hyprdesk-settings`** — Settings are now a
   program with an ordinary window that moves, resizes and sits in the taskbar
   like any other, with its own entry and icon in the application menu. The bar,
@@ -179,6 +191,9 @@ and this project adheres to
 
 ### Fixed
 
+- **Setup assistant on a bare system** — reading the installation plan stopped
+  without a word when `localectl` could not answer. The assistant now opens, with
+  the default keyboard (MLG-823).
 - **No more “No such file or directory” at each start on Kinesis** — the desktop
   looked for a compositor configuration file to take over, which
   `kinesis_desktop` does not have (MLG-800).

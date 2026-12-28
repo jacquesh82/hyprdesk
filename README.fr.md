@@ -265,7 +265,8 @@ ce soit.
 | Critère | Détails |
 | --- | --- |
 | Système | Linux x86_64 ou aarch64, systemd, ou OpenRC avec elogind, une session utilisateur ordinaire, et un accès `sudo` |
-| Bureau | Hyprland 0.57+ et un pilote Vulkan ou GL |
+| Compositeur | Kinesis, installé avec le bureau ; ou Hyprland 0.57+, installé avant |
+| Affichage | un pilote Vulkan ou GL |
 | Gestionnaire de paquets | pacman (Arch), apt (Debian/Ubuntu), dnf (Fedora) ou zypper (openSUSE) |
 | Construction | Rust et ~4 Gio libres, seulement pour compiler le dépôt ou LYRA et myMFA |
 
@@ -279,18 +280,32 @@ cd hyprdesk
 [dernière release](https://github.com/jacquesh82/hyprdesk/releases/latest),
 l'installe avec votre gestionnaire de paquets et met en place le reste. Pour
 compiler le dépôt en l'état, lancez plutôt
-`scripts/install_nightly_build.sh`. L'assistant demande d'abord comment
-installer hyprdesk :
+`scripts/install_nightly_build.sh`. L'assistant demande d'abord le
+compositeur, le programme qui affiche les fenêtres :
 
-- **Dans Hyprland** (le choix par défaut d'une première installation) :
-  votre session Hyprland et votre gestionnaire de connexion restent, et
-  hyprdesk démarre depuis `hyprland.lua`.
-- **Bureau complet** : l'écran de connexion hyprdesk (greetd) et une
-  session « hyprdesk » en plus.
+- **Kinesis** (par défaut) : le paquet `kinesis_desktop` apporte le
+  compositeur et le bureau ensemble. Rien d'autre n'est demandé, et un
+  Hyprland déjà là garde sa session.
+- **Hyprland** : le paquet `hyprdesk`, sur votre Hyprland. La version 0.57 ou
+  plus doit être installée avant ; sinon, l'installation s'arrête avant toute
+  modification.
+
+`--compositor kinesis|hyprland` répond d'avance. Un bureau déjà installé garde
+son compositeur quand l'installation est relancée. `kinesis_desktop` arrive
+dans les releases avec la 0.6.0 : d'ici là,
+`scripts/install_nightly_build.sh` le compile, et `scripts/install.sh` propose
+Hyprland. Vient ensuite la façon d'installer le bureau :
+
+- **Dans Kinesis**, ou **dans Hyprland** (le choix par défaut d'une première
+  installation) : votre gestionnaire de connexion reste. Il ouvre la session
+  « kinesis_desktop », ou votre session Hyprland, où hyprdesk démarre depuis
+  `hyprland.lua`.
+- **Bureau complet** : l'écran de connexion hyprdesk (greetd) en plus, et sur
+  Hyprland une session « hyprdesk ».
 
 Dans les deux modes, le dialogue de fichiers, les applications par défaut et
 les portails suivent hyprdesk. Pour changer de mode, relancez l'installation
-(`--mode full|hyprland`) ; revenir à *dans Hyprland* rend votre gestionnaire
+(`--mode full|hyprland`) ; revenir au premier mode rend votre gestionnaire
 de connexion d'avant. L'assistant demande ensuite la langue, le clavier et
 les intégrations. Par défaut, il installe le bureau avec ses applications,
 chacune sa case (`--no-hyprterm`, `--no-apps`…) ; LYRA et myMFA restent
@@ -341,8 +356,8 @@ l'installateur.
 hyprdesk est le bureau d'Hyprland. Le même bureau existe pour
 [Kinesis](https://github.com/lelabnet-creator/mindlog.kinesis), notre compositeur
 en Rust, sous le nom `kinesis_desktop` : son paquet, sa session, sa commande et
-ses dépendances, sans rien d'Hyprland. Les deux s'installent côte à côte. Il est
-en développement et n'est pas encore dans les releases.
+ses dépendances, sans rien d'Hyprland. Les deux s'installent côte à côte.
+L'installateur le choisit par défaut ; il arrive dans les releases avec la 0.6.0.
 [Deux bureaux, deux paquets](docs/INSTALL.fr.md#deux-bureaux-deux-paquets) dit
 ce qui les sépare et comment le construire.
 

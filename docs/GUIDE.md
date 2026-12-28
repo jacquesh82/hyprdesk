@@ -39,7 +39,10 @@ pick them, and nothing outside your session changes. If your Hyprland
 version is older than 0.57, the assistant offers to update it. Log back into
 Hyprland after that update.
 
-Its first question is the mode. **Inside Hyprland** (`--mode hyprland`, the
+Its first question is the compositor (`--compositor kinesis|hyprland`).
+**Kinesis**, the default, comes with the desktop and does not need Hyprland;
+**Hyprland** needs version 0.57 or newer, installed first. The second is the
+mode; with Kinesis, “inside Hyprland” reads “inside Kinesis”. **Inside Hyprland** (`--mode hyprland`, the
 default on a first install) keeps your Hyprland session and login manager;
 hyprdesk starts from `hyprland.lua`. **Full desktop** (`--mode full`) also
 sets up the hyprdesk login screen (greetd) and the “hyprdesk” session. The
@@ -179,6 +182,7 @@ The installer can install missing build dependencies and use rustup in
 
 | Option | What it controls |
 | --- | --- |
+| `--compositor kinesis\|hyprland` | The compositor: `kinesis` installs `kinesis_desktop`, which brings it; `hyprland` installs `hyprdesk`, on a Hyprland 0.57 or newer already there. Without it: the one of the session or of the desktop already installed, else `kinesis` when the release has its package (from 0.6.0) or when building, else `hyprland`. `update.sh` and `uninstall.sh` take it too, for a computer with both desktops |
 | `--mode full\|hyprland` | Full desktop (hyprdesk login screen through greetd, “hyprdesk” session) or inside Hyprland (your Hyprland session and login manager stay). Without it: the mode kept by the last install, else `full` if the hyprdesk login screen is already there, else `hyprland`. Kept in the configuration (`install_mode`); run the install again to change it (going back to `hyprland` gives back the previous login manager) |
 | `--defaults` | Use the default choices without the setup assistant |
 | `--plan` | Print the choices and steps (format of `scripts/install-plan.sh`) without changing anything |

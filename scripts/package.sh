@@ -10,7 +10,8 @@
 #   scripts/package.sh --no-build      réutilise target/dist/hyprdesk (profil dist : LTO complet)
 #   scripts/package.sh --conteneur     compile dans un conteneur Debian 13 (paquets publiés)
 #   scripts/package.sh --kinesis <dossier>   aussi kinesis_desktop, avec le
-#                                      Kinesis de ces sources (dépôt privé)
+#                                      Kinesis de ces sources ; celles de la CI :
+#                                      scripts/kinesis.sh sources <dossier>
 #   scripts/package.sh --bureaux       les bureaux seuls, sans les applications
 #   CARGO_BUILD_JOBS=4 CONTENEUR_OPTIONS="--memory 12g" scripts/package.sh --conteneur
 #                                      ménage la machine (le LTO complet est lourd)
