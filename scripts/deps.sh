@@ -227,15 +227,17 @@ hyprdesk_apps_rows() {
 # shellcheck disable=SC2034 # lue aussi par les scripts qui sourcent celui-ci
 mapfile -t HYPRDESK_APPS < <(hyprdesk_apps_rows | cut -f1)
 
-# hyprdesk_app <nom> <colonne> : 2 binaire, 3 français, 4 anglais, 5 requiert.
+# hyprdesk_app <nom> <colonne> : 2 binaire, 3 français, 4 anglais, 5 requiert,
+# 6 crate (et nom du programme jusqu'à la 0.5.2).
 hyprdesk_app() { hyprdesk_apps_rows | awk -F '\t' -v n="$1" -v c="$2" '$1 == n { print $c }'; }
 # hyprdesk_app_label <nom> : son libellé, dans la langue des messages.
 hyprdesk_app_label() { hyprdesk_t "$(hyprdesk_app "$1" 3)" "$(hyprdesk_app "$1" 4)"; }
-# hyprdesk_app_there <dossier> <nom> : son binaire et sa commande y sont.
+# hyprdesk_app_there <dossier> <nom> : son binaire et sa commande y sont, sous
+# le nom d'aujourd'hui ou celui d'avant (MLG-822).
 hyprdesk_app_there() {
     local b
-    b="$(hyprdesk_app "$2" 2)"
-    [[ -x "$1/$b" && "$(readlink -- "$1/$2")" == "$b" ]]
+    b="$(readlink -- "$1/$2")" || return 1
+    [[ -x "$1/$b" && ( "$b" == "$(hyprdesk_app "$2" 2)" || "$b" == "$(hyprdesk_app "$2" 6)" ) ]]
 }
 
 # hyprdesk_apps_place <dossier construit> <dossier cible> <nom…>
@@ -261,11 +263,11 @@ hyprdesk_apps_missing() {
 # l'utilisateur ; --si-paquet : seulement celles que /usr/bin fournit (elles
 # passeraient devant dans le PATH). Écrit les noms retirés.
 hyprdesk_apps_remove() {
-    local dir="$1" a b
+    local dir="$1" a b v
     for a in "${HYPRDESK_APPS[@]}"; do
-        b="$(hyprdesk_app "$a" 2)"
-        [[ -e "$dir/$b" || -L "$dir/$a" ]] || continue
-        [[ "${2:-}" != --si-paquet || -x "/usr/bin/$b" ]] || continue
+        b="$(hyprdesk_app "$a" 2)" v="$(hyprdesk_app "$a" 6)"
+        [[ -e "$dir/$b" || -e "$dir/$v" || -L "$dir/$a" ]] || continue
+        [[ "${2:-}" != --si-paquet || -x "/usr/bin/$b" || -x "/usr/bin/$v" ]] || continue
         bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/$a/uninstall.sh" --bin-dir "$dir" || continue
         echo "$a"
     done
@@ -277,7 +279,7 @@ hyprdesk_apps_remove() {
 hyprdesk_build_args() {
     local x
     for x in "${HYPRDESK_CRATES[@]}"; do printf '%s\n' -p "$x"; done
-    for x in "$@"; do printf '%s\n' -p "$(hyprdesk_app "$x" 2)"; done
+    for x in "$@"; do printf '%s\n' -p "$(hyprdesk_app "$x" 6)"; done
 }
 
 # HyprNote, éditeur des fichiers texte : ces types (MLG-706), déclarés aussi

@@ -1,4 +1,4 @@
-//! HyprPerf (`hyprdesk-perfmon`) : moniteur système de hyprdesk —
+//! HyprPerf (`kinesis-perfmon`) : moniteur système de hyprdesk —
 //! performances, gestionnaire de tâches, groupes (cgroups v2).
 
 mod app;
@@ -10,13 +10,13 @@ mod ui;
 use app::{Demande, Onglet, Tri};
 
 const AIDE: &str = "\
-hyprdesk-perfmon (HyprPerf) — moniteur système : performances, processus, groupes (cgroups)
+kinesis-perfmon (HyprPerf) — moniteur système : performances, processus, groupes (cgroups)
 
-Usage : hyprdesk-perfmon [--tab performances|processus|groupes|regles] [--sort cpu|ram|disk|gpu]
+Usage : kinesis-perfmon [--tab performances|processus|groupes|regles] [--sort cpu|ram|disk|gpu]
                          [--pressure]
-        hyprdesk-perfmon snapshot   la machine et ce qui y tourne (texte, pour LYRA)
-        hyprdesk-perfmon propose    groupes proposés par LYRA, vérifiés, sans rien créer
-        hyprdesk-perfmon run <groupe> -- <commande>…
+        kinesis-perfmon snapshot   la machine et ce qui y tourne (texte, pour LYRA)
+        kinesis-perfmon propose    groupes proposés par LYRA, vérifiés, sans rien créer
+        kinesis-perfmon run <groupe> -- <commande>…
                                     lance une commande dans un groupe (compilation,
                                     hyprperf_compilation, claude.slice…)
 
@@ -44,7 +44,7 @@ fn lire_demande(args: &[String]) -> Result<Option<Demande>, String> {
         match cle {
             "-h" | "--help" | "--aide" => return Ok(None),
             "-V" | "--version" => {
-                println!("hyprdesk-perfmon {}", env!("CARGO_PKG_VERSION"));
+                println!("kinesis-perfmon {}", env!("CARGO_PKG_VERSION"));
                 std::process::exit(0);
             }
             "--tab" | "--onglet" => {
@@ -81,7 +81,7 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::SUCCESS;
         }
         Err(e) => {
-            eprintln!("hyprdesk-perfmon : {e}\n\n{AIDE}");
+            eprintln!("kinesis-perfmon : {e}\n\n{AIDE}");
             return std::process::ExitCode::from(2);
         }
     };
@@ -112,7 +112,7 @@ fn main() -> std::process::ExitCode {
     .default_font(iced::Font::with_name("Mindlog"))
     .run();
     if let Err(e) = result {
-        eprintln!("hyprdesk-perfmon : {e}");
+        eprintln!("kinesis-perfmon : {e}");
         return std::process::ExitCode::FAILURE;
     }
     std::process::ExitCode::SUCCESS
@@ -151,7 +151,7 @@ fn propose() -> std::process::ExitCode {
             std::process::ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("hyprdesk-perfmon propose : {e}");
+            eprintln!("kinesis-perfmon propose : {e}");
             std::process::ExitCode::FAILURE
         }
     }
@@ -169,7 +169,7 @@ fn lancer(args: &[String]) -> std::process::ExitCode {
     };
     let slice = hyprdesk_perfmon::regles::unite_de_groupe(groupe);
     eprintln!(
-        "hyprdesk-perfmon : {}",
+        "kinesis-perfmon : {}",
         hyprdesk_perfmon::cgroup::lancer_dans(&slice, commande)
     );
     std::process::ExitCode::FAILURE

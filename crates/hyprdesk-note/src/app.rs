@@ -1358,7 +1358,7 @@ impl App {
         if let Some(f) = &self.fichier_config
             && let Err(e) = config::ecrire(f, &self.config)
         {
-            eprintln!("hyprdesk-note : {} : {e}", f.display());
+            eprintln!("kinesis-note : {} : {e}", f.display());
         }
     }
 
@@ -1842,7 +1842,7 @@ fn ouvrir_dehors(quoi: impl AsRef<std::ffi::OsStr>) {
         Ok(mut c) => {
             std::thread::spawn(move || c.wait());
         }
-        Err(e) => eprintln!("hyprdesk-note : xdg-open : {e}"),
+        Err(e) => eprintln!("kinesis-note : xdg-open : {e}"),
     }
 }
 

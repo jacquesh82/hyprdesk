@@ -610,7 +610,7 @@ pub fn dossier_unites() -> Option<PathBuf> {
 /// Contenu du fichier de slice d'un groupe.
 pub fn fichier_groupe(nom: &str, p: Prereglage, coeurs: usize, memoire: u64) -> String {
     let mut s = format!(
-        "# Posé par HyprPerf (hyprdesk-perfmon), préréglage « {} ».\n\
+        "# Posé par HyprPerf (kinesis-perfmon), préréglage « {} ».\n\
          # Lancer un programme dedans : hyprperf run <cette unité> -- <commande>\n\
          [Unit]\nDescription=HyprPerf — {}\n\n[Slice]\n",
         p.id(),

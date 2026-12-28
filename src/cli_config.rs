@@ -822,7 +822,7 @@ pub static KEYS: &[Key] = keys![
         |c| c.general.keys.characters.clone(),
         |s, v, c| { s.key_characters = Some(combo(v)?); Ok(()) },
         |s| s.key_characters = None;
-    "keys.files", "keys", "raccourci | none — ouvrir les fichiers : HyprFiles (hyprdesk-scout), sinon le gestionnaire choisi dans Réglages → Applications (SUPER + E, hyprdesk files)",
+    "keys.files", "keys", "raccourci | none — ouvrir les fichiers : HyprFiles (kinesis-scout), sinon le gestionnaire choisi dans Réglages → Applications (SUPER + E, hyprdesk files)",
         |c| c.general.keys.files.clone(),
         |s, v, c| { s.key_files = Some(combo(v)?); Ok(()) },
         |s| s.key_files = None;

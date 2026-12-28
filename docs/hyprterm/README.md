@@ -8,7 +8,7 @@ application autonome sous Windows 11 x64.
 
 ## Windows 11 x64
 
-Télécharger [hyprterm-windows-x64.exe](https://github.com/jacquesh82/hyprterm/releases/latest/download/hyprterm-windows-x64.exe)
+Télécharger [hyprterm-windows-x64.exe](https://github.com/jacquesh82/kinesis-term/releases/latest/download/hyprterm-windows-x64.exe)
 sur le miroir HyprTerm, puis ouvrir le fichier. Windows PowerShell s'ouvre
 par défaut. Ctrl+Maj+T ajoute un onglet et Ctrl+Maj+Entrée partage le panneau.
 

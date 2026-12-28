@@ -1804,7 +1804,7 @@ pub struct Keys {
     /// Visualiseur de caractères et emoji (`hyprdesk characters`, MLG-365).
     pub characters: String,
     /// Ouvrir les fichiers (`hyprdesk files`, MLG-441) : HyprFiles
-    /// (hyprdesk-scout), sinon le gestionnaire choisi dans Réglages →
+    /// (kinesis-scout), sinon le gestionnaire choisi dans Réglages →
     /// Applications.
     pub files: String,
     /// Ouvrir un terminal (`hyprdesk term`, MLG-454) : le terminal choisi

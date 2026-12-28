@@ -99,11 +99,11 @@ Arch, `makepkg -si` in [`packaging/hyprfiles/`](../packaging/hyprfiles/) or
 
 HyprFiles, HyprTerm, HyprPerf, HyprNote, HyprCalc and
 HyprIndex (the file index daemon, `crates/hyprdesk-index`) each have their own
-repository ([hyprfiles](https://github.com/jacquesh82/hyprfiles),
-[hyprterm](https://github.com/jacquesh82/hyprterm),
-[hyprperf](https://github.com/jacquesh82/hyprperf),
-[hyprnote](https://github.com/jacquesh82/hyprnote),
-[hyprcalc](https://github.com/jacquesh82/hyprcalc),
+repository ([kinesis-scout](https://github.com/jacquesh82/kinesis-scout),
+[kinesis-term](https://github.com/jacquesh82/kinesis-term),
+[kinesis-perfmon](https://github.com/jacquesh82/kinesis-perfmon),
+[kinesis-note](https://github.com/jacquesh82/kinesis-note),
+[kinesis-calc](https://github.com/jacquesh82/kinesis-calc),
 [hyprindex](https://github.com/jacquesh82/hyprindex)), with their
 packaging and CI. This repository stays the source of truth: every
 push to `main` touching them is synced by `scripts/miroir.sh`

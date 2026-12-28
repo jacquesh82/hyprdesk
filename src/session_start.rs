@@ -385,7 +385,7 @@ hl.exec_cmd("hors-bloc")
         ] {
             assert!(starts_hyprdesk(c) && locked(c), "{c}");
         }
-        for c in ["hyprdesk lock", "hyprdesk-scout", "hyprfiles start"] {
+        for c in ["hyprdesk lock", "kinesis-scout", "hyprfiles start"] {
             assert!(!starts_hyprdesk(c), "{c}");
         }
     }

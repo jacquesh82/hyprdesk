@@ -12,9 +12,11 @@ while (($#)); do
     esac
 done
 id=io.github.jacquesh82.HyprStore
-if [[ -L "$bin_dir/hyprstore" && $(readlink -- "$bin_dir/hyprstore") == hyprdesk-store ]]; then
+if [[ -L "$bin_dir/hyprstore" && $(readlink -- "$bin_dir/hyprstore") =~ ^(kinesis-store|hyprdesk-store)$ ]]; then
     rm -f -- "$bin_dir/hyprstore"
 fi
-rm -f -- "$bin_dir/hyprdesk-store" "$data_dir/applications/$id.desktop" \
+# hyprdesk-store : le programme jusqu'à la 0.5.2, un lien depuis.
+rm -rf -- "$data_dir/licenses/hyprdesk-store"
+rm -f -- "$bin_dir/kinesis-store" "$bin_dir/hyprdesk-store" "$data_dir/applications/$id.desktop" \
     "$data_dir/icons/hicolor/scalable/apps/$id.svg" \
-    "$data_dir/licenses/hyprdesk-store/OFL-Mindlog.txt"
+    "$data_dir/licenses/kinesis-store/OFL-Mindlog.txt"

@@ -143,6 +143,13 @@ and this project adheres to
 
 ### Changed
 
+- **One name: the applications are now `kinesis-…`** — the programs of the seven
+  stand-alone applications change prefix: `kinesis-scout` (HyprFiles),
+  `kinesis-term` (HyprTerm), `kinesis-perfmon` (HyprPerf), `kinesis-store`
+  (HyprStore), `kinesis-note` (HyprNote), `kinesis-calc` (HyprCalc) and
+  `kinesis-disk` (HyprDisk). The `hyprfiles`, `hyprterm`… commands, the packages
+  and your settings do not change, and the `hyprdesk-…` names keep working as
+  links (MLG-822).
 - **One place for what tells the two desktops apart** — hyprdesk (Hyprland) and
   kinesis_desktop (Kinesis) share their code; the session, its sockets, its
   `hyprctl` and what each compositor can do now come from a single crate, used

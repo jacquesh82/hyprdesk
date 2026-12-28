@@ -767,8 +767,8 @@ fi
 # ou par hyprdesk config n'est jamais remplacé. config set apps.<rôle> pose
 # aussi la valeur du système : xdg-terminals.list, et inode/directory dans
 # hyprdesk-mimeapps.list (le mimeapps.list commun reste tel quel).
-for spec in "terminal:io.github.jacquesh82.HyprTerm:HyprTerm:hyprdesk-term" \
-            "files:io.github.jacquesh82.HyprFiles:HyprFiles:hyprdesk-scout"; do
+for spec in "terminal:io.github.jacquesh82.HyprTerm:HyprTerm:kinesis-term" \
+            "files:io.github.jacquesh82.HyprFiles:HyprFiles:kinesis-scout"; do
     IFS=: read -r role app_id app_name app_bin <<< "$spec"
     current="$(HYPRDESK_LANG=fr "$BIN" config get "apps.$role" 2>/dev/null || true)"
     if [[ -n "$current" && "$current" != *" (système)" ]]; then

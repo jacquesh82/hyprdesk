@@ -617,7 +617,7 @@ often gathers several processes: they are all killed, hence the number. The
 shortcut is set in **Settings → Shortcuts** (`keys.force_quit`), in every
 desktop mode.
 
-**Open files.** `SUPER + E` opens HyprFiles (`hyprdesk-scout`), in every
+**Open files.** `SUPER + E` opens HyprFiles (`kinesis-scout`), in every
 desktop mode (`hyprdesk files` from the command line). Without HyprFiles, the
 file manager chosen in **Settings → Applications** opens instead, and
 `hyprdesk doctor` says so. The shortcut is set in **Settings → Shortcuts**

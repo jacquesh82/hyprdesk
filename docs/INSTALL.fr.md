@@ -99,11 +99,11 @@ Sur Arch, `makepkg -si` dans [`packaging/hyprfiles/`](../packaging/hyprfiles/) o
 
 HyprFiles, HyprTerm, HyprPerf, HyprNote, HyprCalc et
 HyprIndex (le démon d'index de fichiers, `crates/hyprdesk-index`) ont chacun
-leur dépôt ([hyprfiles](https://github.com/jacquesh82/hyprfiles),
-[hyprterm](https://github.com/jacquesh82/hyprterm),
-[hyprperf](https://github.com/jacquesh82/hyprperf),
-[hyprnote](https://github.com/jacquesh82/hyprnote),
-[hyprcalc](https://github.com/jacquesh82/hyprcalc),
+leur dépôt ([kinesis-scout](https://github.com/jacquesh82/kinesis-scout),
+[kinesis-term](https://github.com/jacquesh82/kinesis-term),
+[kinesis-perfmon](https://github.com/jacquesh82/kinesis-perfmon),
+[kinesis-note](https://github.com/jacquesh82/kinesis-note),
+[kinesis-calc](https://github.com/jacquesh82/kinesis-calc),
 [hyprindex](https://github.com/jacquesh82/hyprindex)), avec leur paquet et
 leur CI. Ce dépôt-ci fait foi : chaque push sur
 `main` qui les touche est synchronisé par `scripts/miroir.sh`

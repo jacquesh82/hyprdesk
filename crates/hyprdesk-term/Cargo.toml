@@ -9,7 +9,7 @@ publish = false
 
 [[bin]]
 # Lien hyprterm posé par packaging/hyprterm/install.sh.
-name = "hyprdesk-term"
+name = "kinesis-term"
 path = "src/main.rs"
 
 [dependencies]

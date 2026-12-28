@@ -222,7 +222,7 @@ Commandes :
                     occupation d'un dossier : par catégorie de fichiers et par sous-dossier, gardée en cache (--refresh : recalculer)
   browse [chemin]   ouvre le gestionnaire de fichiers choisi
   reveal <chemin>   Afficher dans le dossier : le gestionnaire de fichiers choisi ouvre le dossier, le fichier sélectionné
-  files             ouvre les fichiers : HyprFiles (hyprdesk-scout), sinon le gestionnaire choisi
+  files             ouvre les fichiers : HyprFiles (kinesis-scout), sinon le gestionnaire choisi
                     dans Réglages → Applications (raccourci keys.files, SUPER + E)
   term              ouvre un terminal : celui choisi dans Réglages → Applications
                     (HyprTerm, kitty… ; raccourci keys.terminal, SUPER + Return)

@@ -12,9 +12,11 @@ while (($#)); do
     esac
 done
 id=io.github.jacquesh82.HyprCalc
-if [[ -L "$bin_dir/hyprcalc" && $(readlink -- "$bin_dir/hyprcalc") == hyprdesk-calc ]]; then
+if [[ -L "$bin_dir/hyprcalc" && $(readlink -- "$bin_dir/hyprcalc") =~ ^(kinesis-calc|hyprdesk-calc)$ ]]; then
     rm -f -- "$bin_dir/hyprcalc"
 fi
-rm -f -- "$bin_dir/hyprdesk-calc" "$data_dir/applications/$id.desktop" \
+# hyprdesk-calc : le programme jusqu'à la 0.5.2, un lien depuis.
+rm -rf -- "$data_dir/licenses/hyprdesk-calc"
+rm -f -- "$bin_dir/kinesis-calc" "$bin_dir/hyprdesk-calc" "$data_dir/applications/$id.desktop" \
     "$data_dir/icons/hicolor/scalable/apps/$id.svg" \
-    "$data_dir/licenses/hyprdesk-calc/OFL-Mindlog.txt"
+    "$data_dir/licenses/kinesis-calc/OFL-Mindlog.txt"

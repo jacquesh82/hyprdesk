@@ -26,7 +26,7 @@ pub async fn open() -> Result<String, String> {
     // Sans --standalone, le processus peut déléguer l'ouverture au serveur,
     // et le PID ne permet plus de distinguer cette fenêtre des autres.
     let binary = crate::companion::path("hyprterm")
-        .or_else(|| crate::companion::path("hyprdesk-term"))
+        .or_else(|| crate::companion::path("kinesis-term"))
         .unwrap_or_else(|| "hyprterm".into());
     let mut command = Command::new(binary);
     if let Some(home) = std::env::var_os("HOME") {

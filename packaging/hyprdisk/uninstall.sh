@@ -12,9 +12,11 @@ while (($#)); do
     esac
 done
 id=io.github.jacquesh82.HyprDisk
-if [[ -L "$bin_dir/hyprdisk" && $(readlink -- "$bin_dir/hyprdisk") == hyprdesk-disk ]]; then
+if [[ -L "$bin_dir/hyprdisk" && $(readlink -- "$bin_dir/hyprdisk") =~ ^(kinesis-disk|hyprdesk-disk)$ ]]; then
     rm -f -- "$bin_dir/hyprdisk"
 fi
-rm -f -- "$bin_dir/hyprdesk-disk" "$data_dir/applications/$id.desktop" \
+# hyprdesk-disk : le programme jusqu'à la 0.5.2, un lien depuis.
+rm -rf -- "$data_dir/licenses/hyprdesk-disk"
+rm -f -- "$bin_dir/kinesis-disk" "$bin_dir/hyprdesk-disk" "$data_dir/applications/$id.desktop" \
     "$data_dir/icons/hicolor/scalable/apps/$id.svg" \
-    "$data_dir/licenses/hyprdesk-disk/OFL-Mindlog.txt"
+    "$data_dir/licenses/kinesis-disk/OFL-Mindlog.txt"

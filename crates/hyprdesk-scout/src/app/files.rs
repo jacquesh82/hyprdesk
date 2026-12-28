@@ -98,7 +98,7 @@ impl App {
                         // Une erreur ne se montre pas : la copie interne sert.
                         |result| {
                             if let Err(e) = result {
-                                eprintln!("hyprdesk-scout: clipboard: {e}");
+                                eprintln!("kinesis-scout: clipboard: {e}");
                             }
                             Message::Noop
                         },
