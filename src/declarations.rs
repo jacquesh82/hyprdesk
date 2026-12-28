@@ -15,6 +15,8 @@
 //! des réglages viennent de la table de Kinesis (`crates/kinesis/src/hl.rs`),
 //! recopiée dans `declarations/reglages.txt`.
 
+pub mod raccourcis;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -59,6 +61,8 @@ pub struct Traduction {
     pub declarations: BTreeMap<Cle, Value>,
     /// Ce qu'il demande et que Kinesis ne sait pas faire.
     pub sans_effet: Vec<String>,
+    /// Un réglage qu'il connaît, mais pas avec cette valeur : à dire sur la page.
+    pub impossibles: Vec<String>,
 }
 
 /// Comment une option d'Hyprland devient un réglage de Kinesis.
@@ -219,6 +223,7 @@ impl Traduction {
         match connu.and_then(|(r, p)| Some((r, valeur(r, p, v)?))) {
             Some((r, v)) => self.poser("setting", r, v),
             None if connu.is_none() && eteint(v) => {}
+            None if connu.is_some() => self.impossibles.push(format!("{nom} = {v}")),
             None => self.sans_effet.push(nom.to_string()),
         }
     }
@@ -282,6 +287,16 @@ impl Traduction {
             "workspace_rule" => self.rang(groupe, fonction, argument(0).clone()),
             "device" => self.poser("device", texte(argument(0), "name"), sans("name")),
             "monitor" => self.poser("monitor", texte(argument(0), "output"), sans("output")),
+            "bind" => match (argument(0).as_str(), raccourcis::action(argument(1))) {
+                (Some(touches), Some(action)) => {
+                    let mut v = json!({ "action": action });
+                    if argument(2).is_object() {
+                        v["options"] = argument(2).clone();
+                    }
+                    self.poser("bind", touches, v);
+                }
+                _ => self.sans_effet.push("hl.bind".into()),
+            },
             // Une fonction Lua ne se range pas dans la base.
             "gesture" if argument(0)["action"] != crate::hyprsrc::FONCTION => {
                 self.rang(groupe, fonction, argument(0).clone());
@@ -371,7 +386,7 @@ pub fn poser(groupe: &str, lua: &str, fichier: &Path) -> Result<(), String> {
     let motif = crate::history::motif(fichier);
     let bilan = ranger(&ouvrir()?, &[(groupe, lua)], &motif)?;
     mettre_de_cote(fichier);
-    match bilan.sans_effet.as_slice() {
+    match bilan.impossibles.as_slice() {
         [] => Ok(()),
         l => Err(crate::tr!(
             "enregistré, mais Kinesis ne sait pas encore faire : {l}",
@@ -513,13 +528,13 @@ fn tenus(v: &Value) -> BTreeSet<Cle> {
 #[derive(Debug, Default, PartialEq)]
 struct Bilan {
     changees: usize,
-    sans_effet: Vec<String>,
+    impossibles: Vec<String>,
 }
 
 /// Met ces groupes en accord avec leur Lua, d'un seul lot.
 fn ranger(base: &Base, groupes: &[(&str, &str)], motif: &str) -> Result<Bilan, String> {
     let mut voulus = BTreeMap::new();
-    let mut sans_effet = Vec::new();
+    let mut impossibles = Vec::new();
     for (g, lua) in groupes {
         let t = du_lua(g, lua).map_err(|e| format!("{g} : {e}"))?;
         if !t.sans_effet.is_empty() {
@@ -532,12 +547,12 @@ fn ranger(base: &Base, groupes: &[(&str, &str)], motif: &str) -> Result<Bilan, S
                 )
             );
         }
-        sans_effet.extend(t.sans_effet);
+        impossibles.extend(t.impossibles);
         voulus.insert(*g, t.declarations);
     }
     Ok(Bilan {
         changees: envoyer(base, voulus, BTreeMap::new(), motif)?,
-        sans_effet,
+        impossibles,
     })
 }
 
@@ -1091,6 +1106,22 @@ mod tests {
         ];
         poser_demarrage(&demarrage).unwrap();
         assert_eq!(super::demarrage(), demarrage);
+        // Un raccourci d'origine, coupé puis rétabli.
+        let combo = crate::hypr::parse_combo("ALT + Q").unwrap();
+        let pose = || {
+            let binds = hyprpanel_core::ipc::query_json("binds").unwrap();
+            let binds = binds.as_array().unwrap().clone();
+            binds
+                .iter()
+                .filter(|b| b["modmask"] == 8 && b["key"] == "Q")
+                .count()
+        };
+        use crate::binds_file::Edit;
+        assert_eq!(pose(), 1);
+        let fait = raccourcis::edit(&combo, &Edit::Disable).unwrap();
+        assert_eq!((pose(), raccourcis::disabled().len()), (0, 1));
+        raccourcis::undo(&fait).unwrap();
+        assert_eq!((pose(), raccourcis::disabled().len()), (1, 0));
     }
 
     /// Sur Hyprland, tout reste en fichiers.

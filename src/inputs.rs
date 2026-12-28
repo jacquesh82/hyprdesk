@@ -285,6 +285,16 @@ pub fn apply(i: &Inputs) -> Result<(), String> {
 /// Enregistre `inputs.lua` ; celui d'un autre outil est gardé une fois en `.bak`.
 pub fn save(path: &Path, i: &Inputs) -> std::io::Result<()> {
     if crate::declarations::ici() {
+        // Hyprland refuse un clavier inconnu ; Kinesis le prend, et plus rien
+        // ne se tape.
+        let connues = layouts().0;
+        let inconnue = |d: &&str| !connues.is_empty() && !connues.iter().any(|(c, _)| c == d);
+        if let Some(d) = i.kb_layout.split(',').map(str::trim).find(inconnue) {
+            return Err(std::io::Error::other(crate::tr!(
+                "disposition « {l} » inconnue de xkb",
+                l = d
+            )));
+        }
         return crate::declarations::poser(crate::declarations::ENTREES, &i.lua(), path)
             .map_err(std::io::Error::other);
     }

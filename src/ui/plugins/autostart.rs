@@ -238,7 +238,7 @@ impl App {
         };
 
         let mut col = column![
-            text("Programmes lancés à chaque ouverture de session Hyprland. Une modification vaut pour la prochaine connexion ; « Lancer » l'essaie tout de suite.")
+            text("Programmes lancés à chaque ouverture de session. Une modification vaut pour la prochaine connexion ; « Lancer » l'essaie tout de suite.")
                 .font(self.font)
                 .size(crate::ui::tokens::ts(12.0))
                 .color(dim)
