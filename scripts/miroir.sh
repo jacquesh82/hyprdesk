@@ -136,9 +136,9 @@ assembler() {
     fi
     if [[ -n "$installeur" ]]; then
         # install.sh en une ligne : le modèle commun, rempli pour ce miroir.
-        local i_nom i_paquet i_lien i_bureau i_role i_role_txt
-        read -r i_nom i_paquet i_lien i_bureau i_role i_role_txt <<< "$installeur"
-        sed -e "s|@NOM@|$i_nom|g" -e "s|@DEPOT@|$depot|g" -e "s|@PAQUET@|$i_paquet|g" \
+        local i_nom i_paquet i_binaire i_lien i_bureau i_role i_role_txt
+        read -r i_nom i_paquet i_binaire i_lien i_bureau i_role i_role_txt <<< "$installeur"
+        sed -e "s|@NOM@|$i_nom|g" -e "s|@DEPOT@|$depot|g" -e "s|@PAQUET@|$i_paquet|g" -e "s|@BINAIRE@|$i_binaire|g" \
             -e "s|@LIEN@|$i_lien|g" -e "s|@BUREAU@|$i_bureau|g" -e "s|@ROLE@|$i_role|g" \
             -e "s|@ROLE_TXT@|${i_role_txt//_/ }|g" \
             packaging/miroirs/installeur.sh > "$dest/install.sh"

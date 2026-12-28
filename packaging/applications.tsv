@@ -8,17 +8,20 @@
 # d'accord avec le workspace, packaging/<nom>/ et packaging/arch/PKGBUILD par
 # les tests de src/companion.rs.
 #
-# Cinq colonnes séparées par une tabulation :
+# Six colonnes séparées par une tabulation :
 #   nom       le paquet, la commande et le dossier packaging/<nom>/
-#   binaire   le programme (et la crate), que la commande <nom> désigne
+#   binaire   le programme, que la commande <nom> désigne
 #   français  ce que montre l'installation
 #   english   la même chose en anglais
 #   requiert  paquets sans lesquels elle ne sert à rien, séparés par des virgules
 #             (même nom partout) ; « - » : aucun
-hyprfiles	hyprdesk-scout	HyprFiles, le gestionnaire de fichiers	HyprFiles, the file manager	xdg-utils
-hyprterm	hyprdesk-term	HyprTerm, le terminal	HyprTerm, the terminal	-
-hyprperf	hyprdesk-perfmon	HyprPerf, le moniteur système	HyprPerf, the system monitor	-
-hyprstore	hyprdesk-store	HyprStore, le centre logiciel	HyprStore, the software center	-
-hyprnote	hyprdesk-note	HyprNote, le bloc-notes	HyprNote, the notepad	-
-hyprcalc	hyprdesk-calc	HyprCalc, la calculatrice	HyprCalc, the calculator	-
-hyprdisk	hyprdesk-disk	HyprDisk, l'analyseur de disques	HyprDisk, the disk usage analyzer	xdg-utils
+#   crate     celle qui le construit (cargo build -p). C'est aussi le nom du
+#             programme jusqu'à la 0.5.2, gardé en lien : raccourcis, scripts et
+#             bureau pas encore à jour l'appellent (MLG-822)
+hyprfiles	kinesis-scout	HyprFiles, le gestionnaire de fichiers	HyprFiles, the file manager	xdg-utils	hyprdesk-scout
+hyprterm	kinesis-term	HyprTerm, le terminal	HyprTerm, the terminal	-	hyprdesk-term
+hyprperf	kinesis-perfmon	HyprPerf, le moniteur système	HyprPerf, the system monitor	-	hyprdesk-perfmon
+hyprstore	kinesis-store	HyprStore, le centre logiciel	HyprStore, the software center	-	hyprdesk-store
+hyprnote	kinesis-note	HyprNote, le bloc-notes	HyprNote, the notepad	-	hyprdesk-note
+hyprcalc	kinesis-calc	HyprCalc, la calculatrice	HyprCalc, the calculator	-	hyprdesk-calc
+hyprdisk	kinesis-disk	HyprDisk, l'analyseur de disques	HyprDisk, the disk usage analyzer	xdg-utils	hyprdesk-disk

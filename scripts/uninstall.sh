@@ -538,7 +538,7 @@ fi
 # Applications autonomes posées pour l'utilisateur : chacune par son script
 # (binaire, commande, entrée .desktop, icône, licences) ; les notes restent.
 for a in "${HYPRDESK_APPS[@]}"; do
-    [[ -e "$BIN_DIR/$(hyprdesk_app "$a" 2)" || -L "$BIN_DIR/$a" ]] || continue
+    [[ -e "$BIN_DIR/$(hyprdesk_app "$a" 2)" || -e "$BIN_DIR/$(hyprdesk_app "$a" 6)" || -L "$BIN_DIR/$a" ]] || continue
     do_ "$(t "$a retiré" "$a removed")" bash "packaging/$a/uninstall.sh" --bin-dir "$BIN_DIR" || true
 done
 rm_path "$DATA/fonts/hyprdesk" "$CFG/hyprpanel/context.d/hyprdesk.md" "$CFG/hyprdesk-mimeapps.list"

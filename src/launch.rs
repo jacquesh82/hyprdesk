@@ -337,8 +337,8 @@ pub fn xdg_open_error(code: i32) -> Option<String> {
     })
 }
 
-/// Programme d'une ligne Exec, sans chemin (`/usr/bin/hyprdesk-scout %F` →
-/// `hyprdesk-scout`), au-delà des enveloppes (`env`, `flatpak run`…).
+/// Programme d'une ligne Exec, sans chemin (`/usr/bin/kinesis-scout %F` →
+/// `kinesis-scout`), au-delà des enveloppes (`env`, `flatpak run`…).
 pub fn program_name(exec: &str) -> Option<String> {
     crate::autostart::main_program(exec)
         .or_else(|| exec_program(exec))
@@ -1304,9 +1304,9 @@ mod tests {
         let src = "[Desktop Entry]\nType=Application\nName=HyprFiles\n\
                    GenericName=File Manager\nGenericName[fr]=Gestionnaire de fichiers\n\
                    Comment=Browse files\n\
-                   Keywords=scout;hyprdesk-scout;files;folders;\n\
+                   Keywords=scout;kinesis-scout;files;folders;\n\
                    Keywords[fr]=scout;fichiers; dossiers ;explorateur;\n\
-                   Exec=/usr/bin/hyprdesk-scout %F\n";
+                   Exec=/usr/bin/kinesis-scout %F\n";
         let fr = parse_desktop_entry(src, "fr_FR.UTF-8").unwrap();
         assert_eq!(fr.generic_name.as_deref(), Some("Gestionnaire de fichiers"));
         // La liste de la langue remplace celle par défaut.
@@ -1317,9 +1317,9 @@ mod tests {
         assert_eq!(fr.comment.as_deref(), Some("Browse files"));
         let en = parse_desktop_entry(src, "C").unwrap();
         assert_eq!(en.generic_name.as_deref(), Some("File Manager"));
-        assert_eq!(en.keywords, ["scout", "hyprdesk-scout", "files", "folders"]);
+        assert_eq!(en.keywords, ["scout", "kinesis-scout", "files", "folders"]);
         // Le programme, sans chemin ni code de champ.
-        assert_eq!(program_name(&en.exec).as_deref(), Some("hyprdesk-scout"));
+        assert_eq!(program_name(&en.exec).as_deref(), Some("kinesis-scout"));
         assert_eq!(
             program_name("env A=1 /opt/x/bin/outil --y").as_deref(),
             Some("outil")

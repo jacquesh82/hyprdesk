@@ -19,7 +19,7 @@ path = "src/lib.rs"
 doctest = false
 
 [[bin]]
-name = "hyprdesk-store"
+name = "kinesis-store"
 path = "src/main.rs"
 required-features = ["ui"]
 

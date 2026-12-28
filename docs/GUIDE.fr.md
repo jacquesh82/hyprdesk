@@ -635,7 +635,7 @@ Hyprland, une classe d'application rassemble souvent plusieurs processus :
 ils sont tous tués, d'où le nombre. Le raccourci se règle dans
 **Réglages → Raccourcis** (`keys.force_quit`), dans tous les modes du bureau.
 
-**Ouvrir les fichiers.** `SUPER + E` ouvre HyprFiles (`hyprdesk-scout`), dans
+**Ouvrir les fichiers.** `SUPER + E` ouvre HyprFiles (`kinesis-scout`), dans
 tous les modes du bureau (`hyprdesk files` en ligne de commande). Sans
 HyprFiles, c'est le gestionnaire choisi dans **Réglages → Applications** qui
 s'ouvre, et `hyprdesk doctor` le dit. Le raccourci se règle dans

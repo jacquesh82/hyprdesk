@@ -8,7 +8,7 @@
 //!   visible, une fenêtre au-dessus). Pour ~/Bureau, les icônes sont posées
 //!   d'avance dans les cases sous le pointeur ; HyprFiles fait le transfert.
 //! - **Départ** : des icônes de fichiers lâchées sur une fenêtre HyprFiles
-//!   lui sont passées (`hyprdesk-scout drop`) ; ailleurs, elles changent de
+//!   lui sont passées (`kinesis-scout drop`) ; ailleurs, elles changent de
 //!   case comme avant.
 
 use std::path::PathBuf;
@@ -291,7 +291,7 @@ impl App {
             return Task::perform(
                 async move {
                     tokio::task::spawn_blocking(move || {
-                        std::process::Command::new(crate::filemanager::SCOUT_PROGRAM)
+                        std::process::Command::new(crate::filemanager::scout_program())
                             .args(&args)
                             .stdin(std::process::Stdio::null())
                             .stdout(std::process::Stdio::null())

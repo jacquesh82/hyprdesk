@@ -11,7 +11,7 @@
 //!   son propre moteur (conflits, Annuler).
 //! - **Bureau → HyprFiles** : une icône lâchée sur une fenêtre HyprFiles est
 //!   passée à HyprFiles par sa ligne de commande ([`drop_args`] :
-//!   `hyprdesk-scout drop …`), qui la dépose dans le dossier affiché.
+//!   `kinesis-scout drop …`), qui la dépose dans le dossier affiché.
 //!
 //! Sans hyprdesk, [`ask_desktop`] échoue : HyprFiles reste autonome.
 //!
@@ -272,7 +272,7 @@ pub fn ask_desktop(paths: &[PathBuf], keys: Keys) -> io::Result<Option<DeskTarge
     Ok(parse_reply(&reply))
 }
 
-/// Arguments de `hyprdesk-scout` pour déposer `paths` dans la fenêtre
+/// Arguments de `kinesis-scout` pour déposer `paths` dans la fenêtre
 /// HyprFiles de titre `window` (le bureau les passe tels quels).
 pub fn drop_args(paths: &[PathBuf], keys: Keys, window: Option<&str>) -> Vec<OsString> {
     let mut args: Vec<OsString> = vec!["drop".into()];

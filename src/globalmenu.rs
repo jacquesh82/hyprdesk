@@ -623,7 +623,11 @@ fn process_name(pid: u32) -> Option<String> {
 pub fn owner_from(pid: Option<u32>, comm: Option<String>) -> Owner {
     match (pid, comm) {
         (None, _) => Owner::Free,
-        (Some(_), Some(c)) if c == "hyprdesk" || c.starts_with("hyprdesk-") => Owner::Hyprdesk,
+        (Some(_), Some(c))
+            if c == "hyprdesk" || c.starts_with("hyprdesk-") || c.starts_with("kinesis-") =>
+        {
+            Owner::Hyprdesk
+        }
         (Some(_), c) => Owner::Other(c),
     }
 }

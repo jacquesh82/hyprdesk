@@ -88,12 +88,12 @@ to `~/.local/bin`):
 | `hyprdesk-index` | The file index behind `:f` |
 | `hyprdesk-screensaver` | The screen saver |
 | `hyprdesk-helper` | Administrator steps, through polkit |
-| `hyprdesk-scout` (`hyprfiles`) | HyprFiles, the file manager (package `hyprfiles`) |
-| `hyprdesk-term` (`hyprterm`) | HyprTerm, the terminal (package `hyprterm`) |
-| `hyprdesk-perfmon` (`hyprperf`) | HyprPerf, the system monitor (package `hyprperf`) |
-| `hyprdesk-store` (`hyprstore`) | HyprStore, the software center (package `hyprstore`) |
-| `hyprdesk-note` (`hyprnote`) | HyprNote, the notepad (package `hyprnote`) |
-| `hyprdesk-calc` (`hyprcalc`) | HyprCalc, the calculator (package `hyprcalc`) |
+| `kinesis-scout` (`hyprfiles`) | HyprFiles, the file manager (package `hyprfiles`) |
+| `kinesis-term` (`hyprterm`) | HyprTerm, the terminal (package `hyprterm`) |
+| `kinesis-perfmon` (`hyprperf`) | HyprPerf, the system monitor (package `hyprperf`) |
+| `kinesis-store` (`hyprstore`) | HyprStore, the software center (package `hyprstore`) |
+| `kinesis-note` (`hyprnote`) | HyprNote, the notepad (package `hyprnote`) |
+| `kinesis-calc` (`hyprcalc`) | HyprCalc, the calculator (package `hyprcalc`) |
 
 ### Optional programs
 
@@ -126,11 +126,11 @@ provides it.
 | Portal | [`packaging/portal/`](https://github.com/jacquesh82/hyprdesk/tree/@TAG@/packaging/portal) | Every dialog at the default theme; only Wallpaper needs the desktop |
 
 HyprFiles, HyprTerm, HyprPerf, HyprNote, HyprCalc and HyprIndex also have their
-own repositories with their packaging: [hyprfiles](https://github.com/jacquesh82/hyprfiles),
-[hyprterm](https://github.com/jacquesh82/hyprterm),
-[hyprperf](https://github.com/jacquesh82/hyprperf),
-[hyprnote](https://github.com/jacquesh82/hyprnote),
-[hyprcalc](https://github.com/jacquesh82/hyprcalc),
+own repositories with their packaging: [kinesis-scout](https://github.com/jacquesh82/kinesis-scout),
+[kinesis-term](https://github.com/jacquesh82/kinesis-term),
+[kinesis-perfmon](https://github.com/jacquesh82/kinesis-perfmon),
+[kinesis-note](https://github.com/jacquesh82/kinesis-note),
+[kinesis-calc](https://github.com/jacquesh82/kinesis-calc),
 [hyprindex](https://github.com/jacquesh82/hyprindex).
 
 ## Update and uninstall

@@ -1726,7 +1726,7 @@ impl Preview {
                     "HyprFiles",
                     "system-file-manager-symbolic",
                     &["scout", "fichiers", "dossiers", "explorateur"],
-                    "hyprdesk-scout",
+                    "kinesis-scout",
                 ),
                 app("firefox", "Firefox", "firefox", &[], "firefox"),
                 app(

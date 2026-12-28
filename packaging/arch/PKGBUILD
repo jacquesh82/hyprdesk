@@ -245,7 +245,7 @@ package_hyprfiles() {
   backup=()
   install=
   cd "$pkgbase-$pkgver"
-  bash packaging/hyprfiles/install.sh --prefix "$pkgdir/usr" --binary target/release/hyprdesk-scout
+  bash packaging/hyprfiles/install.sh --prefix "$pkgdir/usr" --binary target/release/kinesis-scout
 }
 
 package_hyprterm() {
@@ -257,7 +257,7 @@ package_hyprterm() {
   backup=()
   install=
   cd "$pkgbase-$pkgver"
-  bash packaging/hyprterm/install.sh --prefix "$pkgdir/usr" --binary target/release/hyprdesk-term
+  bash packaging/hyprterm/install.sh --prefix "$pkgdir/usr" --binary target/release/kinesis-term
 }
 
 package_hyprperf() {
@@ -269,7 +269,7 @@ package_hyprperf() {
   backup=()
   install=
   cd "$pkgbase-$pkgver"
-  bash packaging/hyprperf/install.sh --prefix "$pkgdir/usr" --binary target/release/hyprdesk-perfmon
+  bash packaging/hyprperf/install.sh --prefix "$pkgdir/usr" --binary target/release/kinesis-perfmon
 }
 
 package_hyprstore() {
@@ -281,7 +281,7 @@ package_hyprstore() {
   backup=()
   install=
   cd "$pkgbase-$pkgver"
-  bash packaging/hyprstore/install.sh --prefix "$pkgdir/usr" --binary target/release/hyprdesk-store
+  bash packaging/hyprstore/install.sh --prefix "$pkgdir/usr" --binary target/release/kinesis-store
 }
 
 package_hyprnote() {
@@ -293,7 +293,7 @@ package_hyprnote() {
   backup=()
   install=
   cd "$pkgbase-$pkgver"
-  bash packaging/hyprnote/install.sh --prefix "$pkgdir/usr" --binary target/release/hyprdesk-note
+  bash packaging/hyprnote/install.sh --prefix "$pkgdir/usr" --binary target/release/kinesis-note
 }
 
 package_hyprcalc() {
@@ -305,7 +305,7 @@ package_hyprcalc() {
   backup=()
   install=
   cd "$pkgbase-$pkgver"
-  bash packaging/hyprcalc/install.sh --prefix "$pkgdir/usr" --binary target/release/hyprdesk-calc
+  bash packaging/hyprcalc/install.sh --prefix "$pkgdir/usr" --binary target/release/kinesis-calc
 }
 
 package_hyprdisk() {
@@ -317,5 +317,5 @@ package_hyprdisk() {
   backup=()
   install=
   cd "$pkgbase-$pkgver"
-  bash packaging/hyprdisk/install.sh --prefix "$pkgdir/usr" --binary target/release/hyprdesk-disk
+  bash packaging/hyprdisk/install.sh --prefix "$pkgdir/usr" --binary target/release/kinesis-disk
 }

@@ -200,14 +200,16 @@ impl Reply {
     }
 }
 
-/// Le programme HyprFiles du `PATH` : `hyprfiles`, sinon `hyprdesk-scout`.
+/// Le programme HyprFiles du `PATH` : `hyprfiles`, sinon `kinesis-scout`.
 pub fn program() -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
-    ["hyprfiles", "hyprdesk-scout"].iter().find_map(|name| {
-        std::env::split_paths(&path)
-            .map(|dir| dir.join(name))
-            .find(|candidate| is_executable(candidate))
-    })
+    ["hyprfiles", "kinesis-scout", "hyprdesk-scout"]
+        .iter()
+        .find_map(|name| {
+            std::env::split_paths(&path)
+                .map(|dir| dir.join(name))
+                .find(|candidate| is_executable(candidate))
+        })
 }
 
 fn is_executable(path: &Path) -> bool {

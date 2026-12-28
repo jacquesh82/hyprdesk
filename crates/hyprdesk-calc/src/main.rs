@@ -1,4 +1,4 @@
-//! HyprCalc (`hyprdesk-calc`) : calculatrice de hyprdesk — standard, ou
+//! HyprCalc (`kinesis-calc`) : calculatrice de hyprdesk — standard, ou
 //! scientifique avec son graphe. Avec une expression en argument, elle calcule
 //! en ligne de commande, sans fenêtre.
 
@@ -11,7 +11,7 @@ use app::{Demande, Mode};
 use hyprdesk_calc::{Angle, Contexte, Syntaxe, evaluer, format};
 
 const AIDE: &str = "\
-hyprdesk-calc (HyprCalc) — calculatrice : standard, scientifique avec graphe
+kinesis-calc (HyprCalc) — calculatrice : standard, scientifique avec graphe
 
 Usage : hyprcalc [--mode standard|scientifique|graphe] [--plot <f(x)>]…
         hyprcalc [--rad] <expression>     calcule et écrit le résultat
@@ -49,7 +49,7 @@ fn lire(args: &[String]) -> Result<Option<Ligne>, String> {
         match cle {
             "-h" | "--help" | "--aide" => return Ok(None),
             "-V" | "--version" => {
-                println!("hyprdesk-calc {}", env!("CARGO_PKG_VERSION"));
+                println!("kinesis-calc {}", env!("CARGO_PKG_VERSION"));
                 std::process::exit(0);
             }
             "--mode" => {
@@ -115,7 +115,7 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::SUCCESS;
         }
         Err(e) => {
-            eprintln!("hyprdesk-calc : {e}\n\n{AIDE}");
+            eprintln!("kinesis-calc : {e}\n\n{AIDE}");
             return std::process::ExitCode::from(2);
         }
     };
@@ -147,7 +147,7 @@ fn main() -> std::process::ExitCode {
     .default_font(iced::Font::with_name("Mindlog"))
     .run();
     if let Err(e) = resultat {
-        eprintln!("hyprdesk-calc : {e}");
+        eprintln!("kinesis-calc : {e}");
         return std::process::ExitCode::FAILURE;
     }
     std::process::ExitCode::SUCCESS

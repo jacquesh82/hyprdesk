@@ -4,7 +4,7 @@
 //! (Copyright (C) Kovid Goyal <kovid at kovidgoyal.net>, GPLv3) : rien
 //! d'entrée-sortie, rien d'interface. Le PTY, le rendu et l'application
 //! vivent dans d'autres crates (`hyprterm-pty`, `hyprterm-view`,
-//! `hyprdesk-term`) ; d'autres applications iced peuvent embarquer celle-ci.
+//! `kinesis-term`) ; d'autres applications iced peuvent embarquer celle-ci.
 //!
 //! - [`parser`] : analyseur des séquences d'échappement (`vt-parser.c`). Il
 //!   appelle un [`parser::Handler`], que l'écran implémente.

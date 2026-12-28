@@ -7,6 +7,11 @@ license = "GPL-3.0-or-later"
 description = "HyprFiles, an Iced file manager for Linux"
 publish = false
 
+[[bin]]
+# Lien hyprfiles posé par packaging/hyprfiles/install.sh.
+name = "kinesis-scout"
+path = "src/main.rs"
+
 [dependencies]
 # Hyprland ou Kinesis : la session, son hyprctl, le bureau qui tourne.
 hyprdesk-compositeur = { path = "../hyprdesk-compositeur" }
