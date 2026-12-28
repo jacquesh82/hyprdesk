@@ -28,6 +28,17 @@ and this project adheres to
   follow the same rule. Screen colors work there; the night light widget is not
   offered, because it drives hyprsunset, which only works on Hyprland. Widgets
   can read `hd.compositor` (MLG-800).
+- **On Kinesis, desktop settings live in `kinesis.db`** — bar, dock, theme,
+  icons, widgets, launcher and every other desktop setting are read and written
+  in Kinesis's own database, through its socket, instead of
+  `~/.config/kinesis/hyprdesk/settings.lua`. Only what changed is written,
+  Kinesis keeps the history, and what it refuses is shown with its reason. A
+  change made elsewhere is applied at once. A hand-written `hyprdesk.lua` and
+  its modules move there too: `kinesis_desktop config lua` shows it,
+  `config lua export <folder>` and `config lua import <file|folder>` take it out
+  and back. Existing files are taken over at the first start and kept under the
+  name `….avant-kinesis-db`; widgets, themes, calibrations and reset copies now
+  go to `~/.local/share/kinesis_desktop`. Nothing changes on Hyprland (MLG-802).
 - **kinesis_desktop: the desktop on Kinesis, in its own package** — hyprdesk is
   the desktop on Hyprland; on the Kinesis compositor it is `kinesis_desktop`,
   with its own package, session, command and dependencies. The package brings

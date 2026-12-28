@@ -281,7 +281,7 @@ impl Summary {
 
 /// Config effective : `settings.lua` puis `hyprdesk.lua` s'il existe.
 pub fn effective(config_path: &Path) -> Result<Config, String> {
-    if config_path.is_file() {
+    if crate::config::depot::existe(config_path) {
         crate::config::lua::load_file(config_path).map(|l| l.config)
     } else {
         crate::config::lua::load_settings_only(config_path)
@@ -479,10 +479,7 @@ pub fn apply_pack_shape(
 
 /// Dossier de « Thèmes personnels ».
 pub fn themes_dir(config_path: &Path) -> PathBuf {
-    config_path
-        .parent()
-        .unwrap_or(Path::new("."))
-        .join("hyprdesk/themes")
+    crate::config::dossier_annexe(config_path.parent().unwrap_or(Path::new("."))).join("themes")
 }
 
 /// Retire un thème de « Thèmes personnels » : déplacé dans `themes/.retired/`

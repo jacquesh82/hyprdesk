@@ -2592,6 +2592,7 @@ impl Preview {
             && let Some(p) = self.app.panel.as_mut()
         {
             p.about.facts = Some(super::plugins::about::Facts {
+                base: false,
                 os: "Arch Linux".into(),
                 kernel: "7.2.15-arch1-1".into(),
                 hyprland: "v0.57.0 (3f1a2c4)".into(),

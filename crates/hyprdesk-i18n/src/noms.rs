@@ -33,12 +33,35 @@ pub(crate) fn nommer(s: &str) -> &str {
 }
 
 const DOSSIER_HYPR: &str = ".config/hypr";
-const A_NOMMER: [&str; 4] = ["hyprdesk", "Hyprland", "hyprland.lua", DOSSIER_HYPR];
+const A_NOMMER: [&str; 5] = [
+    "hyprdesk",
+    "Hyprland",
+    "hyprland.lua",
+    "settings.lua",
+    DOSSIER_HYPR,
+];
 
 fn nommé(s: &str) -> String {
     if s.starts_with("--") || s.starts_with('#') {
         return s.to_string();
     }
+    // Les réglages du bureau y sont dans la base de Kinesis, et ce qui les
+    // accompagne avec les données. HyprTerm garde son settings.lua.
+    let s = if s.contains("hyprterm") {
+        s.to_string()
+    } else {
+        s.replace(
+            "~/.config/hypr/hyprdesk/",
+            "~/.local/share/kinesis_desktop/",
+        )
+        .replace(
+            "~/.config/hypr/hyprdesk.lua",
+            "~/.config/kinesis/kinesis.db",
+        )
+        .replace("settings.lua", "kinesis.db")
+        .replace(", configuré en Lua", ", réglé dans une base")
+        .replace(", configured in Lua", ", set in a database")
+    };
     let s = dossier(&s.replace("hyprland.lua", Bureau::Kinesis.fichier()));
     // Un h s'élide, pas un k.
     let s = mot(
@@ -130,6 +153,20 @@ mod tests {
                 "Dans ~/.config/kinesis : kinesis.lua",
             ),
             ("~/.config/hyprpanel", "~/.config/hyprpanel"),
+            // Ses réglages sont dans la base, ses fichiers avec les données.
+            ("Réglé dans settings.lua.", "Réglé dans kinesis.db."),
+            (
+                "sinon ~/.config/hypr/hyprdesk.lua",
+                "sinon ~/.config/kinesis/kinesis.db",
+            ),
+            (
+                "dans ~/.config/hypr/hyprdesk/sauvegardes ;",
+                "dans ~/.local/share/kinesis_desktop/sauvegardes ;",
+            ),
+            (
+                "hyprterm config set (settings.lua)",
+                "hyprterm config set (settings.lua)",
+            ),
             ("rien à changer", "rien à changer"),
             // Le compositeur, sauf dans un texte qui nomme déjà les deux.
             ("Effets de Hyprland", "Effets de Kinesis"),

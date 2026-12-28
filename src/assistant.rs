@@ -393,10 +393,10 @@ pub fn context(cfg: &Config, config_path: &std::path::Path) -> String {
          - `{p1}` : réglages générés par l'écran Réglages et `hyprdesk config` (ne pas éditer)\n\
          - `{p2}` : écrans, généré par hyprdesk (ne pas éditer)\n\
          - `{p3}` : plugins Lua de widgets\n",
-        p0 = config_path.display(),
-        p1 = crate::config::lua::settings_path(config_path).display(),
+        p0 = crate::config::depot::ou(config_path),
+        p1 = crate::config::depot::ou(&crate::config::lua::settings_path(config_path)),
         p2 = crate::screens::monitors_path(config_path).display(),
-        p3 = dir.join("hyprdesk/widgets").display()
+        p3 = crate::config::dossier_annexe(dir).join("widgets").display()
     );
     o += crate::i18n::tr(
         "\n## Index de fichiers (recherche :f du lanceur)\n\n\

@@ -75,6 +75,7 @@ pub mod in_order;
 pub mod inputs;
 pub mod install_plan;
 pub mod keymap;
+pub mod kinesis_db;
 pub mod launch;
 pub mod layout;
 pub mod lid;

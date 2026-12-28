@@ -129,7 +129,8 @@ des paquets de réglages : [PLUGINS.md](PLUGINS.md).
 `hyprdesk config` a le même effet que l'écran Réglages : c'est lui qui écrit
 `settings.lua` et prévient le démon. **N'éditez jamais `settings.lua`,
 `inputs.lua`, `monitors.lua` ni `autostart.lua` à la main** : hyprdesk les
-tient.
+tient. Chez `kinesis_desktop`, les réglages sont dans `kinesis.db` : la commande
+est la même.
 
 ```sh
 hyprdesk config list [paquet]          # clés et valeurs

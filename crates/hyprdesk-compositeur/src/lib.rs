@@ -9,6 +9,7 @@
 //! - [`bureau`] : le nom, la configuration et les chemins de chaque bureau ;
 //! - [`session`] : la session en cours et ses sockets ;
 //! - [`hyprctl`] : le programme qui parle au compositeur ;
+//! - [`base`] : `kinesis.db`, où Kinesis et son bureau rangent leurs réglages ;
 //! - [`Compositeur`] : ce que l'un a et que l'autre n'a pas.
 //!
 //! Une différence de plus entre les deux mondes : une méthode de
@@ -16,6 +17,7 @@
 //! `if kinesis()` là où on s'en aperçoit. Le test
 //! `src/compositeur.rs::la_frontiere_tient` refuse les appels directs.
 
+pub mod base;
 pub mod bureau;
 pub mod hyprctl;
 pub mod session;

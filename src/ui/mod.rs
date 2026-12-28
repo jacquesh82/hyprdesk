@@ -1113,7 +1113,9 @@ fn watch_stream(path: &std::path::Path) -> impl Stream<Item = ()> + use<> {
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("."));
             let modules = dir.join("hyprdesk");
-            let (target, mods) = (path.clone(), modules.clone());
+            // Widgets installés : ailleurs que la configuration sur Kinesis.
+            let annexe = config::dossier_annexe(&dir);
+            let (target, mods) = (path.clone(), [modules.clone(), annexe.clone()]);
             // Historique de la configuration (MLG-138) : un fichier suivi a
             // changé ; instantané `main` s'il ne vient pas de hyprdesk, en
             // tâche de fond, regroupé.
@@ -1125,6 +1127,10 @@ fn watch_stream(path: &std::path::Path) -> impl Stream<Item = ()> + use<> {
                     while hrx.try_recv().is_ok() {}
                     let _ = tokio::task::spawn_blocking(crate::history::on_change).await;
                 }
+            });
+            let (reglages, historique) = (tx.clone(), htx.clone());
+            config::depot::suivre(&path, move || {
+                historique.send(()).is_ok() && reglages.send(()).is_ok()
             });
             let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
                 let Ok(ev) = res else { return };
@@ -1141,7 +1147,7 @@ fn watch_stream(path: &std::path::Path) -> impl Stream<Item = ()> + use<> {
                 if ev
                     .paths
                     .iter()
-                    .any(|p| p == &target || p.starts_with(&mods))
+                    .any(|p| p == &target || mods.iter().any(|m| p.starts_with(m)))
                 {
                     let _ = tx.send(());
                 }
@@ -1161,6 +1167,9 @@ fn watch_stream(path: &std::path::Path) -> impl Stream<Item = ()> + use<> {
             }
             if modules.is_dir() {
                 let _ = watcher.watch(&modules, RecursiveMode::Recursive);
+            }
+            if annexe != modules && annexe.is_dir() {
+                let _ = watcher.watch(&annexe, RecursiveMode::Recursive);
             }
             while rx.recv().await.is_some() {
                 // Les éditeurs écrivent en plusieurs fois : on regroupe.
