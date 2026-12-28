@@ -147,6 +147,8 @@ pub enum Msg {
     ScreensRevert,
     /// Mise à l'échelle des applications relevée (fenêtres X11, curseur).
     ScalingLoaded(Box<crate::scaling::Report>),
+    /// Disposition refusée par le compositeur, avec sa raison.
+    Refused(String),
     /// Mise à l'échelle homogène des applications (MLG-372), ou laissée à chacune.
     AppScaling(bool),
     /// Profondeur de couleur de l'écran sélectionné, en bits (MLG-373).
@@ -194,6 +196,7 @@ fn then_detect(f: impl FnOnce() -> Result<(), String> + Send + 'static) -> Task<
             if let Err(e) = r {
                 tracing::error!("{}", crate::tr!("écrans : {e}", e = e));
                 hypr::notify(3, 6000, &crate::tr!("hyprdesk : écrans — {e}", e = e));
+                return wrap(Msg::Refused(e));
             }
             UiMsg::Noop
         },
@@ -1391,6 +1394,14 @@ impl App {
         // Demandés aussi par le programme des Réglages, tiroir fermé.
         match msg {
             Msg::Identify => return self.identify_screens(),
+            Msg::Refused(e) => {
+                // Kinesis prend tout ou rien : il n'y a rien à rétablir.
+                if crate::declarations::ici() {
+                    self.screens_pending = None;
+                }
+                self.refus = Some(e);
+                return Task::none();
+            }
             Msg::IdentifyEnd(generation) => {
                 return if generation == self.identify_gen {
                     self.close_identify()
@@ -1488,7 +1499,7 @@ impl App {
                 self.edit_screens(move |l, _| crate::screens::auto_arrange(l, primary.as_deref()))
             }
             Msg::ScreensDetect => Self::detect_screens(),
-            Msg::Identify | Msg::IdentifyEnd(_) => Task::none(),
+            Msg::Identify | Msg::IdentifyEnd(_) | Msg::Refused(_) => Task::none(),
             Msg::MapMove(p) => {
                 panel.screens.cursor = p;
                 let Some(d) = panel.screens.drag.as_mut() else {

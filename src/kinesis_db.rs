@@ -98,6 +98,8 @@ impl std::fmt::Display for Faute {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self.name.as_str() {
             "" => write!(f, "{}", self.message),
+            // Kinesis nomme déjà le réglage dans certaines de ses raisons.
+            nom if self.message.starts_with(nom) => write!(f, "{}", self.message),
             nom => write!(f, "{nom} : {}", self.message),
         }
     }
@@ -153,7 +155,7 @@ enum Reponse {
     Configuration(Configuration),
     Configured(Range),
     /// Le lot repris : rien de plus à en savoir ici.
-    Changed(Value),
+    Changed {},
     Refused(Vec<Faute>),
     Lua(Option<Programme>),
     Error(String),
@@ -288,7 +290,7 @@ impl Base {
             return Err(hors_session());
         };
         match reponse(&base::demander(p, &demande.to_string())?)? {
-            Reponse::Done | Reponse::Changed(_) => Ok(()),
+            Reponse::Done | Reponse::Changed {} => Ok(()),
             autre => Err(inattendue(&autre)),
         }
     }

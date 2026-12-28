@@ -49,6 +49,7 @@ Le même code donne deux bureaux, chacun son compositeur et son paquet :
 | Compositeur | Hyprland, demandé à la distribution | Kinesis, dans le paquet |
 | Session | « hyprdesk » | « kinesis_desktop » |
 | Réglages du bureau | `~/.config/hypr/hyprdesk/settings.lua` | `~/.config/kinesis/kinesis.db` |
+| Écrans, clavier, raccourcis, règles | fichiers Lua à côté de `hyprland.lua` | `~/.config/kinesis/kinesis.db` |
 | Programmes | `/usr/bin` | `/usr/lib/kinesis_desktop`, commandes `kinesis_desktop`, `kinesis-settings` et `kinesis` |
 | Partage d'écran | `xdg-desktop-portal-hyprland` | `xdg-desktop-portal-wlr` |
 | Applications X11 | par le paquet d'Hyprland | `xwayland`, conseillé |

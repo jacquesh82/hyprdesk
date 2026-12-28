@@ -1405,7 +1405,11 @@ pub fn inventory(binds: &Value, source: &[SourceBind]) -> Vec<Listed> {
             let call = src
                 .map(|s| s.call.trim_end_matches(')').to_string())
                 .unwrap_or_default();
+            use crate::declarations::raccourcis::{ORIGINE, quoi_d_origine};
             let what = match src {
+                Some(s) if s.file == ORIGINE => {
+                    crate::i18n::tr(quoi_d_origine(&s.action)).to_string()
+                }
                 Some(s) if s.action == "function" => {
                     crate::i18n::tr("une fonction Lua").to_string()
                 }

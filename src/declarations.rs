@@ -395,6 +395,70 @@ pub fn poser(groupe: &str, lua: &str, fichier: &Path) -> Result<(), String> {
     }
 }
 
+/// Reprend les fichiers qu'un bureau d'avant écrivait et que lui seul
+/// connaissait : écrans, clavier, démarrage, raccourcis. Les autres se
+/// refont depuis les réglages. Rend les noms repris.
+pub fn reprendre(config_path: &Path) -> Result<Vec<String>, String> {
+    if !ici() {
+        return Ok(Vec::new());
+    }
+    let dossier = config_path.parent().unwrap_or(Path::new("."));
+    if !FICHIERS.iter().any(|f| dossier.join(f).is_file()) {
+        return Ok(Vec::new());
+    }
+    reprendre_de(&ouvrir()?, dossier)
+}
+
+/// Dans l'ordre de [`reprendre_de`].
+const FICHIERS: [&str; 4] = ["inputs.lua", "monitors.lua", "autostart.lua", "binds.lua"];
+
+fn reprendre_de(base: &Base, dossier: &Path) -> Result<Vec<String>, String> {
+    let motif = crate::i18n::tr("reprise des anciens fichiers");
+    let mut repris = Vec::new();
+    for f in FICHIERS {
+        let chemin = dossier.join(f);
+        let Ok(lua) = std::fs::read_to_string(&chemin) else {
+            continue;
+        };
+        let registre = base.lire(DOMAINE).map_err(|e| e.to_string())?;
+        let groupe = f.trim_end_matches(".lua");
+        // Déjà réglé dans la base : elle a raison, le fichier est d'avant.
+        if !registre.values.contains_key(groupe) {
+            let fait = match f {
+                "autostart.lua" => {
+                    let lignes = crate::session_start::scan_ours(&lua).into_iter();
+                    let lignes: Vec<_> = lignes.map(|i| (i.enabled, i.command)).collect();
+                    ranger_demarrage(base, &lignes)
+                }
+                "binds.lua" => ranger_raccourcis(base, &lua, motif),
+                _ => ranger(base, &[(groupe, &lua)], motif).map(|_| ()),
+            };
+            if let Err(e) = fait {
+                let e = format!("{f} : {e}");
+                // Refusé en partie : le reste est rangé, le fichier a servi.
+                let registre = base.lire(DOMAINE).map_err(|e| e.to_string())?;
+                if !registre.values.contains_key(groupe) {
+                    return Err(e);
+                }
+                tracing::warn!("{e}");
+            }
+        }
+        crate::config::depot::mettre_de_cote(&chemin);
+        repris.push(f.to_string());
+    }
+    Ok(repris)
+}
+
+/// Une fois rangés, la page les modifie un par un : le groupe ne sert qu'à
+/// savoir qu'ils ont été repris.
+fn ranger_raccourcis(base: &Base, lua: &str, motif: &str) -> Result<(), String> {
+    let en_place = en_place(base)?;
+    let mut binds = du_lua("binds", lua)?.declarations;
+    binds.retain(|cle, _| !en_place.contains_key(cle));
+    let voulus = [("binds", binds)].into();
+    envoyer(base, voulus, BTreeMap::new(), motif).map(|_| ())
+}
+
 /// Un réglage déclaré, du nom que Kinesis lui donne.
 pub fn declare(nom: &str) -> Option<Value> {
     let c = Base::ouvrir()?.lire_configuration().ok()?;
@@ -475,16 +539,9 @@ pub fn oublier_ecrans() -> Result<(), String> {
 
 /// Les programmes lancés à l'ouverture de session : (actif, commande).
 pub fn demarrage() -> Vec<(bool, String)> {
-    let liste = || {
-        Some(
-            Base::ouvrir()?
-                .lire(DOMAINE)
-                .ok()?
-                .values
-                .remove(DEMARRAGE_LISTE)?,
-        )
-    };
-    liste().map(|v| lignes(&v)).unwrap_or_default()
+    let lus = Base::ouvrir().and_then(|b| b.lire(DOMAINE).ok());
+    let liste = lus.and_then(|mut d| d.values.remove(DEMARRAGE_LISTE));
+    liste.map(|v| lignes(&v)).unwrap_or_default()
 }
 
 fn lignes(v: &Value) -> Vec<(bool, String)> {
@@ -1067,6 +1124,60 @@ mod tests {
         assert_eq!((noms(&k).len(), relue(&b).len()), (2, 2));
         ranger_demarrage(&b, &[]).unwrap();
         assert!(noms(&k).is_empty() && b.lire(DOMAINE).unwrap().values.is_empty());
+    }
+
+    #[test]
+    fn les_fichiers_d_avant_entrent_dans_la_base() {
+        let k = Papier::lancer("reprise");
+        let b = k.base();
+        let d = std::env::temp_dir().join(format!("hyprdesk-reprise-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let ecrire = |f: &str, s: &str| std::fs::write(d.join(f), s).unwrap();
+        ecrire(
+            "inputs.lua",
+            "hl.config({ input = { kb_layout = \"fr\" } })",
+        );
+        ecrire(
+            "monitors.lua",
+            "hl.monitor({ output = \"DP-1\", mode = \"1920x1080@60\", scale = 1 })",
+        );
+        let demarrage = [(true, "a".to_string()), (false, "b".into())];
+        ecrire("autostart.lua", &crate::session_start::render(&demarrage));
+        ecrire(
+            "binds.lua",
+            "local m = \"SUPER\"\nhl.bind(m .. \" + T\", hl.dsp.exec_cmd(\"kitty\"))\n\
+             hl.bind(m .. \" + Q\", hl.dsp.window.close(), { locked = true })",
+        );
+        assert_eq!(reprendre_de(&b, &d).unwrap(), FICHIERS);
+        assert_eq!(
+            noms(&k),
+            [
+                (
+                    "bind SUPER + Q".to_string(),
+                    json!({"action": "hl.dsp.window.close", "options": {"locked": true}})
+                ),
+                (
+                    "bind SUPER + T".into(),
+                    json!({"action": {"hl.dsp.exec_cmd": "kitty"}})
+                ),
+                ("exec autostart/000".into(), json!("a")),
+                (
+                    "monitor DP-1".into(),
+                    json!({"mode": "1920x1080@60", "scale": 1})
+                ),
+                ("setting keyboard.layout".into(), json!("fr")),
+            ]
+        );
+        assert!(d.join("binds.lua.avant-kinesis-db").is_file());
+        assert_eq!(reprendre_de(&b, &d).unwrap(), Vec::<String>::new());
+        // Revenu d'une sauvegarde, un vieux fichier ne reprend pas la main.
+        ecrire(
+            "inputs.lua",
+            "hl.config({ input = { kb_layout = \"us\" } })",
+        );
+        reprendre_de(&b, &d).unwrap();
+        assert!(noms(&k).contains(&("setting keyboard.layout".into(), json!("fr"))));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// Contre un Kinesis en marche, dans une session d'essai jetable :

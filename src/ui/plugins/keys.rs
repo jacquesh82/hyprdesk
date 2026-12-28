@@ -1740,7 +1740,7 @@ impl App {
                 .on_press(wrap(Msg::Add)),
                 !open,
             ),
-            text("Une combinaison à vous : ouvrir une application, lancer une commande, ouvrir un fichier, un dossier ou une adresse, ou une action de hyprdesk. Tenu par hyprdesk, jamais écrit dans hyprland.lua.")
+            text("Une combinaison à vous : ouvrir une application, lancer une commande, ouvrir un fichier, un dossier ou une adresse, ou une action de hyprdesk. Tenu par hyprdesk, à part des raccourcis du compositeur.")
                 .font(self.font)
                 .size(crate::ui::tokens::ts(12.0))
                 .color(dim)

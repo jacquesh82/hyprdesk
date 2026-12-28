@@ -26,6 +26,19 @@ const COUPES: &str = "binds.off";
 
 type Combo = (u32, String);
 
+/// Le nom que Kinesis donne à la touche d'un de ses raccourcis. Lui distingue
+/// `q` de `Q` : coupé sous l'autre nom, le raccourci resterait.
+fn nom_d_origine(binds: &Value, combo: &Combo) -> Option<String> {
+    let touche = |b: &Value| match b["key"].as_str() {
+        Some(k) if !k.is_empty() => Some(k.to_string()),
+        _ => crate::hypr::bind_key(b),
+    };
+    binds.as_array()?.iter().find_map(|b| {
+        let la = (b["modmask"].as_u64()? as u32, crate::hypr::bind_key(b)?);
+        same_combo(&la, combo).then(|| Some(nom(&(la.0, touche(b)?))))?
+    })
+}
+
 /// Le nom d'une déclaration : ses touches, comme Hyprland les écrit.
 fn nom((masque, touche): &Combo) -> String {
     match crate::hypr::modmask_name(u64::from(*masque)) {
@@ -76,6 +89,36 @@ fn quoi(action: &Value) -> String {
     match action["hl.dsp.exec_cmd"].as_str() {
         Some(commande) => commande.to_string(),
         None => appel(action).unwrap_or_default(),
+    }
+}
+
+/// Ce que fait un raccourci d'origine, d'après la fonction que Kinesis nomme
+/// (sans ses arguments) ; une fonction nouvelle garde son nom.
+pub fn quoi_d_origine(fonction: &str) -> &str {
+    match fonction {
+        "anchor" => "Ancrer la fenêtre",
+        "atlas" => "Montrer tout l'espace",
+        "center" => "Centrer la fenêtre",
+        "close" => "Fermer la fenêtre",
+        "drag" => "Déplacer la fenêtre à la souris",
+        "exec_cmd" => "Lancer un programme",
+        "float" => "Fenêtre flottante",
+        "focus" => "Aller à une fenêtre ou à un workspace",
+        "fullscreen" => "Plein écran",
+        "go" => "Aller à une place enregistrée",
+        "layout" => "Changer la disposition",
+        "move" => "Déplacer la fenêtre",
+        "pan" => "Se déplacer dans l'espace",
+        "pin" => "Épingler la fenêtre",
+        "release_pointer" => "Libérer le pointeur",
+        "resize" => "Redimensionner la fenêtre",
+        "save" => "Enregistrer cette place",
+        "scale" => "Changer l'échelle",
+        "sleep" => "Endormir la fenêtre",
+        "wake" => "Réveiller la fenêtre",
+        "zoom_in" => "Agrandir",
+        "zoom_out" => "Réduire",
+        autre => autre,
     }
 }
 
@@ -234,7 +277,9 @@ fn edit_sur(base: &Base, binds: &Value, combo: &Combo, e: &Edit) -> Result<Edite
                         .iter()
                         .find(|s| s.file == ORIGINE && same_combo(&s.combo, combo))
                         .ok_or_else(introuvable)?;
-                    (nom(combo), None, s.action.clone())
+                    let name = nom_d_origine(binds, combo).unwrap_or_else(|| nom(combo));
+                    let quoi = crate::i18n::tr(quoi_d_origine(&s.action));
+                    (name, None, quoi.to_string())
                 }
             };
             let mut rien = json!({ "action": null });
@@ -245,7 +290,13 @@ fn edit_sur(base: &Base, binds: &Value, combo: &Combo, e: &Edit) -> Result<Edite
             apres.retain(|c| c.name != name);
             apres.push(Coupe { name, what, value });
         }
-        (Edit::Enable, _) => {
+        (Edit::Enable, Some(d)) => {
+            return Err(crate::tr!(
+                "Ces touches servent maintenant à « {w} » : libérez-les d'abord.",
+                w = quoi(&d.value.as_ref().unwrap_or(&Value::Null)["action"])
+            ));
+        }
+        (Edit::Enable, None) => {
             let c = apres.remove(coupe.ok_or_else(introuvable)?);
             voulus.insert(c.name, c.value);
         }
@@ -270,7 +321,14 @@ fn edit_sur(base: &Base, binds: &Value, combo: &Combo, e: &Edit) -> Result<Edite
                 o.remove("keys");
             }
             voulus.insert(d.name.clone(), None);
-            voulus.insert(nom(&nouveau), Some(v));
+            // Un raccourci coupé sur ces touches laisse la place, sous son nom.
+            let place = |d: &&Declaration| {
+                let v = d.value.as_ref().filter(|v| v["action"].is_null());
+                v.and_then(|v| self::combo(&d.name, v))
+                    .is_some_and(|c| same_combo(&c, &nouveau))
+            };
+            let name = declares.iter().find(place).map_or(touches, |d| &d.name);
+            voulus.insert(name.clone(), Some(v));
         }
         (Edit::Rebind(_), None) => {
             return Err(crate::i18n::tr(
@@ -281,7 +339,8 @@ fn edit_sur(base: &Base, binds: &Value, combo: &Combo, e: &Edit) -> Result<Edite
         (Edit::Action(lua), _) => {
             let mut v = actif.and_then(|d| d.value.clone()).unwrap_or(json!({}));
             v["action"] = action_lua(lua)?;
-            let name = actif.map_or_else(|| nom(combo), |d| d.name.clone());
+            let origine = || nom_d_origine(binds, combo).unwrap_or_else(|| nom(combo));
+            let name = actif.map_or_else(origine, |d| d.name.clone());
             voulus.insert(name, Some(v));
         }
     }
@@ -456,10 +515,10 @@ mod tests {
         let fait = edit_sur(&b, &binds(), &c("ALT + Q"), &Edit::Disable).unwrap();
         assert_eq!(
             en_base(&k),
-            [("ALT + q".to_string(), json!({"action": null}))]
+            [("ALT + Q".to_string(), json!({"action": null}))]
         );
         let off = |b: &Base| coupes(&b.lire(DOMAINE).unwrap());
-        assert_eq!(off(&b)[0].what, "close");
+        assert_eq!(off(&b)[0].what, crate::i18n::tr("Fermer la fenêtre"));
         // Ni déplacé, ni supprimé.
         for e in [Edit::Delete, Edit::Rebind("ALT + W".into())] {
             assert!(edit_sur(&b, &binds(), &c("ALT + Q"), &e).is_err());
@@ -483,7 +542,7 @@ mod tests {
         let fait = edit_sur(&b, &binds(), &c("SUPER + T"), &r).unwrap();
         assert_eq!(
             en_base(&k),
-            [("SHIFT + SUPER + y".to_string(), kitty.clone())]
+            [("SUPER + SHIFT + Y".to_string(), kitty.clone())]
         );
         undo_sur(&b, &fait).unwrap();
         assert_eq!(en_base(&k), [("SUPER + T".to_string(), kitty.clone())]);
@@ -516,6 +575,8 @@ mod tests {
         let r = Edit::Rebind("SUPER + Z".into());
         let deux = edit_sur(&b, &binds(), &c("SUPER + A"), &r).unwrap();
         assert_eq!(en_base(&k), [("SUPER + z".to_string(), a.clone())]);
+        // Sa touche est prise : le raccourci coupé ne revient pas par-dessus.
+        assert!(edit_sur(&b, &binds(), &c("SUPER + Z"), &Edit::Enable).is_err());
         undo_sur(&b, &puis(un, deux).unwrap()).unwrap();
         assert_eq!(
             en_base(&k),

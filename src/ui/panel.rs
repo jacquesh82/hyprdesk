@@ -1925,11 +1925,18 @@ impl App {
                     border: Border::default().rounded(5),
                     ..Default::default()
                 }),
-                text("Modifications enregistrées automatiquement")
-                    .font(self.font)
-                    .size(crate::ui::tokens::ts(12.0))
-                    .color(dim),
-                Space::new().width(Length::Fill),
+                match &self.refus {
+                    Some(e) => text(e.clone()).color(crate::ui::tone::warning()),
+                    None => {
+                        text(crate::i18n::tr(
+                            "Modifications enregistrées automatiquement",
+                        ))
+                        .color(dim)
+                    }
+                }
+                .font(self.font)
+                .size(crate::ui::tokens::ts(12.0))
+                .width(Length::Fill),
                 if volet {
                     self.defaults_button(p)
                 } else {

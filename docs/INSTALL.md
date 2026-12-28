@@ -49,6 +49,7 @@ The same code makes two desktops, each with its compositor and its package:
 | Compositor | Hyprland, from the distribution | Kinesis, in the package |
 | Session | “hyprdesk” | “kinesis_desktop” |
 | Desktop settings | `~/.config/hypr/hyprdesk/settings.lua` | `~/.config/kinesis/kinesis.db` |
+| Screens, keyboard, shortcuts, rules | Lua files next to `hyprland.lua` | `~/.config/kinesis/kinesis.db` |
 | Programs | `/usr/bin` | `/usr/lib/kinesis_desktop`, `kinesis_desktop`, `kinesis-settings` and `kinesis` commands |
 | Screen sharing | `xdg-desktop-portal-hyprland` | `xdg-desktop-portal-wlr` |
 | X11 applications | through Hyprland's package | `xwayland`, recommended |

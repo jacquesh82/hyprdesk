@@ -301,6 +301,16 @@ to return to. The SUPER + Tab switcher filters it out too.
   a device without a name, a gesture without an action) stays in Settings
   but is not written. Every write goes through Hyprland's check: a new
   config error puts everything back.
+- **On Kinesis, declarations instead of those files.** The same Lua is run by
+  `src/hyprsrc.rs`, which records its calls, and `src/declarations.rs` turns
+  each call into a declaration of `kinesis.db` (`setting`, `window_rule`, `env`,
+  `monitor`, `bind`, `exec`…), sent by `configure`. The names of the settings
+  are in `src/declarations/reglages.txt`, copied from Kinesis's own table. What
+  was a file is a group: the domain `desktop.compositor` remembers the names
+  each group declared, so that only those are forgotten later. Lua functions
+  and custom layouts have no equivalent there: they are logged as “without
+  effect”. A page never asks which compositor runs; it asks
+  `declarations::reglable(option)`.
 - **Taking over `hyprland.lua`.** Options, curves, animations, `hl.env`,
   window and layer rules, `hl.gesture`, `hl.device` and `hl.permission`
   calls found in `hyprland.lua` are imported into hyprdesk and commented out
