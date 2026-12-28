@@ -106,6 +106,12 @@ impl Compositeur {
         self == Compositeur::Hyprland
     }
 
+    /// Ses réglages sont dans sa base (`kinesis.db`), et non dans des fichiers
+    /// Lua que le bureau écrit à côté de `hyprland.lua`.
+    pub fn reglages_en_base(self) -> bool {
+        self == Compositeur::Kinesis
+    }
+
     /// Il a un veilleur qui le relance (`start-hyprland`).
     pub fn veilleur(self) -> bool {
         self == Compositeur::Hyprland

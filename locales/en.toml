@@ -8035,3 +8035,5 @@
 "Lua personnel rangé dans {p}" = "personal Lua stored in {p}"
 "Vos réglages sont dans kinesis.db, avec ceux de Kinesis, qui les vérifie et garde chaque changement. Votre Lua y est aussi : « kinesis_desktop config lua export » le rend en fichiers, « config lua import » le reprend." = "Your settings are in kinesis.db, with those of Kinesis, which checks them and keeps every change. Your Lua is there too: “kinesis_desktop config lua export” writes it out as files, “config lua import” takes it back."
 "Lua personnel (kinesis.db) : lua | lua export <dossier> | lua import <fichier|dossier>" = "Personal Lua (kinesis.db): lua | lua export <folder> | lua import <file|folder>"
+"Kinesis introuvable" = "Kinesis not found"
+"sans effet sur Kinesis ({g}) : {liste}" = "without effect on Kinesis ({g}): {liste}"

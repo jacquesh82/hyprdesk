@@ -227,7 +227,7 @@ fn absent() -> io::Error {
 
 /// Renomme un fichier que la base tient désormais. Un échec (dossier en lecture
 /// seule) n'empêche rien : la base passe avant lui.
-fn mettre_de_cote(p: &Path) {
+pub(crate) fn mettre_de_cote(p: &Path) {
     if p.is_file()
         && let Err(e) = std::fs::rename(p, repris(p))
     {

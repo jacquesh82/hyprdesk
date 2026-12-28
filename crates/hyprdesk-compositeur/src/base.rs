@@ -25,6 +25,12 @@ pub const DOMAINE: &str = "desktop";
 /// Une réponse se fait attendre : Kinesis est figé ou s'arrête.
 #[cfg(unix)]
 const PATIENCE: Duration = Duration::from_secs(5);
+/// Après une demande sans réponse, les suivantes n'attendent plus autant : une
+/// commande en fait une dizaine. Une seule réponse rend la patience entière.
+#[cfg(unix)]
+const PATIENCE_COURTE: Duration = Duration::from_millis(500);
+#[cfg(unix)]
+static MUET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Par où passer pour atteindre la base.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,10 +73,31 @@ fn trouver_prise(
 /// Envoie une demande et rend sa réponse, sans la fin de ligne.
 #[cfg(unix)]
 pub fn demander(prise: &Path, demande: &str) -> io::Result<String> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let patience = match MUET.load(Relaxed) {
+        true => PATIENCE_COURTE,
+        false => PATIENCE,
+    };
+    let r = demander_en(prise, demande, patience);
+    MUET.store(r.as_ref().is_err_and(sans_reponse), Relaxed);
+    r
+}
+
+/// Le délai est passé : rien à voir avec un refus ou une absence.
+#[cfg(unix)]
+fn sans_reponse(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+    )
+}
+
+#[cfg(unix)]
+fn demander_en(prise: &Path, demande: &str, patience: Duration) -> io::Result<String> {
     use std::io::{BufRead, BufReader, Write};
     let mut flux = std::os::unix::net::UnixStream::connect(prise)?;
-    flux.set_read_timeout(Some(PATIENCE))?;
-    flux.set_write_timeout(Some(PATIENCE))?;
+    flux.set_read_timeout(Some(patience))?;
+    flux.set_write_timeout(Some(patience))?;
     flux.write_all(format!("{demande}\n").as_bytes())?;
     let mut reponse = String::new();
     BufReader::new(flux).read_line(&mut reponse)?;
@@ -216,6 +243,21 @@ mod tests {
         assert_eq!(chercher(None, "/run/user/1/wayland-7"), Some(prise));
         assert_eq!(chercher(None, "wayland-8"), None);
         assert_eq!(trouver_prise(None, None, None), None);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn une_prise_muette_rend_une_erreur_jamais_une_absence() {
+        let d = std::env::temp_dir().join(format!("hyprdesk-muet-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let prise = d.join("k.sock");
+        // Il accepte la connexion et ne répond pas, comme un Kinesis figé.
+        let _ecoute = std::os::unix::net::UnixListener::bind(&prise).unwrap();
+        let e = demander_en(&prise, "\"state\"", Duration::from_millis(50)).unwrap_err();
+        assert!(sans_reponse(&e), "{e:?}");
+        let absente = demander_en(&d.join("x"), "\"state\"", PATIENCE).unwrap_err();
+        assert!(!sans_reponse(&absente));
         std::fs::remove_dir_all(&d).unwrap();
     }
 
