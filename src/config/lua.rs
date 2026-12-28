@@ -3258,6 +3258,11 @@ fn install_api(lua: &Lua) -> mlua::Result<()> {
         lua.create_function(|_, ()| Ok(crate::i18n::code()))?,
     )?;
     hd.set("version", env!("CARGO_PKG_VERSION"))?;
+    // « hyprland » ou « kinesis » : pour un module qui dépend de l'un d'eux.
+    hd.set(
+        "compositor",
+        crate::compositeur::actuel().nom().to_lowercase(),
+    )?;
     // Dossier d'exécution privé et vérifié (jamais /tmp partagé) ; absent :
     // nil. Les plugins y rangent leurs fichiers d'état.
     if let Ok(d) = crate::policy::private_runtime() {

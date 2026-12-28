@@ -558,7 +558,13 @@ pub fn run(config_path: &Path) -> Result<Done, String> {
     let _reason = crate::history::reason("adoption");
     let dir = config_path.parent().unwrap_or(Path::new("."));
     let hyprland = dir.join(crate::compositeur::fichier());
-    let text = std::fs::read_to_string(&hyprland).map_err(|e| e.to_string())?;
+    let text = match std::fs::read_to_string(&hyprland) {
+        Ok(t) => t,
+        // Pas de fichier, rien à reprendre : kinesis_desktop garde sa
+        // configuration dans kinesis.db.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Done::default()),
+        Err(e) => return Err(e.to_string()),
+    };
     let src = crate::hyprsrc::read(config_path);
     if let Some(e) = &src.error {
         return Err(crate::tr!("lecture de hyprland.lua : {e}", e = e));
@@ -652,6 +658,23 @@ end
         let h = d.join("hyprland.lua");
         std::fs::write(&h, SAMPLE).unwrap();
         (d, h)
+    }
+
+    /// Sans hyprland.lua (kinesis.lua sur Kinesis), rien à reprendre : ni
+    /// erreur montrée à chaque démarrage, ni fichier écrit.
+    #[test]
+    fn sans_configuration_du_compositeur() {
+        let (d, h) = setup("sans");
+        std::fs::remove_file(&h).unwrap();
+        let avant = std::fs::read_dir(h.parent().unwrap()).unwrap().count();
+        let fait = run(&h.with_file_name("hyprdesk.lua")).unwrap();
+        assert!(fait.adopted.is_empty() && fait.left.is_empty());
+        assert_eq!(fait.files, 0);
+        assert_eq!(
+            std::fs::read_dir(h.parent().unwrap()).unwrap().count(),
+            avant
+        );
+        drop(d);
     }
 
     #[test]

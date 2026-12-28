@@ -232,6 +232,7 @@ pub enum WsMode {
 impl App {
     pub(in crate::ui) fn tab_desktop(&self, ws: &str) -> Element<'_, UiMsg> {
         let p_places = self.panel.as_ref().map_or(0, |p| p.desktop.window_places);
+        let greffons = crate::compositeur::actuel().greffons();
         let hyprbars_found = self.panel.as_ref().and_then(|p| p.desktop.hyprbars.clone());
         let g = &self.cfg.general;
         // Aides, états et comptes : la couleur secondaire du thème (HIG LAY-08).
@@ -350,13 +351,14 @@ impl App {
             // Focus, barres de titre et opacité du voile : un seul repli, au
             // bas de l'onglet (MLG-620).
             self.adv("Focus, barres de titre et voile du mode verre", || column![
-            self.field(
+            // Un greffon : rien là où le compositeur n'en charge pas.
+            greffons.then(|| self.field(
                 "Barres de titre Hyprbars en plein bureau (plugin Hyprland)",
                 "hyprbars",
                 self.focusable(self.toggle(crate::window_profile::prefs(&self.cfg).bars).on_toggle(|v| wrap(Msg::Hyprbars(v)))),
-            ),
+            )),
             // Chemin, commande, URL : à sélectionner et à copier (HIG LAY-05).
-            crate::ui::selectable::selectable(match hyprbars_found {
+            greffons.then(|| crate::ui::selectable::selectable(match hyprbars_found {
                 None => crate::i18n::tr("Recherche du plugin…").to_string(),
                 Some(Some(p)) if g.hyprbars_path.trim().is_empty() => crate::tr!("Chargé en entrant en plein bureau, déchargé en sortant ({p}). Recompilé tout seul quand Hyprland est mis à jour.", p = p.display()),
                 Some(Some(p)) => crate::tr!("Chargé en entrant en plein bureau, déchargé en sortant ({p}).", p = p.display()),
@@ -364,7 +366,7 @@ impl App {
             })
             .font(self.font)
             .size(crate::ui::tokens::ts(12.0))
-            .color(dim),
+            .color(dim)),
             self.focus_section(),
             self.section("Mode verre"),
             self.field(

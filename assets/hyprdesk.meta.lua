@@ -180,6 +180,7 @@
 ---@class HD.API
 ---@field version string
 ---@field exe string Chemin du hyprdesk en cours (ex. hd.spawn(hd.exe .. " lock")).
+---@field compositor "hyprland"|"kinesis" Le compositeur de la session.
 ---@field runtime_dir string? Dossier d'exécution privé et vérifié (0700) ; nil s'il n'y en a pas. Jamais /tmp.
 hd = {}
 

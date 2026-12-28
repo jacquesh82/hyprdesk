@@ -1,0 +1,33 @@
+[Desktop Entry]
+Type=Application
+Name=Kinesis Settings
+Name[fr]=Réglages de Kinesis
+GenericName=Settings
+GenericName[fr]=Réglages
+Comment=Screens, keyboard, shortcuts, theme and everything else in the Kinesis desktop
+Comment[fr]=Écrans, clavier, raccourcis, thème et tout le reste du bureau Kinesis
+Keywords=preferences;options;screen;keyboard;shortcut;theme;wallpaper;sound;network;
+Keywords[fr]=préférences;options;paramètres;écran;clavier;raccourci;thème;fond;son;réseau;
+Exec=kinesis-settings
+TryExec=kinesis-settings
+Icon=kinesis-settings
+Terminal=false
+Categories=Settings;DesktopSettings;
+StartupNotify=true
+StartupWMClass=kinesis-settings
+Actions=screens;theme;keys;
+
+[Desktop Action screens]
+Name=Screens
+Name[fr]=Écrans
+Exec=kinesis-settings screens
+
+[Desktop Action theme]
+Name=Theme
+Name[fr]=Thème
+Exec=kinesis-settings theme
+
+[Desktop Action keys]
+Name=Shortcuts
+Name[fr]=Raccourcis
+Exec=kinesis-settings keys

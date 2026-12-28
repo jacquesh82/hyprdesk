@@ -775,6 +775,15 @@ mod tests {
         assert_eq!(r.app.size_of(r.win), TAILLE);
     }
 
+    /// Une page demandée à la fenêtre se montre, même après une recherche.
+    #[test]
+    fn une_page_demandee_efface_la_recherche() {
+        let mut r = reglages();
+        let _ = r.ui(Msg::Panel(PanelMsg::Search("écran".into())));
+        let _ = r.ui(Msg::Control(Command::Settings("theme".into())));
+        assert_eq!(r.app.panel.as_ref().map(|p| p.search.as_str()), Some(""));
+    }
+
     /// Échap vide la recherche et laisse la fenêtre ouverte.
     #[test]
     fn echap_ne_ferme_pas() {

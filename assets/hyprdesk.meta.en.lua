@@ -180,6 +180,7 @@
 ---@class HD.API
 ---@field version string
 ---@field exe string Path of the running hyprdesk (e.g. hd.spawn(hd.exe .. " lock")).
+---@field compositor "hyprland"|"kinesis" The compositor of the session.
 ---@field runtime_dir string? Private, checked runtime folder (0700); nil if there is none. Never /tmp.
 hd = {}
 

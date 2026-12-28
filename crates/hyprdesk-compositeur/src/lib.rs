@@ -97,6 +97,13 @@ impl Compositeur {
         self == Compositeur::Hyprland
     }
 
+    /// `hyprsunset` y change l'écran : il parle `hyprland-ctm-control-v1`, un
+    /// protocole propre à Hyprland. Les couleurs des écrans, elles, passent par
+    /// `wlr-gamma-control`, que les deux compositeurs appliquent.
+    pub fn hyprsunset(self) -> bool {
+        self == Compositeur::Hyprland
+    }
+
     /// Il a un veilleur qui le relance (`start-hyprland`).
     pub fn veilleur(self) -> bool {
         self == Compositeur::Hyprland

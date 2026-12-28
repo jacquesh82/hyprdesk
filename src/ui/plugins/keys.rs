@@ -2645,7 +2645,7 @@ impl App {
             key_field(12, crate::i18n::tr(crate::keymap::FOCUS_LABELS[1]), "keys.focus_dock"),
             key_field(13, crate::i18n::tr(crate::keymap::FOCUS_LABELS[2]), "keys.focus_notifications"),
             key_field(14, crate::i18n::tr(crate::keymap::FOCUS_LABELS[3]), "keys.focus_settings"),
-            self.field(
+            crate::compositeur::actuel().greffons().then(|| self.field(
                 "Vue d'ensemble par un plugin de Hyprland",
                 "overview_command",
                 text_input(
@@ -2660,7 +2660,7 @@ impl App {
                 .on_submit(wrap(Msg::OverviewCmdSubmit))
                 .padding(8)
                 .width(260),
-            ),
+            )),
             self.field(
                         "Bureau affiché : suspendre les raccourcis de Hyprland",
                         "suspend_binds",

@@ -381,7 +381,7 @@ widgets and bar modules.
 | Command                                          | Use it to                                                      |
 | ------------------------------------------------ | -------------------------------------------------------------- |
 | `hyprdesk show` / `launcher-only` / `hide`       | Set the workspace's desktop mode                               |
-| `hyprdesk settings [page]`                       | Open Settings, or jump to a page (also `hyprdesk-settings [page]`, even with the desktop stopped) |
+| `hyprdesk settings [page]`                       | Open Settings, or jump to a page (also `hyprdesk-settings [page]`, or `kinesis-settings` on Kinesis, even with the desktop stopped) |
 | `hyprdesk files` / `find` / `index query <word>` | Open HyprFiles, the file search, or search in the terminal     |
 | `hyprdesk panorama [show\|hide\|preview]`        | Drive the Panorama, or try it in a window                      |
 | `hyprdesk assistant` / `ask <title> <text>`      | Open LYRA, or start a conversation from a script               |

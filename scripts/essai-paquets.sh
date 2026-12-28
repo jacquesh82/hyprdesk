@@ -92,6 +92,13 @@ if [ -d "$k" ]; then
         [ -x "$f" ] || ko "$f, nommé par la session ou le portail, absent"
     done
     [ "$(readlink -f /usr/bin/kinesis)" = "$k/kinesis" ] || ko "commande kinesis absente"
+    # Les Réglages, sous leur nom et au menu.
+    [ "$(readlink -f /usr/bin/kinesis-settings)" = "$k/hyprdesk" ] || ko "commande kinesis-settings absente"
+    v="$(kinesis-settings --version 2>&1 </dev/null | head -1)"
+    case "$v" in "kinesis-settings "[0-9]*) ;; *) ko "kinesis-settings --version : $v" ;; esac
+    for f in applications/kinesis-settings.desktop icons/hicolor/scalable/apps/kinesis-settings.svg; do
+        [ -f "/usr/share/$f" ] || ko "/usr/share/$f absent"
+    done
     # La session n'emploie que des options que ce Kinesis connaît.
     "$k/kinesis" --help > /tmp/aide 2>&1
     for o in $(sed -n 's/^exec "$dossier\/kinesis"//p' "$k/session" | grep -oE -e '--[a-z-]+'); do

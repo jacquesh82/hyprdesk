@@ -21,6 +21,13 @@ and this project adheres to
   “Settings in their own window”, or `hyprdesk config set settings_window off`.
   `hyprdesk-settings` is the `hyprdesk` program under a second name, so it takes
   no extra space (MLG-797, MLG-798, MLG-799).
+- **Settings on Kinesis: `kinesis-settings`** — the same window, under its own
+  name, menu entry and icon, in the `kinesis_desktop` package. It shows only what
+  Kinesis has: no Hyprland configuration page, no Hyprland plugins, no Hyprbars.
+  Navigation, search, the guided tour, LYRA and `kinesis_desktop config list`
+  follow the same rule. Screen colors work there; the night light widget is not
+  offered, because it drives hyprsunset, which only works on Hyprland. Widgets
+  can read `hd.compositor` (MLG-800).
 - **kinesis_desktop: the desktop on Kinesis, in its own package** — hyprdesk is
   the desktop on Hyprland; on the Kinesis compositor it is `kinesis_desktop`,
   with its own package, session, command and dependencies. The package brings
@@ -154,6 +161,12 @@ and this project adheres to
 
 ### Fixed
 
+- **No more “No such file or directory” at each start on Kinesis** — the desktop
+  looked for a compositor configuration file to take over, which
+  `kinesis_desktop` does not have (MLG-800).
+- **A page asked for while a search is open is shown** — with words left in the
+  search field, `hyprdesk settings screens` changed the title but kept the search
+  results (MLG-800).
 - **Animations redraw only what moves** — every frame of a fade, of the dock's
   magnifier or of the Panorama's charts redrew every surface of every screen.
   Opening Exposé now draws 47 surface frames instead of 117, with the animated

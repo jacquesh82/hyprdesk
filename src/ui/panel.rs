@@ -601,6 +601,13 @@ impl App {
     /// Affiche un paquet dans le tiroir ouvert ; c'est désormais le dernier
     /// consulté, celui de la réouverture (HIG PAT-09).
     fn panel_show(&mut self, tab: Tab) -> Task<Msg> {
+        // Une page sans objet chez ce compositeur : le Bureau, comme pour une
+        // page inconnue.
+        let tab = if plugins::present(tab) {
+            tab
+        } else {
+            plugins::desktop::INFO.id
+        };
         self.adv_arrive(tab);
         let Some(panel) = self.panel.as_mut() else {
             return Task::none();
@@ -652,6 +659,7 @@ impl App {
             .is_some_and(|p| !p.search.trim().is_empty());
         ids.iter()
             .filter_map(|id| plugins::BUILTIN.iter().find(|i| i.id == *id))
+            .filter(|i| plugins::present(i.id))
             .filter(|i| self.setting_visible(i.id) || (searching && self.cfg.plugin_on(i.id)))
             .filter(|i| !searching || found.iter().any(|e| e.page == i.id))
             .collect()
@@ -661,7 +669,7 @@ impl App {
     /// configuration avancée suffisante. Le tiroir et le lanceur (`:r`) ont
     /// la même liste (HIG PAT-13).
     pub(in crate::ui) fn setting_visible(&self, id: &str) -> bool {
-        self.cfg.plugin_on(id) && self.adv_page_visible(id)
+        plugins::present(id) && self.cfg.plugin_on(id) && self.adv_page_visible(id)
     }
 
     /// Ouvre le tiroir des réglages sur l'écran principal, dans sa propre

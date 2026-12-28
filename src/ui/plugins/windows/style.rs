@@ -463,16 +463,20 @@ impl App {
             ]
             .align_y(Alignment::Center),
         );
-        col = col.push(self.field(
-            "Barres de titre (plugin Hyprbars)",
-            "hyprbars",
-            self.focusable(self.toggle(prefs.bars).on_toggle(|v| wrap(Msg::Bars(v)))),
-        ));
+        // Les barres d'un greffon : rien là où le compositeur n'en charge pas.
+        let greffons = crate::compositeur::actuel().greffons();
+        if greffons {
+            col = col.push(self.field(
+                "Barres de titre (plugin Hyprbars)",
+                "hyprbars",
+                self.focusable(self.toggle(prefs.bars).on_toggle(|v| wrap(Msg::Bars(v)))),
+            ));
+        }
         let missing = self
             .panel
             .as_ref()
             .is_some_and(|p| p.desktop.hyprbars == Some(None));
-        if prefs.bars && missing {
+        if greffons && prefs.bars && missing {
             col = col.push(help(
                 crate::i18n::tr(
                     "Hyprbars n'est pas encore compilé : hyprdesk le fait au premier plein \
@@ -482,7 +486,7 @@ impl App {
                 .into(),
             ));
         }
-        if prefs.bars {
+        if greffons && prefs.bars {
             col = col.push(self.bars_list());
         }
         if style != Style::Custom {

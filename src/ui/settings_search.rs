@@ -731,8 +731,28 @@ pub fn fold_tab(page: &str, fold: &str) -> Option<&'static str> {
 pub fn total(visible: impl Fn(&str) -> bool) -> usize {
     INDEX
         .iter()
-        .filter(|e| e.kind != Kind::Help && visible(e.page))
+        .filter(|e| e.kind != Kind::Help && propose(e) && visible(e.page))
         .count()
+}
+
+/// Ce que l'index trouve se montre-t-il ici ? Il est lu dans les sources, où
+/// se trouvent aussi les pages et les greffons sans objet chez ce compositeur.
+fn propose(e: &Entry) -> bool {
+    use crate::compositeur::Compositeur;
+    /// Ce qui trahit un texte, et ce qu'il faut au compositeur pour le montrer.
+    const MARQUES: [(&str, plugins::Capacite); 7] = [
+        ("Hyprbars", Compositeur::greffons),
+        ("hyprpm", Compositeur::greffons),
+        ("plugin Hyprland", Compositeur::greffons),
+        ("plugin de Hyprland", Compositeur::greffons),
+        ("plugins Hyprland", Compositeur::greffons),
+        ("hyprland.start", Compositeur::menage),
+        ("full|hyprland", Compositeur::menage),
+    ];
+    plugins::present(e.page)
+        && MARQUES
+            .iter()
+            .all(|(m, sait)| !e.text.contains(m) || sait(crate::compositeur::actuel()))
 }
 
 /// Minuscules sans accents, caractère pour caractère (les positions restent alignées).
@@ -816,7 +836,7 @@ pub fn search(query: &str, visible: impl Fn(&str) -> bool) -> Vec<&'static Entry
     }
     let mut r: Vec<&'static Entry> = INDEX
         .iter()
-        .filter(|e| visible(e.page))
+        .filter(|e| propose(e) && visible(e.page))
         .filter(|e| matches(&e.text, query) || matches(crate::i18n::tr(&e.text), query))
         .collect();
     let order = |p: &str| {
@@ -843,6 +863,7 @@ pub fn block(e: &Entry) -> Vec<&'static Entry> {
         .iter()
         .filter(|x| {
             x.page == e.page
+                && propose(x)
                 && x.tab == e.tab
                 && x.at.0 == e.at.0
                 && matches!(x.kind, Kind::Label | Kind::Help)
