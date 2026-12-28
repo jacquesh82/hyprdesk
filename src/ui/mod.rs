@@ -5214,6 +5214,12 @@ impl App {
                                 .chain(Task::done(Msg::Panel(PanelMsg::SearchOpen(e)))),
                         ]);
                     }
+                    // Une page demandée se montre : la recherche laissée dans la
+                    // fenêtre la cacherait.
+                    if let Some(p) = self.panel.as_mut() {
+                        p.search.clear();
+                        p.search_list = false;
+                    }
                     Task::batch([s, o, Task::done(Msg::Panel(PanelMsg::Tab(tab)))])
                 }
             },

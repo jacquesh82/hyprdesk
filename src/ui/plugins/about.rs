@@ -224,15 +224,7 @@ fn facts(config_path: &std::path::Path) -> Facts {
         .unwrap_or_default();
     let hyprland = hyprpanel_core::ipc::query_json("version")
         .ok()
-        .and_then(|v| {
-            let tag = v["tag"].as_str().or(v["version"].as_str())?.to_string();
-            let commit: String = v["commit"].as_str().unwrap_or("").chars().take(7).collect();
-            Some(if commit.is_empty() {
-                tag
-            } else {
-                format!("{tag} ({commit})")
-            })
-        })
+        .and_then(|v| version_du_compositeur(&v))
         .unwrap_or_default();
     let list = crate::doctor::cached();
     let deps = (
@@ -257,6 +249,25 @@ fn facts(config_path: &std::path::Path) -> Facts {
         adopted,
         history,
     }
+}
+
+/// La version du compositeur, dans sa réponse à `version`. Kinesis y donne
+/// celle de Hyprland qu'il imite, et la sienne dans `commit_message`.
+fn version_du_compositeur(v: &serde_json::Value) -> Option<String> {
+    if v["branch"].as_str() == Some("kinesis")
+        && let Some(n) = v["commit_message"]
+            .as_str()
+            .and_then(|m| m.strip_prefix("Kinesis "))
+    {
+        return Some(n.to_string());
+    }
+    let tag = v["tag"].as_str().or(v["version"].as_str())?.to_string();
+    let commit: String = v["commit"].as_str().unwrap_or("").chars().take(7).collect();
+    Some(if commit.is_empty() {
+        tag
+    } else {
+        format!("{tag} ({commit})")
+    })
 }
 
 impl App {
@@ -287,7 +298,11 @@ impl App {
             ),
             format!("{} : {}", crate::i18n::tr("Système"), or(&f.os)),
             format!("{} : {}", crate::i18n::tr("Noyau"), or(&f.kernel)),
-            format!("Hyprland : {}", or(&f.hyprland)),
+            format!(
+                "{} : {}",
+                crate::compositeur::actuel().nom(),
+                or(&f.hyprland)
+            ),
             format!("{} : {}", crate::i18n::tr("Installation"), or(&f.install)),
             format!(
                 "LYRA : {}",
@@ -316,10 +331,15 @@ impl App {
                 r = crate::render::running_summary()
                     .unwrap_or_else(|| crate::i18n::tr("pas encore relevé").to_string())
             ),
-            crate::tr!(
-                "hyprland.lua : {n} ligne(s) reprise(s) par hyprdesk",
-                n = f.adopted.to_string()
-            ),
+            // Sans objet là où la configuration n'est pas un fichier Lua.
+            if crate::compositeur::actuel().menage() {
+                crate::tr!(
+                    "hyprland.lua : {n} ligne(s) reprise(s) par hyprdesk",
+                    n = f.adopted.to_string()
+                )
+            } else {
+                String::new()
+            },
             crate::tr!(
                 "Historique : {n} instantané(s){last}",
                 n = f.history.0.to_string(),
@@ -331,6 +351,9 @@ impl App {
                     .unwrap_or_default()
             ),
         ]
+        .into_iter()
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
         .join("\n")
     }
 
@@ -430,10 +453,11 @@ impl App {
             ]
             .spacing(10)
             .align_y(Alignment::Center),
-            text("Le mode d'installation (bureau complet, ou dans Hyprland) se change en relançant ./scripts/install.sh --mode full|hyprland depuis le dépôt de hyprdesk.")
+            // kinesis_desktop est toujours le bureau complet.
+            (!crate::compositeur::kinesis()).then(|| text("Le mode d'installation (bureau complet, ou dans Hyprland) se change en relançant ./scripts/install.sh --mode full|hyprland depuis le dépôt de hyprdesk.")
                 .font(self.font)
                 .size(crate::ui::tokens::ts(12.0))
-                .color(dim),
+                .color(dim)),
             text("Pour un rapport de bogue : copiez ces informations, et joignez « hyprdesk doctor ».")
                 .font(self.font)
                 .size(crate::ui::tokens::ts(12.0))
@@ -860,5 +884,25 @@ impl App {
                 Task::none()
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_de_chaque_compositeur() {
+        let v = |t: &str| version_du_compositeur(&serde_json::from_str(t).unwrap());
+        assert_eq!(
+            v(r#"{"branch":"main","commit":"abcdef0123","tag":"v0.57.2"}"#).as_deref(),
+            Some("v0.57.2 (abcdef0)")
+        );
+        assert_eq!(
+            v(r#"{"branch":"kinesis","commit":"","tag":"v0.57.2","commit_message":"Kinesis 0.1.0"}"#)
+                .as_deref(),
+            Some("0.1.0")
+        );
+        assert_eq!(v("{}"), None);
     }
 }

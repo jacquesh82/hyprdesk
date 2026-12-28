@@ -156,6 +156,21 @@ pub fn builtin(id: &str) -> Option<&'static Builtin> {
     BUILTINS.iter().find(|b| b.id == id)
 }
 
+/// Le module livré `id` a un objet chez ce compositeur : l'éclairage nocturne
+/// pilote hyprsunset. Sinon, on ne le propose
+/// pas ; une configuration qui le nomme se lit toujours, et il se cache.
+pub fn offert(id: &str) -> bool {
+    id != "nightlight" || crate::compositeur::actuel().hyprsunset()
+}
+
+/// Les widgets à proposer dans les Réglages. Celui que la personne a installé
+/// sous le nom d'un module livré reste.
+pub fn offerts(catalogue: &[WidgetType]) -> impl Iterator<Item = &WidgetType> {
+    catalogue
+        .iter()
+        .filter(|t| matches!(t.source, WidgetSource::Plugin(_)) || offert(&t.id))
+}
+
 pub fn builtin_types() -> Vec<WidgetType> {
     BUILTINS
         .iter()

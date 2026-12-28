@@ -314,6 +314,10 @@ impl App {
         }
 
         // -- hyprland.lua --------------------------------------------------------
+        // Relu et corrigé seulement là où l'on sait lire cette configuration.
+        if !crate::compositeur::actuel().menage() {
+            return col.into();
+        }
         col = col.push(self.section("Dans hyprland.lua"));
         if !s.has_hyprland {
             col = col.push(

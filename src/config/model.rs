@@ -1628,11 +1628,18 @@ impl BarStyle {
             BarStyle::Convexe => 0,
         }
     }
+    /// Les modules du style ([`Self::modules`]) qui ont un objet ici.
+    pub fn preset(self) -> [Vec<BarPreset>; 3] {
+        self.modules().map(|mut zone| {
+            zone.retain(|e| crate::widgets::offert(e.type_id));
+            zone
+        })
+    }
     /// La composition proposée par le style (gauche, centre, droite) :
     /// choisir un style pose toute la barre — rendu, pose et modules. Une
     /// zone écrite explicitement dans `hd.bar` reste maîtresse ; Graphite
     /// conserve son lanceur dans la zone centrale.
-    pub fn preset(self) -> [Vec<BarPreset>; 3] {
+    fn modules(self) -> [Vec<BarPreset>; 3] {
         match self {
             // Continuité, le style par défaut : la barre des menus de macOS.
             // À gauche, les menus du shell ; au centre, la fenêtre active et

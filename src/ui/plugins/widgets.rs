@@ -221,7 +221,7 @@ impl App {
         // -- Catalogue ---------------------------------------------------------
         let mut catalog = column![].spacing(10);
         let mut expert = column![].spacing(10);
-        for t in &self.cfg.catalog {
+        for t in crate::widgets::offerts(&self.cfg.catalog) {
             // Actif = présent sur le bureau, qu'il vienne des réglages ou de hyprdesk.lua.
             let active = self
                 .cfg

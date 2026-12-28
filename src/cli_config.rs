@@ -3006,7 +3006,7 @@ pub fn run(config_path: &Path, args: &[String]) -> Result<String, String> {
             // Clés déjà montrées : une clé partagée par deux paquets (les effets
             // de Performance, détaillés dans Animations) ne sort qu'une fois.
             let mut seen = std::collections::BTreeSet::<String>::new();
-            for p in crate::ui::plugins::BUILTIN {
+            for p in crate::ui::plugins::presents() {
                 if only.is_some_and(|o| o != p.id) {
                     continue;
                 }
@@ -3034,8 +3034,7 @@ pub fn run(config_path: &Path, args: &[String]) -> Result<String, String> {
                         .map(|w| format!("layout.{w}"))
                         .chain(crate::tiling::OPTIONS.iter().map(|o| o.path()))
                         .collect(),
-                    "plugins" => crate::ui::plugins::BUILTIN
-                        .iter()
+                    "plugins" => crate::ui::plugins::presents()
                         .filter(|p| !crate::config::CORE_PLUGINS.contains(&p.id))
                         .map(|p| format!("plugin.{p0}", p0 = p.id))
                         .collect(),

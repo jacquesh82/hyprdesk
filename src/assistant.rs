@@ -283,7 +283,7 @@ pub fn context(cfg: &Config, config_path: &std::path::Path) -> String {
         }
     );
     o += "## Paquets\n\n";
-    for p in crate::ui::plugins::BUILTIN {
+    for p in crate::ui::plugins::presents() {
         o += &format!(
             "- {} (`{}`) : {} — {}\n",
             p.label,

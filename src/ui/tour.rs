@@ -433,6 +433,7 @@ impl App {
     fn tour_steps(&self) -> Vec<&'static Step> {
         STEPS
             .iter()
+            .filter(|s| plugins::present(s.pkg))
             .filter(|s| self.cfg.plugin_on(s.pkg) && plugins::visible(s.pkg, true))
             .collect()
     }
@@ -645,7 +646,7 @@ impl App {
         let items: Vec<&Item> = s
             .items
             .iter()
-            .filter(|it| self.cfg.plugin_on(it.pkg))
+            .filter(|it| plugins::present(it.pkg) && self.cfg.plugin_on(it.pkg))
             .collect();
         let tile = |it: &Item| -> Element<'_, Msg> {
             container(

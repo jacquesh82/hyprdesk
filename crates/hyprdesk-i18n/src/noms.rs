@@ -32,15 +32,14 @@ pub(crate) fn nommer(s: &str) -> &str {
     t
 }
 
-const A_NOMMER: [&str; 4] = ["hyprdesk", "Hyprland", "hyprland.lua", ".config/hypr/"];
+const DOSSIER_HYPR: &str = ".config/hypr";
+const A_NOMMER: [&str; 4] = ["hyprdesk", "Hyprland", "hyprland.lua", DOSSIER_HYPR];
 
 fn nommé(s: &str) -> String {
     if s.starts_with("--") || s.starts_with('#') {
         return s.to_string();
     }
-    let s = s
-        .replace("hyprland.lua", Bureau::Kinesis.fichier())
-        .replace(".config/hypr/", ".config/kinesis/");
+    let s = dossier(&s.replace("hyprland.lua", Bureau::Kinesis.fichier()));
     // Un h s'élide, pas un k.
     let s = mot(
         &s.replace("qu'hyprdesk", "que hyprdesk"),
@@ -57,6 +56,23 @@ fn nommé(s: &str) -> String {
         "Hyprland",
         "Kinesis",
     )
+}
+
+/// `s`, le dossier de Hyprland remplacé par celui de Kinesis, avec ou sans
+/// barre à la fin.
+fn dossier(s: &str) -> String {
+    let mut parts = s.split(DOSSIER_HYPR);
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for p in parts {
+        // « .config/hyprpanel » est un autre dossier.
+        out.push_str(if p.starts_with(|c: char| c.is_alphanumeric()) {
+            DOSSIER_HYPR
+        } else {
+            ".config/kinesis"
+        });
+        out.push_str(p);
+    }
+    out
 }
 
 /// `s`, le mot `de` remplacé par `par` là où il est seul : ni partie d'un nom
@@ -109,6 +125,11 @@ mod tests {
                 "~/.config/hypr/hyprland.lua, lu par hyprdesk",
                 "~/.config/kinesis/kinesis.lua, lu par kinesis_desktop",
             ),
+            (
+                "Dans ~/.config/hypr : hyprland.lua",
+                "Dans ~/.config/kinesis : kinesis.lua",
+            ),
+            ("~/.config/hyprpanel", "~/.config/hyprpanel"),
             ("rien à changer", "rien à changer"),
             // Le compositeur, sauf dans un texte qui nomme déjà les deux.
             ("Effets de Hyprland", "Effets de Kinesis"),

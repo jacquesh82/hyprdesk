@@ -1516,6 +1516,104 @@ mod tests {
         );
     }
 
+    /// Sur Kinesis, les Réglages ne parlent pas de Hyprland (MLG-800) : ni
+    /// page, ni onglet, ni section avancée, ni résultat de recherche. Le
+    /// bureau se lit dans la session, une fois par programme : l'essai se
+    /// relance lui-même dans une session de Kinesis.
+    #[test]
+    fn sur_kinesis_rien_ne_parle_de_hyprland() {
+        const SIGNATURE: &str = "kinesis_essai_800";
+        if !crate::compositeur::kinesis() {
+            let r = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "--nocapture"])
+                .arg("ui::accessible::tests::sur_kinesis_rien_ne_parle_de_hyprland")
+                .env("HYPRLAND_INSTANCE_SIGNATURE", SIGNATURE)
+                .output()
+                .unwrap();
+            let dit = String::from_utf8_lossy(&r.stdout) + String::from_utf8_lossy(&r.stderr);
+            assert!(r.status.success(), "{dit}");
+            assert!(
+                dit.contains("1 passed"),
+                "l'essai ne s'est pas joué : {dit}"
+            );
+            return;
+        }
+        use crate::a11y::model::Node;
+        use crate::ui::Msg;
+        use crate::ui::panel::PanelMsg;
+        fn textes(n: &Node, out: &mut Vec<String>) {
+            out.extend([n.name.clone(), n.description.clone()]);
+            n.children.iter().for_each(|c| textes(c, out));
+        }
+        const INTERDITS: [&str; 5] = ["Hyprland", "hyprland", "Hyprbars", "hyprpm", ".config/hypr"];
+        let dit = |t: &str| INTERDITS.iter().any(|m| t.contains(m));
+        let (mut app, _) =
+            App::boot_with(PathBuf::from("/tmp/hyprdesk-a11y-tests/config.lua"), true);
+        app.surfaces.insert(Id::unique(), "A".into());
+        let _ = app.open_panel();
+        std::sync::Arc::make_mut(&mut app.cfg)
+            .general
+            .advanced_settings = true;
+        assert!(crate::ui::plugins::find("hyprconfig").is_none());
+        // Les couleurs passent par wlr-gamma-control ; hyprsunset, non.
+        assert!(crate::ui::plugins::find("colors").is_some());
+        assert!(!crate::widgets::offert("nightlight"));
+        let mut fautes = Vec::new();
+        let mut lus = 0;
+        for page in crate::ui::plugins::presents() {
+            for t in [page.label, page.summary] {
+                let t = crate::i18n::tr(t);
+                if dit(t) {
+                    fautes.push(format!("{} : {t}", page.id));
+                }
+            }
+            let _ = app.update(Msg::Panel(PanelMsg::Tab(page.id)));
+            let mut tabs: Vec<Option<&'static str>> = crate::ui::plugins::tabs(page.id)
+                .iter()
+                .map(|(t, _)| Some(*t))
+                .collect();
+            if tabs.is_empty() {
+                tabs.push(None);
+            }
+            for t in tabs {
+                if let Some(t) = t {
+                    let _ = app.update(Msg::Panel(PanelMsg::SubTab(page.id, t)));
+                }
+                // Les sections avancées, dépliées une à une.
+                let replis: Vec<String> = app
+                    .a11y_collected(|| {
+                        crate::ui::plugins::view(&app, app.panel.as_ref().unwrap(), page.id)
+                    })
+                    .iter()
+                    .filter_map(|n| n.key.strip_prefix("adv:").map(str::to_string))
+                    .collect();
+                for r in replis {
+                    let _ = app.update(Msg::Panel(PanelMsg::AdvToggle(
+                        crate::ui::plugins::adv_key(page.id, app.subtab(page.id), &r),
+                    )));
+                }
+                let mut l = Vec::new();
+                app.settings_a11y().iter().for_each(|n| textes(n, &mut l));
+                lus += l.len();
+                for x in l.into_iter().filter(|x| dit(x)) {
+                    fautes.push(format!("{} / {} : {x}", page.id, t.unwrap_or("-")));
+                }
+            }
+        }
+        for mot in ["hyprbars", "hyprpm", "hyprland"] {
+            for e in crate::ui::settings_search::search(mot, |_| true) {
+                let t = crate::i18n::tr(&e.text);
+                if dit(t) {
+                    fautes.push(format!("recherche « {mot} », {} : {t}", e.page));
+                }
+            }
+        }
+        fautes.sort();
+        fautes.dedup();
+        assert!(lus > 2000, "trop peu de textes lus : {lus}");
+        assert!(fautes.is_empty(), "{}", fautes.join("\n"));
+    }
+
     /// Menus : commandes, case cochée, entrée grisée, sous-menu déplié.
     #[test]
     fn entrees_de_menu() {

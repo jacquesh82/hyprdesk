@@ -415,7 +415,7 @@ La [référence de configuration](docs/ADVANCED.md#configuration-reference)
 | Commande | À quoi elle sert |
 | --- | --- |
 | `hyprdesk show` / `launcher-only` / `hide` | Règle le mode du bureau du workspace |
-| `hyprdesk settings [page]` | Ouvre les Réglages, ou saute à une page (aussi `hyprdesk-settings [page]`, même bureau arrêté) |
+| `hyprdesk settings [page]` | Ouvre les Réglages, ou saute à une page (aussi `hyprdesk-settings [page]`, ou `kinesis-settings` sur Kinesis, même bureau arrêté) |
 | `hyprdesk files` / `find` / `index query <mot>` | Ouvre HyprFiles, la recherche de fichiers, ou cherche au terminal |
 | `hyprdesk panorama [show\|hide\|preview]` | Pilote le Panorama, ou l'essaie en fenêtre |
 | `hyprdesk assistant` / `ask <titre> <texte>` | Ouvre LYRA, ou lance une conversation depuis un script |

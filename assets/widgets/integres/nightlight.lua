@@ -93,6 +93,8 @@ return {
     anchor      = "top-right",
     options     = { debut = "19:30", fin = "07:00", temperature = 4000 },
     render = function(o)
+        -- hyprsunset parle un protocole propre à Hyprland : sans effet ailleurs.
+        if hd.compositor ~= "hyprland" then return { state = "hidden" } end
         local other = foreign()
         if other then
             return { icon = "night-light-symbolic",
