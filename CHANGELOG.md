@@ -10,15 +10,6 @@ and this project adheres to
 
 ### Added
 
-- **Window layouts in the bar** — next to the three desktop modes, one button per
-  layout the compositor knows: dwindle, master, scrolling and monocle, plus the
-  boundless canvas (`free`) on Kinesis. The current one is highlighted, per
-  screen. On Hyprland it is the same setting as Settings → Layouts, and the
-  buttons go away when that plugin is off; a workspace with its own layout keeps
-  it. A compact bar shows the desktop modes only (MLG-818).
-- **Settings stay in front and move by their header** — the window opens
-  floating, centered, above the others and on every workspace, and is dragged by
-  its header. The dialogs it opens come in front of it (MLG-820).
 - **Settings in their own window: `hyprdesk-settings`** — Settings are now a
   program with an ordinary window that moves, resizes and sits in the taskbar
   like any other, with its own entry and icon in the application menu. The bar,
@@ -37,6 +28,15 @@ and this project adheres to
   follow the same rule. Screen colors work there; the night light widget is not
   offered, because it drives hyprsunset, which only works on Hyprland. Widgets
   can read `hd.compositor` (MLG-800).
+- **Window layouts in the bar** — next to the three desktop modes, one button per
+  layout the compositor knows: dwindle, master, scrolling and monocle, plus the
+  boundless canvas (`free`) on Kinesis. The current one is highlighted, per
+  screen. On Hyprland it is the same setting as Settings → Layouts, and the
+  buttons go away when that plugin is off; a workspace with its own layout keeps
+  it. A compact bar shows the desktop modes only (MLG-818).
+- **Settings stay in front and move by their header** — the window opens
+  floating, centered, above the others and on every workspace, and is dragged by
+  its header. The dialogs it opens come in front of it (MLG-820).
 - **On Kinesis, desktop settings live in `kinesis.db`** — bar, dock, theme,
   icons, widgets, launcher and every other desktop setting are read and written
   in Kinesis's own database, through its socket, instead of
@@ -188,15 +188,15 @@ and this project adheres to
 
 ### Fixed
 
-- The window rules of the dimmed backdrop behind dialogs were never applied:
-  `no_border` does not exist, and Hyprland refuses the whole rule for one unknown
-  field. It is now `border_size = 0`, and a refused rule is logged (MLG-820).
 - **No more “No such file or directory” at each start on Kinesis** — the desktop
   looked for a compositor configuration file to take over, which
   `kinesis_desktop` does not have (MLG-800).
 - **A page asked for while a search is open is shown** — with words left in the
   search field, `hyprdesk settings screens` changed the title but kept the search
   results (MLG-800).
+- The window rules of the dimmed backdrop behind dialogs were never applied:
+  `no_border` does not exist, and Hyprland refuses the whole rule for one unknown
+  field. It is now `border_size = 0`, and a refused rule is logged (MLG-820).
 - **Animations redraw only what moves** — every frame of a fade, of the dock's
   magnifier or of the Panorama's charts redrew every surface of every screen.
   Opening Exposé now draws 47 surface frames instead of 117, with the animated
