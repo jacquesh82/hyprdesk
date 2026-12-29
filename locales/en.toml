@@ -2677,6 +2677,11 @@
 "bureau masqué" = "desktop hidden"
 "fenêtres et lanceur" = "windows and launcher"
 "bureau complet" = "full desktop"
+"chaque fenêtre partage la place de la précédente" = "each window shares the room of the previous one"
+"une grande fenêtre, les autres à côté" = "one large window, the others beside it"
+"une bande de colonnes qui défile" = "a strip of columns that scrolls"
+"une fenêtre à la fois" = "one window at a time"
+"canevas sans bords, les fenêtres s'aimantent" = "boundless canvas, windows snap together"
 
 # Menus contextuels : widget, fond du bureau.
 "{n} — déclaré dans hyprdesk.lua" = "{n} — declared in hyprdesk.lua"

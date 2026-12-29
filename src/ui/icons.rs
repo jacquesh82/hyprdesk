@@ -177,6 +177,24 @@ pub fn get_weighted(name: &str, weight: iced::font::Weight) -> Option<svg::Handl
         "hyprdesk-desktop-off" => {
             r#"<rect x="3" y="4" width="18" height="13" rx="3"/><path d="M8 21h8M12 17v4M4 4l16 16"/>"#
         }
+        // Rangements : dwindle (moitié, puis quarts), master (une grande et
+        // sa pile), scrolling (une bande qui dépasse), monocle (l'une devant).
+        "hyprdesk-plan-dwindle" => {
+            r#"<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M12 4v16M12 12h9M16.5 12v8"/>"#
+        }
+        "hyprdesk-plan-master" => {
+            r#"<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M14 4v16M14 9.3h7M14 14.7h7"/>"#
+        }
+        "hyprdesk-plan-scrolling" => {
+            r#"<rect x="7.5" y="4" width="9" height="16" rx="2"/><path d="M2 6h1a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 3 18H2M22 6h-1a1.5 1.5 0 0 0-1.5 1.5v9A1.5 1.5 0 0 0 21 18h1"/>"#
+        }
+        "hyprdesk-plan-monocle" => {
+            r#"<path d="M7 4h11a3 3 0 0 1 3 3v9"/><rect x="3" y="8" width="14" height="12" rx="3"/>"#
+        }
+        // Canevas libre : un plan sans bords.
+        "hyprdesk-plan-free" => {
+            r#"<path d="M12 12c-2-2.8-3.6-4.2-5.4-4.2a4.2 4.2 0 0 0 0 8.4C8.4 16.2 10 14.8 12 12s3.6-4.2 5.4-4.2a4.2 4.2 0 0 1 0 8.4c-1.8 0-3.4-1.4-5.4-4.2Z"/>"#
+        }
         "user-desktop" | "computer" => {
             r#"<rect x="3" y="4" width="18" height="13" rx="3"/><path d="M8 21h8M12 17v4"/>"#
         }

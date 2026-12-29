@@ -2950,6 +2950,7 @@ mod tests {
                 monitor: "A".into(),
                 windows: 1,
                 fullscreen: false,
+                layout: String::new(),
             })
             .collect();
         let mut m = IconMenu::new(
@@ -3111,6 +3112,7 @@ mod tests {
                 monitor: "A".into(),
                 windows: 1,
                 fullscreen: false,
+                layout: String::new(),
             })
             .collect();
         let menu = |card: usize| {

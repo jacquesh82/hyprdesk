@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use iced::futures::{SinkExt as _, Stream};
-use iced::widget::{Space, button, column, container, row};
+use iced::widget::{Space, button, column, container, mouse_area, row};
 use iced::window::Id;
 use iced::{Alignment, Element, Length, Size, Subscription, Task, keyboard};
 
@@ -324,6 +324,7 @@ impl Reglages {
     fn ui(&mut self, m: Msg) -> Task<Msg> {
         match m {
             Msg::Closed(id) if id == self.win => self.app.close_panel(),
+            Msg::Panel(PanelMsg::Deplacer) => iced::window::drag(self.win),
             // L'état du compositeur sert aux pages ; ce que le bureau en fait
             // (surfaces, règles, fenêtres) reste au bureau.
             Msg::Hypr(hypr::Update::Monitors(liste)) => self.ecrans(liste),
@@ -402,7 +403,8 @@ impl Reglages {
         let th = &self.app.cfg.general.theme;
         let (fg, accent) = (color(th.fg, 1.0), color(th.accent, 0.18));
         let taille = super::tokens::ts(13.0);
-        Some(
+        // Il tient le haut de la fenêtre : on la prend aussi par lui.
+        let bandeau =
             container(
                 row![
                     text("hyprdesk est arrêté : vos changements sont enregistrés, il les appliquera à son prochain démarrage.")
@@ -422,8 +424,12 @@ impl Reglages {
             .style(move |_| container::Style {
                 background: Some(accent.into()),
                 ..Default::default()
-            })
-            .into(),
+            });
+        Some(
+            mouse_area(bandeau)
+                .on_press(ui(Msg::Panel(PanelMsg::Deplacer)))
+                .interaction(iced::mouse::Interaction::Grab)
+                .into(),
         )
     }
 
@@ -564,6 +570,38 @@ fn premier_plan() {
     });
 }
 
+/// La règle de la fenêtre : flottante et centrée à sa taille, épinglée, donc
+/// au-dessus des autres et sur l'espace affiché. `ecran` : ce que l'écran
+/// offre ; plus petit que la fenêtre, elle s'y tient. Reposée sans s'empiler.
+fn règle_lua(ecran: Option<Size>) -> String {
+    let taille = ecran.map_or(TAILLE, |e| {
+        Size::new(
+            TAILLE.width.min(e.width * 0.94),
+            TAILLE.height.min(e.height * 0.94),
+        )
+    });
+    format!(
+        "if __hyprdesk_reglages then pcall(function() __hyprdesk_reglages:set_enabled(false) end) end\n\
+         __hyprdesk_reglages = hl.window_rule({{ name = \"hyprdesk-settings\", \
+         match = {{ class = \"^({})$\" }}, float = true, pin = true, size = \"{:.0} {:.0}\", center = true }})\n",
+        nom(),
+        taille.width,
+        taille.height
+    )
+}
+
+/// Pose la règle (bloquant, court), avant que la fenêtre s'ouvre.
+fn poser_règle() {
+    let ecran = hypr::monitors().ok().and_then(|liste| {
+        let m = liste.iter().find(|m| m.focused).or(liste.first())?;
+        let (g, h, d, b) = m.reserved;
+        Some(Size::new(m.width as f32 - g - d, m.height as f32 - h - b))
+    });
+    if let Err(e) = hyprpanel_core::ipc::eval(&règle_lua(ecran)) {
+        tracing::debug!("règle des Réglages non posée : {e}");
+    }
+}
+
 /// Ouvre la fenêtre sur `page` (`screens`, `screens/ecran`, `?mots`), ou la
 /// montre si elle est déjà ouverte.
 pub fn run(config_path: PathBuf, page: Option<String>) -> Result<(), String> {
@@ -580,6 +618,7 @@ pub fn run(config_path: PathBuf, page: Option<String>) -> Result<(), String> {
     let page = page
         .filter(|p| p != BASCULE)
         .unwrap_or_else(|| super::plugins::desktop::INFO.id.to_string());
+    poser_règle();
     let fin = iced::daemon(
         move || Reglages::boot(config_path.clone(), page.clone()),
         Reglages::update,
@@ -610,6 +649,17 @@ mod tests {
             "screens".into(),
         );
         r
+    }
+
+    /// Au premier plan et à sa taille, sauf sur un écran plus petit qu'elle.
+    #[test]
+    fn regle_de_la_fenetre() {
+        let l = règle_lua(Some(Size::new(1920.0, 1040.0)));
+        assert!(l.contains("float = true, pin = true"));
+        assert!(l.contains("size = \"1080 780\""));
+        assert!(l.find("set_enabled(false)") < l.find("hl.window_rule"));
+        let l = règle_lua(Some(Size::new(1000.0, 700.0)));
+        assert!(l.contains("size = \"940 658\""));
     }
 
     #[test]
