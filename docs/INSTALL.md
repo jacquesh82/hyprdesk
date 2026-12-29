@@ -58,11 +58,19 @@ They share no file: both install side by side, and the login screen offers both
 sessions. On Debian and Ubuntu, where a package name cannot hold a `_`, the
 second one is `kinesis-desktop`.
 
-`kinesis_desktop` is not in the releases yet. It is built from this repository
-and from [Kinesis](https://github.com/lelabnet-creator/mindlog.kinesis)'s:
+The installer asks which one to install (`--compositor kinesis|hyprland`),
+Kinesis first. `scripts/update.sh` and `scripts/uninstall.sh` take the same
+option, for a computer that has both. `kinesis_desktop` joins the releases with
+0.6.0. Until then, `scripts/install_nightly_build.sh` builds the desktop and
+[Kinesis](https://github.com/lelabnet-creator/mindlog.kinesis), at the commit
+written in [`scripts/versions.sh`](../scripts/versions.sh), and installs the
+same files as the package; their list, `/usr/lib/kinesis_desktop/fichiers`, is
+what the uninstaller removes. Allow 8 GiB of free space and two long builds.
+
+To make the packages yourself:
 
 ```bash
-git clone https://github.com/lelabnet-creator/mindlog.kinesis ../mindlog.kinesis
+bash scripts/kinesis.sh sources ../mindlog.kinesis
 scripts/package.sh --conteneur --bureaux --kinesis ../mindlog.kinesis
 ```
 

@@ -235,13 +235,14 @@ Files copied or dragged pass between any apps, Flatpak sandboxes included.
 
 ## Installation
 
-Run the installer from a terminal in your Hyprland session. It checks your
-system and shows the selected options before making changes.
+Run the installer from a terminal, in a graphical session or a console. It
+checks your system and shows the selected options before making changes.
 
 | Requirement     | Details                                                                        |
 | --------------- | ------------------------------------------------------------------------------ |
 | System          | Linux on x86_64 or aarch64, systemd or OpenRC with elogind, and `sudo` access   |
-| Desktop         | Hyprland 0.57+ and a Vulkan or GL driver                                       |
+| Compositor      | Kinesis, installed with the desktop; or Hyprland 0.57+, installed beforehand   |
+| Graphics        | a Vulkan or GL driver                                                          |
 | Package manager | pacman (Arch), apt (Debian/Ubuntu), dnf (Fedora), or zypper (openSUSE)         |
 | Build           | Rust and ~4 GiB free, only to build the repository or LYRA and myMFA           |
 
@@ -255,16 +256,31 @@ cd hyprdesk
 [latest release](https://github.com/jacquesh82/hyprdesk/releases/latest)
 package, installs it with your package manager, and sets up the rest. To
 build this repository as it stands, use `scripts/install_nightly_build.sh`
-instead. The setup assistant first asks how to install hyprdesk:
+instead. The setup assistant first asks for the compositor, the program that
+displays the windows:
 
-- **Inside Hyprland** (the default on a first install): your Hyprland
-  session and login manager stay, and hyprdesk starts from `hyprland.lua`.
-- **Full desktop**: the hyprdesk login screen (greetd) and a “hyprdesk”
-  session as well.
+- **Kinesis** (the default): the `kinesis_desktop` package brings the
+  compositor and the desktop together. Nothing else is needed, and a Hyprland
+  already there keeps its session.
+- **Hyprland**: the `hyprdesk` package, on your own Hyprland. Version 0.57 or
+  newer must be installed first; the installer stops before any change if it
+  is not.
+
+`--compositor kinesis|hyprland` answers in advance. A desktop already
+installed keeps its compositor when you run the installer again.
+`kinesis_desktop` joins the releases with 0.6.0: until then,
+`scripts/install_nightly_build.sh` builds it, and `scripts/install.sh` offers
+Hyprland. Then comes how to install the desktop:
+
+- **Inside Kinesis**, or **inside Hyprland** (the default on a first install):
+  your login manager stays. It opens the “kinesis_desktop” session, or your
+  Hyprland session, where hyprdesk starts from `hyprland.lua`.
+- **Full desktop**: the hyprdesk login screen (greetd) as well, and on
+  Hyprland a “hyprdesk” session.
 
 In both modes, the file dialog, default apps, and portals follow hyprdesk.
 Run the installer again (`--mode full|hyprland`) to switch; going back to
-*inside Hyprland* gives back your previous login manager. The assistant then
+the first mode gives back your previous login manager. The assistant then
 asks for your language, keyboard, and integrations. By default it installs
 the desktop with its applications, each one its own checkbox
 (`--no-hyprterm`, `--no-apps`…); LYRA and myMFA stay off until you pick them.
@@ -311,8 +327,8 @@ the optional programs the installer offers.
 hyprdesk is the desktop for Hyprland. The same desktop exists for
 [Kinesis](https://github.com/lelabnet-creator/mindlog.kinesis), our compositor in
 Rust, under the name `kinesis_desktop`: its own package, session, command and
-dependencies, with nothing from Hyprland. Both install side by side. It is in
-development and not in the releases yet.
+dependencies, with nothing from Hyprland. Both install side by side. The
+installer picks it by default; it joins the releases with 0.6.0.
 [Two desktops, two packages](docs/INSTALL.md#two-desktops-two-packages) tells
 what sets them apart and how to build it.
 

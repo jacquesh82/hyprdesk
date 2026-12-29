@@ -53,6 +53,10 @@
 # --check, le lisent comme données). HYPRDESK_REQUIRE_SIGNATURE=1 : le commit
 # tiré doit porter une signature valide (git verify-commit), sinon rien n'est
 # tiré ni lancé.
+#   --compositor kinesis|hyprland   quand les deux bureaux sont installés :
+#                     celui à mettre à jour (sans : celui de la session en
+#                     cours, scripts/install-plan.sh). kinesis_desktop, compilé,
+#                     est recompilé avec Kinesis, au commit de versions.sh.
 #   --release X.Y.Z   s'arrête au commit de cette release, au lieu de la tête
 #                     de la branche, et seulement si la release est signée pour
 #                     ce commit (cosign, scripts/release.sh) ; ses paquets
@@ -66,18 +70,21 @@ CHECK=0
 YES=0
 OPT_DEPS=""
 RELEASE=""
+COMPOSITEUR=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --check) CHECK=1 ;;
         --yes|-y) YES=1 ;;
         --optional-deps) OPT_DEPS="${2:?--optional-deps ask|all|none}"; shift ;;
+        --compositor) COMPOSITEUR="${2:?--compositor kinesis|hyprland}"; shift ;;
         --release) RELEASE="${2:?--release X.Y.Z}"; shift ;;
         --verbose) export HYPRDESK_VERBOSE=1 ;;
-        -h|--help) sed -n '7,60p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '7,64p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "argument inconnu / unknown argument : $1 (--help)" >&2; exit 2 ;;
     esac
     shift
 done
+case "$COMPOSITEUR" in ""|kinesis|hyprland) ;; *) echo "--compositor : kinesis ou hyprland" >&2; exit 2 ;; esac
 case "$OPT_DEPS" in ""|ask|all|none) ;; *) echo "--optional-deps : ask, all ou none" >&2; exit 2 ;; esac
 [[ -z "$RELEASE" || "$RELEASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "--release : X.Y.Z" >&2; exit 2; }
 if [[ -z "$OPT_DEPS" ]]; then
@@ -98,8 +105,15 @@ LYRA_SRC="$SRC_DIR/mindlog.hyprland_tools"
 MYMFA_SRC="$SRC_DIR/mindlog.mymfa.clients"
 BIN_DIR="$HOME/.local/bin"
 hd_log_init
+# shellcheck source=install-plan.sh disable=SC1091
+source scripts/install-plan.sh
+plan_compositeur_resolve
+BUREAU=hyprdesk
+SUFFIXE=""
+[[ "$COMPOSITEUR" != kinesis ]] || BUREAU=kinesis_desktop SUFFIXE=-kinesis
+OPTIONS="$STATE_DIR/install-options$SUFFIXE"
 
-hd_banner "hyprdesk · $(t "mise à jour" "update")" \
+hd_banner "$BUREAU · $(t "mise à jour" "update")" \
     "$(t "Relevé de ce qui a changé, puis mise à jour." "What changed, then the update.")" \
     "$(t "Journal complet : $HD_LOG" "Full log: $HD_LOG")"
 
@@ -153,8 +167,11 @@ REL="$(git show "$UP_C:Cargo.toml" 2>/dev/null | sed -n 's/^version = "\([0-9A-Z
 # Installation compilée depuis le dépôt (--from-source, retenu dans
 # install-options ; sans elles, un binaire dans ~/.local/bin) ou par le paquet.
 FROM_SOURCE=0
-if [[ -f "$STATE_DIR/install-options" ]]; then
-    grep -qx -- --from-source "$STATE_DIR/install-options" && FROM_SOURCE=1
+if [[ -f "$OPTIONS" ]]; then
+    grep -qx -- --from-source "$OPTIONS" && FROM_SOURCE=1
+elif [[ "$COMPOSITEUR" == kinesis ]]; then
+    # Posé par la compilation : aucun paquet ne le tient.
+    [[ ! -f "$KINESIS_LISTE" ]] || FROM_SOURCE=1
 elif [[ -x "$BIN_DIR/hyprdesk" ]]; then
     FROM_SOURCE=1
 fi
@@ -162,10 +179,12 @@ fi
 INSTALLED_BIN="$BIN_DIR/hyprdesk"
 [[ "$FROM_SOURCE" == 1 && -x "$INSTALLED_BIN" ]] || INSTALLED_BIN=/usr/bin/hyprdesk
 # Absent (127) : version inconnue, l'installation est proposée plus bas.
-INSTALLED_V="$("$INSTALLED_BIN" --version 2>/dev/null | sed -n 's/^hyprdesk //p')" || INSTALLED_V=""
+[[ "$COMPOSITEUR" != kinesis ]] || INSTALLED_BIN=/usr/bin/kinesis_desktop
+INSTALLED_V="$("$INSTALLED_BIN" --version 2>/dev/null | sed -nE 's/^(hyprdesk|kinesis_desktop) //p')" || INSTALLED_V=""
 # Les binaires du dépôt, là où l'installation les pose (MLG-442).
 BINS_DIR="$BIN_DIR"
 [[ "$FROM_SOURCE" == 1 ]] || BINS_DIR=/usr/bin
+[[ "$COMPOSITEUR" != kinesis ]] || BINS_DIR="$KINESIS_DOSSIER"
 BINS_ABSENT="$(hyprdesk_bins_missing "$BINS_DIR" | tr '\n' ' ' | sed 's/ *$//')"
 if [[ -z "$INSTALLED_V" ]]; then
     hd_warn "$(t "version installée inconnue : installation proposée" "installed version unknown: install offered")"
@@ -174,29 +193,29 @@ elif [[ "$FROM_SOURCE" == 1 ]]; then
     # Le commit que la compilation aura : celui du dépôt après le git pull.
     WANT_C="$HEAD_C"
     ((BEHIND > 0)) && [[ -z "$DIRTY" ]] && WANT_C="$UP_C"
-    BUILT_C="$(head -1 "$STATE_DIR/install-commit" 2>/dev/null || true)"
+    BUILT_C="$(head -1 "$STATE_DIR/install-commit$SUFFIXE" 2>/dev/null || true)"
     if [[ "$BUILT_C" != "$WANT_C" ]]; then
         if [[ -n "$BUILT_C" ]]; then
-            hd_info "$(t "hyprdesk compilé au commit ${BUILT_C:0:12}, dépôt à ${WANT_C:0:12} : à recompiler" \
-                         "hyprdesk built at commit ${BUILT_C:0:12}, repository at ${WANT_C:0:12}: to rebuild")"
+            hd_info "$(t "$BUREAU compilé au commit ${BUILT_C:0:12}, dépôt à ${WANT_C:0:12} : à recompiler" \
+                         "$BUREAU built at commit ${BUILT_C:0:12}, repository at ${WANT_C:0:12}: to rebuild")"
         else
-            hd_info "$(t "hyprdesk compilé (v$INSTALLED_V), commit de la compilation inconnu : recompilé à ${WANT_C:0:12}" \
-                         "built hyprdesk (v$INSTALLED_V), build commit unknown: rebuilt at ${WANT_C:0:12}")"
+            hd_info "$(t "$BUREAU compilé (v$INSTALLED_V), commit de la compilation inconnu : recompilé à ${WANT_C:0:12}" \
+                         "built $BUREAU (v$INSTALLED_V), build commit unknown: rebuilt at ${WANT_C:0:12}")"
         fi
         PENDING+=("hyprdesk")
     elif [[ -n "$BINS_ABSENT" ]]; then
         hd_info "$(t "binaires absents de $BINS_DIR : $BINS_ABSENT" "binaries missing from $BINS_DIR: $BINS_ABSENT")"
         PENDING+=("hyprdesk")
     else
-        hd_ok "$(t "hyprdesk à jour" "hyprdesk up to date") (v$INSTALLED_V, ${WANT_C:0:12})"
+        hd_ok "$(t "$BUREAU à jour" "$BUREAU up to date") (v$INSTALLED_V, ${WANT_C:0:12})"
     fi
     [[ -z "$DIRTY" ]] || hd_note "$(t "modifications locales : la compilation les prendra telles quelles" "local changes: the build takes them as they are")"
 elif [[ "$REL" != "$INSTALLED_V" ]]; then
-    hd_info "$(t "hyprdesk : release v$REL disponible (installée : v$INSTALLED_V)" \
-                 "hyprdesk: release v$REL available (installed: v$INSTALLED_V)")"
+    hd_info "$(t "$BUREAU : release v$REL disponible (installée : v$INSTALLED_V)" \
+                 "$BUREAU: release v$REL available (installed: v$INSTALLED_V)")"
     PENDING+=("hyprdesk")
 else
-    hd_ok "$(t "hyprdesk à jour" "hyprdesk up to date") (v$INSTALLED_V)"
+    hd_ok "$(t "$BUREAU à jour" "$BUREAU up to date") (v$INSTALLED_V)"
     # Le paquet installé ne les a pas : une release plus récente les apportera.
     [[ -z "$BINS_ABSENT" ]] \
         || hd_warn "$(t "absents du paquet v$INSTALLED_V, dans /usr/bin : $BINS_ABSENT" "missing from the v$INSTALLED_V package, in /usr/bin: $BINS_ABSENT")"
@@ -315,10 +334,11 @@ fi
 
 # Écran de connexion de hyprdesk installé depuis une compilation : il lance
 # sa propre copie root du binaire (/usr/local/bin). Avec le paquet, greetd
-# lance /usr/bin/hyprdesk, mis à jour par le paquet lui-même.
+# lance /usr/bin/hyprdesk, mis à jour par le paquet lui-même ; avec Kinesis,
+# le programme de son dossier.
 greeter_stale() {
     local status
-    [[ -x /usr/local/bin/hyprdesk ]] && [[ -x "$BIN_DIR/hyprdesk" ]] \
+    [[ "$COMPOSITEUR" != kinesis ]] && [[ -x /usr/local/bin/hyprdesk ]] && [[ -x "$BIN_DIR/hyprdesk" ]] \
         && status="$("$BIN_DIR/hyprdesk" greeter setup status 2>/dev/null)" \
         && grep -q hyprdesk <<<"$status" \
         && { ! cmp -s /usr/local/bin/hyprdesk "$BIN_DIR/hyprdesk" \
@@ -349,7 +369,7 @@ if ((${#PENDING[@]} == 0)); then
     exit 0
 fi
 if ((CHECK)); then
-    hd_panel "$C_YELLOW" "$C_YELLOW$C_BOLD$I_WARN $(t "Mise à jour disponible :" "Update available:") ${PENDING[*]}$C_RESET" \
+    hd_panel "$C_YELLOW" "$C_YELLOW$C_BOLD$I_WARN $(t "Mise à jour disponible :" "Update available:") ${PENDING[*]/#hyprdesk/$BUREAU}$C_RESET" \
         "$(t "pour l'appliquer :" "to apply it:") $C_BOLD./scripts/update.sh$C_RESET"
     echo
     exit 10
@@ -360,7 +380,7 @@ if ((!YES)); then
         exit 2
     fi
     printf '\n  %s?%s ' "$C_ACCENT$C_BOLD" "$C_RESET"
-    read -r -p "$(t "Mettre à jour (${PENDING[*]}) ? [O/n] " "Update (${PENDING[*]})? [Y/n] ")" a
+    read -r -p "$(t "Mettre à jour (${PENDING[*]/#hyprdesk/$BUREAU}) ? [O/n] " "Update (${PENDING[*]/#hyprdesk/$BUREAU})? [Y/n] ")" a
     [[ -z "$a" || "$a" =~ ^[oOyY] ]] || { hd_info "$(t "rien n'a été modifié" "nothing was changed")"; exit 0; }
 fi
 
@@ -394,7 +414,7 @@ if [[ " ${PENDING[*]} " == *" hyprdesk "* ]]; then
     # Les options de la dernière installation : mêmes choix, sans repasser
     # par l'écran de connexion (déjà en place ou refusé) ni les questions.
     OPTS=()
-    if [[ -f "$STATE_DIR/install-options" ]]; then
+    if [[ -f "$OPTIONS" ]]; then
         while IFS= read -r o; do
             # --widget-deps : fait à l'installation, rien à réinstaller.
             [[ -z "$o" || "$o" == --greeter || "$o" == --widget-deps ]] && continue
@@ -405,12 +425,15 @@ if [[ " ${PENDING[*]} " == *" hyprdesk "* ]]; then
                 [[ " ${HYPRDESK_APPS[*]} " == *" $app "* ]] && continue
             fi
             OPTS+=("$o")
-        done < "$STATE_DIR/install-options"
+        done < "$OPTIONS"
     fi
     # Une application retirée depuis ne revient pas, une ajoutée suit.
     if ((APPS_SEPAREES)); then
         for a in "${APPS_ABSENT[@]}"; do OPTS+=("--no-$a"); done
     fi
+    # Les deux bureaux sont peut-être là : celui-ci, pas l'autre.
+    [[ " ${OPTS[*]:-} " == *" --compositor "* ]] || OPTS+=(--compositor "$COMPOSITEUR")
+    [[ " ${OPTS[*]:-} " == *" --from-source "* || "$FROM_SOURCE" == 0 ]] || OPTS+=(--from-source)
     [[ " ${OPTS[*]:-} " == *" --no-greeter "* ]] || OPTS+=(--no-greeter)
     [[ " ${OPTS[*]:-} " == *" --optional-deps "* ]] || OPTS+=(--optional-deps none)
     HD_STEP_ID=update-hyprdesk
@@ -419,7 +442,7 @@ if [[ " ${PENDING[*]} " == *" hyprdesk "* ]]; then
     # Le script relancé : sa version tirée à l'instant. Ses évènements sont
     # ceux d'une sous-étape (HYPRDESK_EVENTS_SCOPE=sub).
     if HYPRDESK_EVENTS_SCOPE=sub scripts/install.sh "${OPTS[@]}"; then
-        DONE+=("hyprdesk $(git rev-parse --short HEAD)")
+        DONE+=("$BUREAU $(git rev-parse --short HEAD)")
     else
         hd_ko "$(t "installation incomplète : voir le bilan ci-dessus" "install incomplete: see the report above")"
         FAILED+=("hyprdesk")

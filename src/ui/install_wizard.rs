@@ -27,7 +27,7 @@
 //! Une fenêtre ordinaire, au thème de hyprdesk (couleurs, police) ; aucune
 //! animation (le mouvement réduit n'a rien à retenir), surfaces opaques.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -53,6 +53,10 @@ pub const PROBE: &str = "install-wizard 1";
 /// Code de sortie quand l'assistant n'a pas pu s'ouvrir avant de rien
 /// lancer : install.sh se replie sur l'assistant texte.
 pub const FALLBACK: u8 = 75;
+
+/// Le choix dont les autres dépendent (MLG-823) : modes, étapes et contrôles
+/// ne sont pas les mêmes sur Kinesis et sur Hyprland.
+const COMPOSITOR: &str = "compositor";
 
 const WIDTH: f32 = 1240.0;
 const HEIGHT: f32 = 720.0;
@@ -88,8 +92,8 @@ pub struct PageDef {
 pub const PAGES: [PageDef; 5] = [
     PageDef {
         label: "Mode",
-        summary: "Comment hyprdesk prend place sur ce poste. Dans les deux modes, il tient le dialogue de fichiers, les applications par défaut et les portails.",
-        ids: &["mode"],
+        summary: "Comment le bureau prend place sur ce poste. Dans les deux modes, il tient le dialogue de fichiers, les applications par défaut et les portails.",
+        ids: &[COMPOSITOR, "mode"],
     },
     PageDef {
         label: "Langue et clavier",
@@ -263,6 +267,8 @@ pub enum WMsg {
     Next,
     Back,
     Planned(Result<Vec<ip::Step>, String>),
+    /// Le plan relu pour ce compositeur.
+    Replanned(String, Result<Plan, String>),
     Install,
     Tick,
     Exited(i32),
@@ -291,6 +297,10 @@ pub struct Wizard {
     update: Option<Option<String>>,
     pages: Vec<(usize, Vec<String>)>,
     answers: BTreeMap<String, String>,
+    /// Choix changés à la main : gardés quand le plan est relu.
+    touched: BTreeSet<String>,
+    /// Plan en cours de relecture : « Suivant » attend.
+    replanning: bool,
     stage: Stage,
     /// Étapes des réponses (relues à l'entrée du récapitulatif) ; `None` :
     /// lecture en cours.
@@ -342,6 +352,8 @@ impl Wizard {
         Wizard {
             pages: pages(&plan),
             answers: initial_answers(&plan),
+            touched: BTreeSet::new(),
+            replanning: false,
             plan,
             script,
             dry_run,
@@ -405,13 +417,88 @@ impl Wizard {
         )
     }
 
+    /// Comment revenir en arrière. Avec Kinesis, rien n'est à remettre comme
+    /// avant : ses fichiers et sa session sont à part.
+    fn undo_text(&self) -> String {
+        if self.answer(COMPOSITOR) == "kinesis" {
+            crate::tr!(
+                "Votre configuration Hyprland n'est pas modifiée ; marche arrière à tout moment : ./scripts/uninstall.sh. Le mode se change en relançant l'installation."
+            )
+            .to_string()
+        } else {
+            crate::tr!(
+                "Sauvegarde avant toute modification ; marche arrière à tout moment : ./scripts/uninstall.sh --restore. Le mode se change en relançant l'installation."
+            )
+            .to_string()
+        }
+    }
+
+    /// Le plan pour ce compositeur, relu par install.sh.
+    fn replan(&mut self, compositor: String) -> Task<WMsg> {
+        self.replanning = true;
+        let script = self.script.clone();
+        Task::perform(
+            async move {
+                let args = ["--compositor".to_string(), compositor.clone()];
+                let plan = tokio::task::spawn_blocking(move || read_plan(&script, &args))
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r);
+                (compositor, plan)
+            },
+            |(compositor, plan)| WMsg::Replanned(compositor, plan),
+        )
+    }
+
+    /// Le plan relu : ses valeurs par défaut, sauf ce qui a été changé à la
+    /// main et qu'il propose encore.
+    fn take_plan(&mut self, plan: Plan) {
+        let mut answers = initial_answers(&plan);
+        for id in &self.touched {
+            if let (Some(c), Some(v)) = (plan.choice(id), self.answers.get(id))
+                && c.state == State::Offered
+                && c.accepts(v)
+            {
+                answers.insert(id.clone(), v.clone());
+            }
+        }
+        self.pages = pages(&plan);
+        self.answers = answers;
+        self.plan = plan;
+    }
+
     pub fn update(&mut self, msg: WMsg) -> Task<WMsg> {
         match msg {
             WMsg::Set(id, v) => {
-                self.answers.insert(id, v);
                 self.notice = None;
+                let changed = self.answer(&id) != v;
+                self.touched.insert(id.clone());
+                self.answers.insert(id.clone(), v.clone());
+                if id == COMPOSITOR && changed {
+                    self.replan(v)
+                } else {
+                    Task::none()
+                }
+            }
+            WMsg::Replanned(compositor, plan) => {
+                // Changé depuis : une autre relecture est en route.
+                if self.answer(COMPOSITOR) != compositor {
+                    return Task::none();
+                }
+                self.replanning = false;
+                match plan {
+                    Ok(p) => self.take_plan(p),
+                    // Le plan affiché reste, et le compositeur redevient le sien.
+                    Err(e) => {
+                        if let Some(c) = self.plan.choice(COMPOSITOR) {
+                            self.answers.insert(c.id.clone(), c.value.clone());
+                        }
+                        self.notice = Some(e);
+                    }
+                }
                 Task::none()
             }
+            WMsg::Next if self.replanning => Task::none(),
             WMsg::Next => match self.stage {
                 Stage::Page(i) => {
                     // Une réponse refusée (clavier vide…) retient la page.
@@ -1086,7 +1173,8 @@ impl Wizard {
                 if i > 0 {
                     r = r.push(self.button(crate::tr!("Retour"), Some(WMsg::Back), false));
                 }
-                r = r.push(self.button(crate::tr!("Suivant"), Some(WMsg::Next), true));
+                let next = (!self.replanning).then_some(WMsg::Next);
+                r = r.push(self.button(crate::tr!("Suivant"), next, true));
             }
             Stage::Summary => {
                 r = r.push(self.button(crate::tr!("Annuler"), Some(WMsg::Close), false));
@@ -1402,7 +1490,9 @@ impl Wizard {
             self.root_text()
         };
         column![
-            text(crate::tr!("Récapitulatif")).size(20).font(self.title_font),
+            text(crate::tr!("Récapitulatif"))
+                .size(20)
+                .font(self.title_font),
             self.card(rows.into(), false),
             steps,
             self.card(
@@ -1410,12 +1500,7 @@ impl Wizard {
                 false
             ),
             text(root).size(13).font(self.font).color(dim),
-            text(crate::tr!(
-                "Sauvegarde avant toute modification ; marche arrière à tout moment : ./scripts/uninstall.sh --restore. Le mode se change en relançant l'installation."
-            ))
-            .size(13)
-            .font(self.font)
-            .color(dim),
+            text(self.undo_text()).size(13).font(self.font).color(dim),
         ]
         .spacing(12)
         .into()
@@ -1660,9 +1745,12 @@ pub fn update_simulation() -> Vec<Event> {
 fn sample_plan() -> Plan {
     let lines = [
         "plan\t1",
+        "choice\tcompositor\tenum\toffered\tkinesis\t--compositor\tCompositeur\tce qui affiche les fenêtres ; les deux peuvent être installés, chacun sa session",
+        "option\tcompositor\tkinesis\toffered\tKinesis\tinstallé avec le bureau, sans rien demander d'autre (recommandé)",
+        "option\tcompositor\thyprland\toffered\tHyprland\tHyprland 0.57 ou plus requis : absent, à installer d'abord",
         "choice\tmode\tenum\toffered\tfull\t--mode\tMode d'installation\tchangeable en relançant l'installation",
-        "option\tmode\tfull\toffered\tBureau complet\técran de connexion hyprdesk (greetd), session « hyprdesk », hyprdesk par défaut pour les services du bureau ; remplace GDM",
-        "option\tmode\thyprland\toffered\tDans Hyprland\tvotre session Hyprland et votre gestionnaire de connexion restent ; hyprdesk démarre depuis hyprland.lua",
+        "option\tmode\tfull\toffered\tBureau complet\técran de connexion du bureau (greetd), qui ouvre la session « kinesis_desktop » ; remplace GDM",
+        "option\tmode\thyprland\toffered\tDans Kinesis\tvotre gestionnaire de connexion reste ; la session « kinesis_desktop » y ouvre le bureau",
         "choice\tlang\tenum\toffered\tfr\t--lang\tLangue\t",
         "option\tlang\tfr\toffered\tFrançais\t",
         "option\tlang\ten\toffered\tEnglish\t",
@@ -1913,7 +2001,7 @@ mod tests {
     #[test]
     fn plan_d_apercu_lisible() {
         let p = plan();
-        assert_eq!(p.choices.len(), 13);
+        assert_eq!(p.choices.len(), 14);
         assert_eq!(p.steps.len(), 8);
     }
 
@@ -1937,7 +2025,7 @@ mod tests {
         for c in &p.choices {
             assert_eq!(all.iter().filter(|id| ***id == c.id).count(), 1, "{}", c.id);
         }
-        assert_eq!(pg[0].1, ["mode"]);
+        assert_eq!(pg[0].1, ["compositor", "mode"]);
         assert_eq!(pg.last().unwrap().1, ["futur"]);
         // Sans choix des réglages ni futur : la page « Installation » disparaît.
         let p = plan();
@@ -1959,7 +2047,10 @@ mod tests {
         assert_eq!(a["mode"], "hyprland");
         let pairs: Vec<(&str, &str)> = a.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         let args = p.args(&pairs).unwrap();
-        assert_eq!(&args[..2], ["--mode", "hyprland"]);
+        assert_eq!(
+            &args[..4],
+            ["--compositor", "kinesis", "--mode", "hyprland"]
+        );
         // LYRA gardée (kept) : aucune option ; myMFA non : --no-mymfa.
         assert!(!args.iter().any(|a| a.contains("lyra")));
         assert!(args.iter().any(|a| a == "--no-mymfa"));
@@ -1969,7 +2060,7 @@ mod tests {
     fn valeurs_du_recapitulatif() {
         let p = plan();
         let mode = p.choice("mode").unwrap();
-        assert_eq!(shown_value(mode, "hyprland"), "Dans Hyprland");
+        assert_eq!(shown_value(mode, "hyprland"), "Dans Kinesis");
         assert_eq!(
             shown_value(p.choice("lyra").unwrap(), "1"),
             "déjà installée"
@@ -1980,6 +2071,46 @@ mod tests {
         );
         assert_eq!(shown_value(p.choice("mymfa").unwrap(), "1"), "oui");
         assert_eq!(shown_value(p.choice("keyboard").unwrap(), "de"), "de");
+    }
+
+    /// Changer de compositeur relit le plan ; ce qui a été réglé à la main
+    /// reste, le reste suit le nouveau plan (MLG-823).
+    #[test]
+    fn compositeur_change_le_plan() {
+        let mut w = preview_state(false);
+        assert_eq!(w.answer("compositor"), "kinesis");
+        let _ = w.update(WMsg::Set("mymfa".into(), "1".into()));
+        // Le même : rien à relire.
+        let _ = w.update(WMsg::Set("compositor".into(), "kinesis".into()));
+        assert!(!w.replanning);
+        let _ = w.update(WMsg::Set("compositor".into(), "hyprland".into()));
+        assert!(w.replanning);
+        // « Suivant » attend le nouveau plan.
+        let _ = w.update(WMsg::Next);
+        assert_eq!(w.stage, Stage::Page(0));
+        let mut p = plan();
+        p.choices
+            .iter_mut()
+            .find(|c| c.id == "compositor")
+            .unwrap()
+            .value = "hyprland".into();
+        p.choices.iter_mut().find(|c| c.id == "mode").unwrap().value = "hyprland".into();
+        // Une réponse tardive pour l'autre choix ne compte pas.
+        let _ = w.update(WMsg::Replanned("kinesis".into(), Ok(plan())));
+        assert!(w.replanning);
+        let _ = w.update(WMsg::Replanned("hyprland".into(), Ok(p)));
+        assert!(!w.replanning);
+        assert_eq!(w.answer("compositor"), "hyprland");
+        assert_eq!(w.answer("mode"), "hyprland");
+        assert_eq!(w.answer("mymfa"), "1");
+        let args = w.args().unwrap();
+        assert_eq!(&args[..2], ["--compositor", "hyprland"]);
+        // Relecture en échec : le compositeur du plan affiché revient, dit.
+        let _ = w.update(WMsg::Set("compositor".into(), "kinesis".into()));
+        let _ = w.update(WMsg::Replanned("kinesis".into(), Err("panne".into())));
+        assert_eq!(w.answer("compositor"), "hyprland");
+        assert_eq!(w.notice.as_deref(), Some("panne"));
+        assert!(!w.replanning);
     }
 
     #[test]

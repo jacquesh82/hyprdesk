@@ -98,7 +98,9 @@ hyprdesk_root() {
 # (`hyprdesk-helper verbs`) : son chemin, paquet d'abord ; rien sinon.
 hyprdesk_root_helper() {
     local h verbs
-    for h in /usr/bin/hyprdesk-helper /usr/local/bin/hyprdesk-helper; do
+    local -a ou=(/usr/bin /usr/local/bin)
+    [[ "$(hyprdesk_compositeur)" == kinesis ]] && ou=(/usr/lib/kinesis_desktop)
+    for h in "${ou[@]/%//hyprdesk-helper}"; do
         if hyprdesk_root_owned "$h" && verbs="$("$h" verbs 2>/dev/null)" && grep -qx "$1" <<<"$verbs"; then
             echo "$h"
             return 0
@@ -171,7 +173,9 @@ hyprdesk_root_owned() {
 # Rien : code 1 (compilation : hyprdesk_root_install_build d'abord).
 hyprdesk_root_bin() {
     local f
-    for f in /usr/bin/hyprdesk /usr/local/bin/hyprdesk; do
+    local -a ou=(/usr/bin /usr/local/bin)
+    [[ "$(hyprdesk_compositeur)" == kinesis ]] && ou=(/usr/lib/kinesis_desktop)
+    for f in "${ou[@]/%//hyprdesk}"; do
         hyprdesk_root_owned "$f" && { echo "$f"; return 0; }
     done
     return 1
@@ -501,10 +505,18 @@ hyprdesk_deps_rows() {
     grep -v -e '^#' -e '^[[:space:]]*$' -e $'\t'"$autre\$" -- "$(hyprdesk_deps_table)" 2>/dev/null || true
 }
 
-# hyprdesk_compositeur : hyprland ou kinesis, comme src/compositeur.rs. La
-# session le dit par sa signature ; hors session, ce qui est installé, Hyprland
-# d'abord.
+# hyprdesk_session_kinesis : vrai dans une session Kinesis (elle signe la sienne
+# « kinesis… »).
+hyprdesk_session_kinesis() { [[ "${HYPRLAND_INSTANCE_SIGNATURE:-}" == kinesis* ]]; }
+
+# hyprdesk_compositeur : hyprland ou kinesis, comme src/compositeur.rs. Celui
+# que l'installation a choisi (HYPRDESK_COMPOSITEUR, plan_compositeur_resolve
+# de scripts/install-plan.sh) ; sinon la session le dit par sa signature ; hors
+# session, ce qui est installé, Hyprland d'abord.
 hyprdesk_compositeur() {
+    case "${HYPRDESK_COMPOSITEUR:-}" in
+        kinesis|hyprland) echo "$HYPRDESK_COMPOSITEUR"; return 0 ;;
+    esac
     case "${HYPRLAND_INSTANCE_SIGNATURE:-}" in
         kinesis*) echo kinesis ;;
         ?*) echo hyprland ;;
@@ -764,6 +776,9 @@ hyprdesk_autologin_notes() {
 # Hyprland n'est pas là pour le porter.
 hyprdesk_greeter_needs() {
     echo greetd
+    # Kinesis choisi : il porte l'écran de connexion, installé ou sur le point
+    # de l'être.
+    [[ "$(hyprdesk_compositeur)" == kinesis ]] && return 0
     command -v start-hyprland >/dev/null 2>&1 || command -v Hyprland >/dev/null 2>&1 \
         || [[ -x "${HYPRDESK_RACINE:-}/usr/lib/kinesis_desktop/kinesis" ]] \
         || [[ -x "${HYPRDESK_RACINE:-}/usr/lib/kinesis/kinesis" ]] || echo cage
@@ -1062,6 +1077,20 @@ hyprdesk_preflight() {
         fails=$((fails + 1))
         [ "${3:-}" = hypr ] || only_hypr=0
     }
+    # Kinesis : la release choisie a-t-elle son paquet ? Compilé, il va aux
+    # mêmes endroits que le paquet : jamais par-dessus.
+    _pf_kinesis() {
+        local v p
+        if [ "${FROM_SOURCE:-0}" = 1 ]; then
+            p="$(kinesis_tenu_par)"
+            [ -z "$p" ] || _pf_ko "$(hyprdesk_t "le paquet $p est déjà installé : la compilation irait par-dessus" "the $p package is already installed: the build would overwrite it")" \
+                "$(hyprdesk_t "garder le paquet (./scripts/install.sh), ou le retirer d'abord" "keep the package (./scripts/install.sh), or remove it first")"
+        else
+            v="$(sed -n 's/^version = "\(.*\)"/\1/p' "${HYPRDESK_ROOT:-.}/Cargo.toml" | head -1)"
+            kinesis_publie "$v" || _pf_ko "$(hyprdesk_t "la release $v n'a pas le paquet kinesis_desktop (à partir de la $KINESIS_PAQUET_DEPUIS)" "the $v release has no kinesis_desktop package (from $KINESIS_PAQUET_DEPUIS on)")" \
+                "$(hyprdesk_t "le compiler avec Kinesis : ./scripts/install_nightly_build.sh ; ou rester sur Hyprland $hmin ou plus : --compositor hyprland" "build it with Kinesis: ./scripts/install_nightly_build.sh; or stay on Hyprland $hmin or newer: --compositor hyprland")"
+        fi
+    }
     # Titre d'étape, sauf si l'appelant l'a déjà posé (HD_PREFLIGHT_HEADER=0).
     if [ "${HD_PREFLIGHT_HEADER:-1}" != 0 ]; then
         hd_step "🔎" "Contrôles préalables" "Preflight checks" \
@@ -1099,11 +1128,15 @@ hyprdesk_preflight() {
     local compositeur
     compositeur="$(hyprdesk_compositeur)"
     v="$(hyprdesk_hyprland_installed || true)"
+    # Comment avoir Kinesis : l'option, si cette installation peut le donner.
+    local kinesis="./scripts/install_nightly_build.sh --compositor kinesis"
+    if declare -F plan_kinesis_possible >/dev/null && plan_kinesis_possible; then kinesis="--compositor kinesis"; fi
     if [ "$compositeur" = kinesis ]; then
-        hd_ok "$(hyprdesk_t "Kinesis : Hyprland n'est pas demandé" "Kinesis: Hyprland is not needed")"
+        hd_ok "$(hyprdesk_t "compositeur : Kinesis, installé avec le bureau (Hyprland n'est pas demandé)" "compositor: Kinesis, installed with the desktop (Hyprland is not needed)")"
+        if declare -F kinesis_publie >/dev/null; then _pf_kinesis; fi
     elif [ -z "$v" ]; then
         _pf_ko "$(hyprdesk_t "Hyprland absent" "Hyprland not installed")" \
-            "$(hyprdesk_t "installer Hyprland $hmin ou plus (paquet hyprland), puis relancer" "install Hyprland $hmin or newer (hyprland package), then run again")" hypr
+            "$(hyprdesk_t "installer Hyprland $hmin ou plus (paquet hyprland), puis relancer ; ou choisir Kinesis, qui vient avec le bureau : $kinesis" "install Hyprland $hmin or newer (hyprland package), then run again; or choose Kinesis, which comes with the desktop: $kinesis")" hypr
     elif ! hyprdesk_version_ge "$v" "$hmin"; then
         _pf_ko "$(hyprdesk_t "Hyprland $v installé : $hmin ou plus requis" "Hyprland $v installed: $hmin or newer required")" \
             "$(hyprdesk_t "mettre à jour (Arch : sudo pacman -Syu), se reconnecter, relancer l'installation" "update it (Arch: sudo pacman -Syu), log out and back in, run the install again")" hypr
@@ -1111,10 +1144,10 @@ hyprdesk_preflight() {
         hd_ok "Hyprland $v $(hyprdesk_t "installé" "installed") (≥ $hmin)"
     fi
     run="$(hyprdesk_hyprland_running || true)"
-    if [ "$compositeur" = kinesis ] && [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
+    if [ "$compositeur" = kinesis ] && hyprdesk_session_kinesis; then
         hd_ok "$(hyprdesk_t "session Kinesis" "Kinesis session")"
     elif [ "$compositeur" = kinesis ]; then
-        hd_warn "$(hyprdesk_t "hors d'une session Kinesis : hyprdesk démarrera à la prochaine connexion" "outside a Kinesis session: hyprdesk starts at next login")"
+        hd_warn "$(hyprdesk_t "hors d'une session Kinesis : le bureau s'ouvrira à la prochaine connexion, session « kinesis_desktop »" "outside a Kinesis session: the desktop opens at next login, “kinesis_desktop” session")"
     elif [ -z "$run" ]; then
         hd_warn "$(hyprdesk_t "hors d'une session Hyprland : hyprdesk démarrera à la prochaine connexion" "outside a Hyprland session: hyprdesk starts at next login")"
     elif ! hyprdesk_version_ge "$run" "$hmin"; then
@@ -1150,7 +1183,7 @@ hyprdesk_preflight() {
     else
         hd_warn "$(hyprdesk_t "curl absent : réseau non vérifié (curl sera installé avec les prérequis)" "no curl: network not checked (curl is installed with the prerequisites)")"
     fi
-    unset -f _pf_ko
+    unset -f _pf_ko _pf_kinesis
     if [ "$fails" -gt 0 ]; then
         hd_panel "$C_RED" \
             "$C_RED$C_BOLD$I_KO $(hyprdesk_t "Installation arrêtée avant toute modification" "Install stopped before changing anything")$C_RESET" \
