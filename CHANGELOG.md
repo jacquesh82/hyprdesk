@@ -45,7 +45,8 @@ and this project adheres to
   boundless canvas (`free`) on Kinesis. The current one is highlighted, per
   screen. On Hyprland it is the same setting as Settings → Layouts, and the
   buttons go away when that plugin is off; a workspace with its own layout keeps
-  it. A compact bar shows the desktop modes only (MLG-818).
+  it. When the bar runs out of room, they fold into one button showing the
+  current layout, and a click moves to the next one (MLG-818).
 - **Settings stay in front and move by their header** — the window opens
   floating, centered, above the others and on every workspace, and is dragged by
   its header. The dialogs it opens come in front of it (MLG-820).

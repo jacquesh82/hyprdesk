@@ -2741,6 +2741,36 @@ impl General {
 }
 
 impl Config {
+    /// Rien d'autre que les rangements ne sépare ces deux lectures. Les
+    /// fonctions Lua ne comptent pas : renumérotées à chaque lecture.
+    pub fn same_but_tiling(&self, other: &Config) -> bool {
+        let neutral = |c: &Config| {
+            let mut c = c.clone();
+            c.general.tiling = Default::default();
+            c.keys_settings.clear();
+            for w in &mut c.widgets {
+                if let WidgetKind::Lua {
+                    func,
+                    click,
+                    scroll,
+                    menu,
+                    toggle,
+                } = &mut w.kind
+                {
+                    *func = 0;
+                    for id in [click, scroll, menu, toggle].into_iter().flatten() {
+                        *id = 0;
+                    }
+                }
+            }
+            for (_, id) in &mut c.hooks {
+                *id = 0;
+            }
+            c
+        };
+        neutral(self) == neutral(other)
+    }
+
     /// Le paquet intégré `id` est-il actif ?
     pub fn plugin_on(&self, id: &str) -> bool {
         CORE_PLUGINS.contains(&id) || !self.general.disabled_plugins.contains(id)

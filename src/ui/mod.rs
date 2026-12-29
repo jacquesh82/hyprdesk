@@ -696,6 +696,9 @@ pub struct App {
     control_since: HashMap<String, Instant>,
     bar_hidden: HashMap<Id, Vec<usize>>,
     bar_full_width: HashMap<Id, u32>,
+    /// Barres trop pleines pour un bouton par rangement : celui en cours
+    /// reste seul. Vaut jusqu'à la relecture de la configuration.
+    bar_layouts_folded: HashSet<Id>,
     /// Barres recréées par-dessus un plein écran (HIG PAT-03).
     bar_over_fullscreen: HashSet<Id>,
     /// Barres masquées hors survol : montrée, génération du dernier survol.
@@ -1349,6 +1352,7 @@ impl App {
             control_since: HashMap::new(),
             bar_hidden: HashMap::new(),
             bar_full_width: HashMap::new(),
+            bar_layouts_folded: HashSet::new(),
             bar_over_fullscreen: HashSet::new(),
             bar_reveal: HashMap::new(),
             bar_zone_extents: HashMap::new(),
@@ -1644,7 +1648,11 @@ impl App {
                 .zip(&self.cfg.widgets)
                 .any(|(a, b)| !a.same_content(b));
         if widgets_changed {
-            self.values.clear();
+            // Fonctions Lua seulement renumérotées : leurs valeurs restent,
+            // le temps d'en redemander.
+            if !old.same_but_tiling(&self.cfg) {
+                self.values.clear();
+            }
             // Plus de valeur : plus de fondu de bascule à suivre (HIG SYS-06).
             self.hover_fades.retain(|k, _| !k.starts_with("toggle:"));
             self.last_poll.clear();
@@ -5849,9 +5857,16 @@ impl App {
             Msg::ThemeEngineChanged => self.on_theme_engine_changed(),
             Msg::ConfigLoaded(Ok(cfg)) => {
                 self.widget_generation += 1;
-                self.bar_hidden.clear();
-                self.bar_full_width.clear();
-                self.bar_zone_extents.clear();
+                // Un rangement choisi dans la barre n'y change rien d'autre :
+                // vidée ou remesurée, elle glisserait un instant sous le
+                // pointeur, et le clic suivant tomberait à côté.
+                if !self.cfg.same_but_tiling(&cfg) {
+                    self.values.clear();
+                    self.bar_hidden.clear();
+                    self.bar_full_width.clear();
+                    self.bar_layouts_folded.clear();
+                    self.bar_zone_extents.clear();
+                }
                 // Les ancres des modules restent : un module ne republie la
                 // sienne que si elle bouge (`motion::anchor`). Vidées ici, un
                 // titre resté en place n'en avait plus, et sa carte s'ouvrait
@@ -5859,7 +5874,6 @@ impl App {
                 // republie ; une barre recréée aussi.
                 self.control_actions.clear();
                 self.control_since.clear();
-                self.values.clear();
                 self.hover_fades.retain(|k, _| !k.starts_with("toggle:"));
                 self.last_poll.clear();
                 self.menu_request += 1;
@@ -6632,7 +6646,9 @@ impl App {
             Msg::BarLayout(id, hidden, full, zones) => {
                 self.bar_hidden.insert(id, hidden);
                 let mut resize = Task::none();
-                if full > 0 {
+                if full > 0 && self.bar_folds_layouts(id, full) {
+                    self.bar_layouts_folded.insert(id);
+                } else if full > 0 {
                     self.bar_full_width.insert(id, full);
                     resize = self.bar_fit_content(id, full);
                 }
@@ -10093,6 +10109,72 @@ mod regression_tests {
         assert_eq!(app.layout_on("DP-1"), Some("master"));
         let layouts: Vec<&str> = app.workspaces.iter().map(|w| w.layout.as_str()).collect();
         assert_eq!(layouts, ["master", "monocle", "master"]);
+    }
+
+    /// Barre trop pleine : les rangements se replient d'abord en un bouton,
+    /// la barre ne devient compacte qu'ensuite.
+    #[test]
+    fn rangements_replies_avant_la_barre_compacte() {
+        let id = Id::unique();
+        let read = |lua: &str| {
+            let chunk = [(lua.into(), "test.lua".into(), config::Origin::User)];
+            let dir = std::path::Path::new("/tmp/hyprdesk-ui-test");
+            config::lua::load_chunks(&chunk, dir).unwrap().config
+        };
+        let with_bar = |lua: &str| {
+            let mut app = app();
+            app.monitors = vec![monitor("DP-1", true)];
+            app.cfg = Arc::new(read(lua));
+            app.bar_surfaces.insert(
+                id,
+                bar::BarSurface {
+                    monitor: "DP-1".into(),
+                    ..Default::default()
+                },
+            );
+            app
+        };
+        let measured = |w| Msg::BarLayout(id, Vec::new(), w, Default::default());
+        let lua = "hd.widget('lua', {render=function() return 'x' end}) \
+                   hd.bar({right={'desktop'}})";
+        let mut app = with_bar(lua);
+        let _ = app.update_inner(measured(1400));
+        assert!(!app.bar_layouts_folded.contains(&id));
+        let _ = app.update_inner(measured(1430));
+        assert!(app.bar_layouts_folded.contains(&id));
+        assert!(!app.bar_compact("DP-1"), "repliés, la barre reste entière");
+        let _ = app.update_inner(measured(1320));
+        assert!(!app.bar_compact("DP-1"));
+        // Un rangement choisi relit la configuration : rien ne se déplie.
+        let mut cfg = read(lua);
+        assert_ne!(cfg.widgets, app.cfg.widgets, "fonctions renumérotées");
+        cfg.general.tiling.layout = Some("master".into());
+        cfg.keys_settings.insert("tiling.layout".into());
+        app.values
+            .insert("lua".into(), widgets::Value::Text("x".into()));
+        let _ = app.update_inner(Msg::ConfigLoaded(Ok(Arc::new(cfg.clone()))));
+        assert!(app.bar_layouts_folded.contains(&id));
+        assert!(app.values.contains_key("lua"), "les modules restent pleins");
+        let _ = app.update_inner(measured(1430));
+        assert!(app.bar_compact("DP-1"), "repliés, cela ne suffit plus");
+        cfg.bar.as_mut().unwrap().height += 4;
+        let _ = app.update_inner(Msg::ConfigLoaded(Ok(Arc::new(cfg))));
+        assert!(app.bar_layouts_folded.is_empty() && !app.bar_compact("DP-1"));
+        assert!(!app.values.contains_key("lua"));
+        // Sans l'interrupteur du bureau, rien à replier.
+        let mut app = with_bar("hd.bar({right={'clock'}})");
+        let _ = app.update_inner(measured(1430));
+        assert!(app.bar_layouts_folded.is_empty() && app.bar_compact("DP-1"));
+    }
+
+    #[test]
+    fn rangement_suivant() {
+        use plugins::bar::surface::next_layout;
+        let known = &["dwindle", "master", "monocle"];
+        assert_eq!(next_layout(known, Some("dwindle")), "master");
+        assert_eq!(next_layout(known, Some("monocle")), "dwindle");
+        assert_eq!(next_layout(known, Some("inconnu")), "dwindle");
+        assert_eq!(next_layout(known, None), "dwindle");
     }
 
     /// MLG-363 : la rangée des espaces de l'écran surmonte les vignettes ;

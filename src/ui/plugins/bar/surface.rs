@@ -68,6 +68,15 @@ const LAYOUTS: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// Le rangement après celui en cours, en boucle ; le premier s'il est inconnu.
+pub(in crate::ui) fn next_layout<'a>(known: &[&'a str], here: Option<&str>) -> &'a str {
+    let next = known
+        .iter()
+        .position(|n| Some(*n) == here)
+        .map_or(0, |i| i + 1);
+    known[next % known.len()]
+}
+
 /// Losange « fenêtre urgente » dessiné par hyprdesk, à côté du numéro d'un
 /// espace qui porte une fenêtre demandant l'attention.
 pub const URGENT_ICON: &str = "hyprdesk-urgent-symbolic";
@@ -121,6 +130,11 @@ pub struct BarSurface {
 /// masqué hors survol, qui a son propre geste (HIG PAT-03).
 fn bar_covers(layer: crate::config::BarLayer, convex_auto_hide: bool, fullscreen: bool) -> bool {
     fullscreen && layer != crate::config::BarLayer::Overlay && !convex_auto_hide
+}
+
+/// Les modules d'une barre, larges de `full`, débordent de cet écran.
+fn overfull(full: u32, m: &hypr::Monitor) -> bool {
+    full as f32 > m.width as f32 - 16.0
 }
 
 /// Couleurs effectives de la barre.
@@ -844,6 +858,8 @@ impl App {
             });
             self.bar_full_width
                 .retain(|id, _| self.bar_surfaces.contains_key(id));
+            self.bar_layouts_folded
+                .retain(|id| self.bar_surfaces.contains_key(id));
             if self
                 .popover
                 .as_ref()
@@ -1781,6 +1797,28 @@ impl App {
             .is_some_and(|m| m.height > m.width)
     }
 
+    /// Cette barre, large de `full`, ne tient plus sur son écran, et y replier
+    /// les rangements lui rendrait de la place.
+    pub(in crate::ui) fn bar_folds_layouts(&self, id: Id, full: u32) -> bool {
+        let Some(s) = self.bar_surfaces.get(&id) else {
+            return false;
+        };
+        !self.bar_layouts_folded.contains(&id)
+            && self.bar_layouts().len() > 1
+            && self
+                .monitors
+                .iter()
+                .any(|m| m.name == s.monitor && overfull(full, m))
+            && self.cfg.bar.as_ref().is_some_and(|b| {
+                let zones = if self.bar_vertical(&s.monitor) {
+                    b.portrait.as_ref().unwrap_or(&b.zones)
+                } else {
+                    &b.zones
+                };
+                zones.iter().flatten().any(|i| *i == BarItem::Desktop)
+            })
+    }
+
     /// Barre compacte sur cet écran : réglage, ou automatique (étroit ou vertical).
     pub(in crate::ui) fn bar_compact(&self, monitor: &str) -> bool {
         use crate::config::BarCompact;
@@ -1800,7 +1838,7 @@ impl App {
                                 .any(|(id, _)| {
                                     self.bar_full_width
                                         .get(id)
-                                        .is_some_and(|width| *width as f32 > m.width as f32 - 16.0)
+                                        .is_some_and(|width| overfull(*width, m))
                                 })
                         })
             }
@@ -2389,7 +2427,8 @@ impl App {
             // Interrupteur à trois états : no-desktop, launcher-only,
             // full-desktop ; le mode en cours en couleur d'accent, un clic
             // sur un autre y passe. À côté, les rangements que connaît le
-            // compositeur ; une barre compacte garde les seuls modes.
+            // compositeur ; sans la place de tous, celui en cours seul, un
+            // clic passe au suivant.
             BarItem::Desktop => {
                 use crate::ui::DesktopMode as M;
                 // Le mode de cet écran (celui du workspace qu'il affiche) ;
@@ -2509,13 +2548,22 @@ impl App {
                     .into(),
                 );
                 let known = self.bar_layouts();
-                if compact || known.is_empty() {
+                if bar.position.vertical() || known.is_empty() {
                     return desks.into();
                 }
                 let here = self.layout_on(&monitor);
+                let folded = compact || self.bar_layouts_folded.contains(&bar_id);
                 let mut plans = row![].spacing(2).align_y(Alignment::Center);
+                if folded {
+                    let shown = here.filter(|h| known.contains(h)).unwrap_or(known[0]);
+                    if let Some((name, icon, _)) = LAYOUTS.iter().find(|l| l.0 == shown) {
+                        let msg = Msg::SetLayout(next_layout(known, here).to_string());
+                        let tip = "un clic passe au rangement suivant";
+                        plans = plans.push(seg(false, name, icon, msg, tip));
+                    }
+                }
                 for (name, icon, tip) in LAYOUTS {
-                    if known.contains(name) {
+                    if !folded && known.contains(name) {
                         let msg = Msg::SetLayout(name.to_string());
                         plans = plans.push(seg(here == Some(*name), name, icon, msg, tip));
                     }
