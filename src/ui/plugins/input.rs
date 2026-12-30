@@ -743,6 +743,7 @@ impl App {
                 *s = *n;
                 // Options xkb posées (inputs.lua) : leur section se montre.
                 self.adv_sweep(INFO.id);
+                self.style_assistant_entrees();
                 Task::none()
             }
             Msg::Set(i) => {

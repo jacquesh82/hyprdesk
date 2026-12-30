@@ -21,6 +21,10 @@ and this project adheres to
 
 ### Added
 
+- **Window behavior, step by step** — Settings → Windows → Style → *Choose step
+  by step…* asks four short questions: Hyprland, Windows 11 or macOS, how windows
+  respond, mouse and keyboard, then a summary of what will change. Nothing is
+  written before *Apply*, and *Restore previous state* puts it all back.
 - **The setup window opens on a Prerequisites step** — it shows the state of the
   computer, what is missing and the optional dependencies, with a button to check
   again. The steps are now numbered in a column on the left: a step already seen

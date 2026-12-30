@@ -6,6 +6,7 @@
 //!
 //! Contrat d'un paquet de réglages : voir `docs/PLUGINS.md`.
 
+pub mod assistant;
 pub mod style;
 
 use iced::Element;

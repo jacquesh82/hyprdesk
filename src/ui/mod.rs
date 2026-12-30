@@ -786,6 +786,8 @@ pub struct App {
     color_test: plugins::colors::ColorTest,
     /// Accord de deux écrans en cours.
     accord: Option<plugins::screens::accord::Accord>,
+    /// Assistant de Réglages → Fenêtres → Style.
+    fenetres_assistant: Option<plugins::windows::assistant::Assistant>,
     identify_gen: u64,
     /// Surfaces du lanceur, une par écran où le bureau est affiché.
     launcher_surfaces: HashMap<Id, plugins::dock::LauncherSurface>,
@@ -1404,6 +1406,7 @@ impl App {
             colors_applied: None,
             color_test: Default::default(),
             accord: None,
+            fenetres_assistant: None,
             identify_gen: 0,
             launcher_surfaces: HashMap::new(),
             launcher_runtime: plugins::dock::Runtime::default(),
@@ -3432,6 +3435,7 @@ impl App {
     }
 
     fn close_panel(&mut self) -> Task<Msg> {
+        self.fenetres_assistant = None;
         self.bar_drag = None;
         // La valeur d'un curseur en cours de saisie se referme avec le tiroir
         // (HIG SEL-08).
@@ -6948,6 +6952,7 @@ impl App {
                 if self.panel.as_ref().is_some_and(|p| p.surface == id) {
                     self.panel = None;
                     self.panel_fade = None;
+                    self.fenetres_assistant = None;
                     return Task::batch([self.close_identify(), self.sync_window_gaps()]);
                 }
                 // Tiroir de l'assistant fermé : caché seulement, la session continue.
@@ -8140,6 +8145,41 @@ mod regression_tests {
 
     fn app() -> App {
         App::boot_with(PathBuf::from("/tmp/hyprdesk-ui-test/config.lua"), true).0
+    }
+
+    /// L'assistant du style n'écrit rien avant « Appliquer », et rend tout.
+    #[test]
+    fn assistant_du_style_applique_et_rend() {
+        use crate::window_profile::Profile;
+        use plugins::windows::assistant::{Changement, Etape, Msg as A};
+        let mut a = app();
+        a.panel = Some(panel::Panel::new(Id::unique()));
+        let mut souris = crate::inputs::Inputs {
+            kb_layout: "fr".into(),
+            ..Default::default()
+        };
+        souris.natural_scroll = false;
+        a.panel.as_mut().unwrap().input.cur = Some(souris.clone());
+        let avant = a.settings.clone();
+        let lues = |a: &App| a.panel.as_ref().unwrap().input.cur.clone().unwrap();
+        for m in [
+            A::Ouvrir,
+            A::Modele(Profile::Macos),
+            A::Changer(Changement::DoubleClic(false)),
+            A::Aller(Etape::Resume),
+        ] {
+            let _ = a.style_assistant_update(m);
+        }
+        assert_eq!(a.settings, avant);
+        assert_eq!(lues(&a), souris);
+        let _ = a.style_assistant_update(A::Appliquer);
+        assert_eq!(a.cfg.general.window_profile, Profile::Macos);
+        assert!(!a.cfg.general.icon_double_click);
+        assert!(lues(&a).natural_scroll);
+        assert_eq!(lues(&a).kb_layout, "fr");
+        let _ = a.style_assistant_update(A::Annuler);
+        assert_eq!(a.settings, avant);
+        assert_eq!(lues(&a), souris);
     }
 
     /// Un aperçu ou un test lancé depuis une session Hyprland n'y charge pas

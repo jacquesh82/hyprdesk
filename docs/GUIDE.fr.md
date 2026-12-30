@@ -521,6 +521,10 @@ la barre, le dock, le thème et le fond d'écran restent les vôtres.
 | Windows 11 | en bureau complet | un clic met la fenêtre devant et agit dedans |
 | macOS | en bureau complet | le premier clic ne fait que mettre la fenêtre devant |
 
+**Choisir pas à pas…**, en haut de la page, demande le profil, la façon dont les
+fenêtres répondent, la souris et le clavier, puis montre ce qui changera. Rien
+n'est écrit avant **Appliquer** ; **Revenir à avant** remet tout.
+
 Un workspace en mosaïque garde toujours le comportement de Hyprland, et un
 mode imposé l'emporte toujours sur le profil. Les deux styles ajoutent des
 barres de titre, redimensionnent les fenêtres par leurs bords et les

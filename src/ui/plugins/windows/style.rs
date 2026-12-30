@@ -26,9 +26,11 @@ pub enum Msg {
     BarOf(String, bool),
     /// Préréglages rendus au style en vigueur.
     Reset,
+    /// Assistant en quatre étapes.
+    Assistant(super::assistant::Msg),
 }
 
-fn wrap(m: Msg) -> UiMsg {
+pub(super) fn wrap(m: Msg) -> UiMsg {
     UiMsg::Panel(PanelMsg::Plugin(PluginMsg::Windows(m)))
 }
 
@@ -187,7 +189,7 @@ fn lines(p: &Prefs) -> Vec<(&'static str, &'static str)> {
 }
 
 impl App {
-    fn profile_card(&self, p: Profile, on: bool) -> Element<'_, UiMsg> {
+    fn profile_card(&self, p: Profile, on: bool, choisir: UiMsg) -> Element<'_, UiMsg> {
         let ink = self.ink();
         let accent = color(self.cfg.general.theme.accent, 1.0);
         let fg = ink.fg;
@@ -220,7 +222,7 @@ impl App {
             .width(Length::FillPortion(1))
             // Les trois de même hauteur : celle de la rangée.
             .height(Length::Fill)
-            .on_press(wrap(Msg::Profile(p)))
+            .on_press(choisir)
             .style(move |_, status| button::Style {
                 background: Some(
                     if on {
@@ -240,6 +242,26 @@ impl App {
                 ..Default::default()
             }),
         )
+    }
+
+    /// Les trois profils côte à côte ; la page et l'assistant les montrent.
+    pub(super) fn profile_cards(
+        &self,
+        choisi: Profile,
+        choisir: impl Fn(Profile) -> UiMsg,
+    ) -> Element<'_, UiMsg> {
+        // Le résumé d'une carte passe à la ligne dans un volet étroit.
+        let text_lines = if self.panel_width() < 760.0 { 7.0 } else { 3.0 };
+        row(Profile::ALL.map(|p| self.profile_card(p, p == choisi, choisir(p))))
+            .spacing(12)
+            .height(
+                CARD_PADDING * 2.0
+                    + SKETCH
+                    + lines_height(15.0, 1.0)
+                    + lines_height(12.0, text_lines)
+                    + 2.0 * CARD_SPACING,
+            )
+            .into()
     }
 
     /// Applications ouvertes ou déjà écartées : lesquelles gardent une barre
@@ -349,6 +371,9 @@ impl App {
     }
 
     pub(in crate::ui) fn window_style_page(&self) -> Element<'_, UiMsg> {
+        if let Some(a) = &self.fenetres_assistant {
+            return self.style_assistant_page(a);
+        }
         let g = &self.cfg.general;
         let ink = self.ink();
         let dim = ink.dim;
@@ -360,21 +385,12 @@ impl App {
         };
         let style = wp::style(&self.cfg);
         let prefs = wp::prefs(&self.cfg);
-        // Le résumé d'une carte passe à la ligne dans un volet étroit.
-        let text_lines = if self.panel_width() < 760.0 { 7.0 } else { 3.0 };
         let mut col = column![
+            self.style_assistant_entree(),
             self.field(
                 "Se comporter comme",
                 "window_profile",
-                row(Profile::ALL.map(|p| self.profile_card(p, p == g.window_profile)))
-                    .spacing(12)
-                    .height(
-                        CARD_PADDING * 2.0
-                            + SKETCH
-                            + lines_height(15.0, 1.0)
-                            + lines_height(12.0, text_lines)
-                            + 2.0 * CARD_SPACING
-                    ),
+                self.profile_cards(g.window_profile, |p| wrap(Msg::Profile(p))),
             ),
             help(
                 crate::i18n::tr(
@@ -531,6 +547,7 @@ impl App {
                 }
                 self.settings.hyprbars_exclude = (!l.is_empty()).then_some(l);
             }
+            Msg::Assistant(m) => return self.style_assistant_update(m),
             Msg::Reset => wp::reset(&mut self.settings, &cfg, wp::style(&cfg)),
         }
         self.commit()
