@@ -490,6 +490,9 @@ pub(crate) fn module_file(dir: &Path, name: &str) -> Option<String> {
 /// charge par `require` (`ui/binds.lua` d'un outil tiers : MLG-209), dans
 /// l'ordre de chargement (dossier de la config de hyprdesk ; MLG-111).
 pub fn load_source(config_path: &Path) -> Vec<SourceBind> {
+    if crate::declarations::ici() {
+        return crate::declarations::raccourcis::sources();
+    }
     let dir = config_path
         .parent()
         .map(Path::to_path_buf)

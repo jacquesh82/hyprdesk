@@ -110,6 +110,12 @@ impl Compositeur {
         self == Compositeur::Hyprland
     }
 
+    /// Ses réglages sont dans sa base (`kinesis.db`), et non dans des fichiers
+    /// Lua que le bureau écrit à côté de `hyprland.lua`.
+    pub fn reglages_en_base(self) -> bool {
+        self == Compositeur::Kinesis
+    }
+
     /// Les rangements qu'il connaît, dans l'ordre où la barre les propose.
     /// Kinesis a tous ceux d'Hyprland, et [`PLAN_LIBRE`] en plus.
     pub fn rangements(self) -> &'static [&'static str] {

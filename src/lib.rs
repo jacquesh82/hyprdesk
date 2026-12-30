@@ -30,6 +30,7 @@ pub mod config;
 pub mod control;
 pub mod cups;
 pub mod custom_keys;
+pub mod declarations;
 pub mod defaults;
 pub mod design_options;
 pub mod desktop_context;

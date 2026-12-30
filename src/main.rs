@@ -76,15 +76,19 @@ fn keyboard_cli(config_path: &std::path::Path, args: &[String]) -> ExitCode {
         );
     }
     let path = inputs::inputs_path(config_path);
+    let lieu = match hyprdesk::declarations::ici() {
+        true => "kinesis.db".to_string(),
+        false => path.display().to_string(),
+    };
     match inputs::save(&path, &i) {
         Ok(()) => {
-            println!("{}", hyprdesk::tr!("écrit : {p0}", p0 = path.display()));
+            println!("{}", hyprdesk::tr!("écrit : {p0}", p0 = lieu));
             ExitCode::SUCCESS
         }
         Err(e) => {
             eprintln!(
                 "{}",
-                hyprdesk::tr!("{p0} : {e}", p0 = path.display(), e = e.to_string())
+                hyprdesk::tr!("{p0} : {e}", p0 = lieu, e = e.to_string())
             );
             ExitCode::FAILURE
         }
@@ -246,6 +250,21 @@ fn daemon(path: PathBuf, replace: bool) -> ExitCode {
     // Historique de la configuration : élagage à 30 jours, et instantané des
     // modifications faites à la main pendant l'absence du démon.
     history::start_daemon();
+    // Sur Kinesis, les fichiers d'un bureau d'avant entrent dans sa base (MLG-801).
+    match declarations::reprendre(&path) {
+        Ok(repris) if !repris.is_empty() => {
+            let repris = repris.join(", ");
+            tracing::info!(
+                "{}",
+                hyprdesk::tr!("rangés dans kinesis.db : {f}", f = repris)
+            );
+        }
+        Ok(_) => {}
+        Err(e) => {
+            tracing::warn!("{e}");
+            hypr::notify(0, 10000, &hyprdesk::tr!("hyprdesk : {e}", e = e));
+        }
+    }
     // Raccourcis de hyprland.lua rangés dans binds.lua (MLG-111) ; Hyprland
     // rechargé, tout rendu tel quel s'il signale une erreur nouvelle.
     match binds_file::migrate(&path) {

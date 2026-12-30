@@ -17,6 +17,8 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use crate::declarations::raccourcis;
+
 /// Nom du fichier des raccourcis, à côté de hyprland.lua.
 pub const FILE: &str = "binds.lua";
 
@@ -29,6 +31,11 @@ pub fn path(config_path: &Path) -> PathBuf {
         .parent()
         .unwrap_or_else(|| Path::new("."))
         .join(FILE)
+}
+
+/// Les raccourcis de ce fichier se modifient depuis la page.
+pub fn tenu(fichier: &str) -> bool {
+    fichier == FILE || crate::declarations::ici() && fichier == raccourcis::FICHIER
 }
 
 /// Une ligne, vue par le découpage : son code (chaînes vidées, commentaires
@@ -701,7 +708,7 @@ fn lua_string(s: &str, home: &str, need_home: &mut bool) -> String {
 }
 
 /// Arguments d'un `table.pack` relu en JSON (tableau, ou clés « 1 », « 2 »…).
-fn packed(v: &serde_json::Value) -> Vec<&serde_json::Value> {
+pub(crate) fn packed(v: &serde_json::Value) -> Vec<&serde_json::Value> {
     match v {
         serde_json::Value::Array(a) => a.iter().collect(),
         serde_json::Value::Object(m) => {
@@ -906,6 +913,9 @@ pub fn adopt(config_path: &Path) -> Result<Option<PathBuf>, String> {
 
 /// Raccourcis désactivés de binds.lua (fichier absent : aucun).
 pub fn disabled(config_path: &Path) -> Vec<Disabled> {
+    if crate::declarations::ici() {
+        return raccourcis::disabled();
+    }
     std::fs::read_to_string(path(config_path))
         .map(|s| disabled_in(&s))
         .unwrap_or_default()
@@ -1091,6 +1101,19 @@ pub struct Edited {
     pub after: String,
 }
 
+impl Edited {
+    /// Les deux modifications en une, pour les annuler ensemble.
+    pub fn puis(self, seconde: Edited) -> Result<Edited, String> {
+        if crate::declarations::ici() {
+            return raccourcis::puis(self, seconde);
+        }
+        Ok(Edited {
+            before: self.before,
+            after: seconde.after,
+        })
+    }
+}
+
 /// Écrit `new` dans binds.lua, recharge Hyprland, et rend l'ancien contenu
 /// si Hyprland signale une erreur nouvelle.
 fn write_checked(file: &Path, old: &str, new: &str) -> Result<(), String> {
@@ -1116,6 +1139,9 @@ fn write_checked(file: &Path, old: &str, new: &str) -> Result<(), String> {
 /// coupé depuis les Réglages. Rend le nombre de raccourcis réactivés.
 /// `live` : Hyprland recharge et vérifie (retour arrière sur erreur).
 pub fn enable_all(config_path: &Path, live: bool) -> Result<usize, String> {
+    if crate::declarations::ici() {
+        return raccourcis::enable_all();
+    }
     let file = path(config_path);
     let Ok(src) = std::fs::read_to_string(&file) else {
         return Ok(0);
@@ -1141,6 +1167,9 @@ pub fn edit(
     combo: &(u32, String),
     e: &Edit,
 ) -> Result<Edited, String> {
+    if crate::declarations::ici() {
+        return raccourcis::edit(combo, e);
+    }
     let file = path(config_path);
     let src = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
     let new = generate(&edit_src(&src, line, combo, e)?);
@@ -1153,6 +1182,9 @@ pub fn edit(
 
 /// Annule une modification, si binds.lua n'a pas changé depuis.
 pub fn undo(config_path: &Path, done: &Edited) -> Result<(), String> {
+    if crate::declarations::ici() {
+        return raccourcis::undo(done);
+    }
     let file = path(config_path);
     let now = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
     if now != done.after {

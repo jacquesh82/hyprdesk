@@ -34,11 +34,20 @@ pub struct Depot {
 }
 
 /// Une déclaration du compositeur : `setting`, `bind`, `monitor`…
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Declaration {
     pub kind: String,
     pub name: String,
+    #[serde(default)]
     pub value: Option<Value>,
+}
+
+/// Ce que les programmes ont déclaré au compositeur ; son Lua n'y est pas.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct Configuration {
+    /// Le dernier lot que cette lecture prend en compte.
+    pub batch: i64,
+    pub declarations: Vec<Declaration>,
 }
 
 /// Tout ce qui change d'un coup : tout passe, ou rien.
@@ -49,6 +58,10 @@ pub struct Lot {
     pub changes: Vec<Declaration>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub domains: BTreeMap<String, Depot>,
+    /// En secondes : sans [`Base::confirmer`] d'ici là, Kinesis reprend le lot
+    /// lui-même, même si nous ne sommes plus là pour le demander.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confirm_within: Option<u32>,
 }
 
 /// Un lot accepté : il est sur le disque.
@@ -57,6 +70,9 @@ pub struct Range {
     pub batch: i64,
     #[serde(default)]
     pub remarks: Vec<String>,
+    /// Le délai demandé court. Absent, tout était déjà ainsi : rien à confirmer.
+    #[serde(default)]
+    pub confirm_within: Option<u32>,
 }
 
 /// Un Lua rangé dans la base : ses textes, et celui qui commence.
@@ -82,6 +98,8 @@ impl std::fmt::Display for Faute {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self.name.as_str() {
             "" => write!(f, "{}", self.message),
+            // Kinesis nomme déjà le réglage dans certaines de ses raisons.
+            nom if self.message.starts_with(nom) => write!(f, "{}", self.message),
             nom => write!(f, "{nom} : {}", self.message),
         }
     }
@@ -134,7 +152,10 @@ impl From<Echec> for io::Error {
 enum Reponse {
     Done,
     Domain(Domaine),
+    Configuration(Configuration),
     Configured(Range),
+    /// Le lot repris : rien de plus à en savoir ici.
+    Changed {},
     Refused(Vec<Faute>),
     Lua(Option<Programme>),
     Error(String),
@@ -172,7 +193,32 @@ impl Base {
         }
     }
 
-    /// Range un lot. Hors session, seuls les domaines s'écrivent d'ici.
+    /// Tout ce qui est déclaré au compositeur, sans son Lua.
+    pub fn lire_configuration(&self) -> Result<Configuration, Echec> {
+        match &self.acces {
+            Acces::Prise(p) => match reponse(&base::demander(p, "{\"read-configuration\":{}}")?)? {
+                Reponse::Configuration(c) => Ok(c),
+                autre => Err(inattendue(&autre)),
+            },
+            Acces::Programme(p) => Ok(Configuration {
+                batch: 0,
+                declarations: serde_json::from_str(&base::commande(p, &["config", "list"])?)?,
+            }),
+        }
+    }
+
+    /// Garde un lot qui attend d'être confirmé.
+    pub fn confirmer(&self, lot: i64) -> Result<(), Echec> {
+        self.faire(json!({ "confirm": { "batch": lot } }))
+    }
+
+    /// Reprend tout de suite un lot qui attend d'être confirmé.
+    pub fn reprendre(&self, lot: i64) -> Result<(), Echec> {
+        self.faire(json!({ "revert": { "batch": lot } }))
+    }
+
+    /// Range un lot. Hors session, le programme `kinesis` s'en charge : les
+    /// déclarations, puis les domaines.
     pub fn configurer(&self, lot: &Lot) -> Result<Range, Echec> {
         match &self.acces {
             Acces::Prise(p) => {
@@ -182,14 +228,23 @@ impl Base {
                     autre => Err(inattendue(&autre)),
                 }
             }
-            Acces::Programme(p) if lot.changes.is_empty() => {
-                let fichier = Passager::nouveau(&serde_json::to_vec(&lot.domains)?)?;
-                let chemin = fichier.0.to_string_lossy();
-                base::commande(p, &["domain", "apply", &chemin])
-                    .map_err(|e| Echec::Impossible(e.to_string()))?;
+            // Un délai demande quelqu'un qui compte : le compositeur en marche.
+            Acces::Programme(_) if lot.confirm_within.is_some() => Err(hors_session()),
+            Acces::Programme(p) => {
+                let appliquer = |quoi: &str, json: &[u8]| {
+                    let fichier = Passager::nouveau(json)?;
+                    let chemin = fichier.0.to_string_lossy();
+                    base::commande(p, &[quoi, "apply", &chemin])
+                        .map_err(|e| Echec::Impossible(e.to_string()))
+                };
+                if !lot.changes.is_empty() {
+                    appliquer("config", &serde_json::to_vec(&lot.changes)?)?;
+                }
+                if !lot.domains.is_empty() {
+                    appliquer("domain", &serde_json::to_vec(&lot.domains)?)?;
+                }
                 Ok(Range::default())
             }
-            Acces::Programme(_) => Err(hors_session()),
         }
     }
 
@@ -235,7 +290,7 @@ impl Base {
             return Err(hors_session());
         };
         match reponse(&base::demander(p, &demande.to_string())?)? {
-            Reponse::Done => Ok(()),
+            Reponse::Done | Reponse::Changed {} => Ok(()),
             autre => Err(inattendue(&autre)),
         }
     }
@@ -310,6 +365,10 @@ pub mod papier {
     pub struct Tenu {
         pub domaines: BTreeMap<String, Domaine>,
         pub lua: BTreeMap<String, Programme>,
+        /// Ce qui est déclaré au compositeur, dans l'ordre d'arrivée.
+        pub declarations: Vec<Declaration>,
+        /// Refuse ces noms, avec cette raison.
+        pub fautes: BTreeMap<String, String>,
         /// Chaque demande reçue, telle quelle.
         pub recues: Vec<Value>,
         /// Refuse tout lot, avec cette raison.
@@ -380,6 +439,11 @@ pub mod papier {
                 json!({"domain": {"version": d.version, "batch": d.batch, "values": d.values}})
             }
             "configure" => configurer(t, corps),
+            "read-configuration" => {
+                json!({"configuration": {"batch": 1, "declarations": t.declarations}})
+            }
+            "confirm" => json!("done"),
+            "revert" => json!({"changed": {"batch": 2, "undoes": corps["batch"]}}),
             "read-lua" => json!({ "lua": t.lua.get(&domaine) }),
             "inject-lua" => {
                 let p = serde_json::from_value(corps["program"].clone()).unwrap();
@@ -397,6 +461,25 @@ pub mod papier {
     fn configurer(t: &mut Tenu, corps: &Value) -> Value {
         if let Some(raison) = &t.refus {
             return json!({"refused": [{"domain": "desktop", "name": "bar.height", "message": raison}]});
+        }
+        let voulues: Vec<Declaration> =
+            serde_json::from_value(corps.get("changes").cloned().unwrap_or(json!([]))).unwrap();
+        let fautes: Vec<Value> = voulues
+            .iter()
+            .filter_map(|v| Some((v, t.fautes.get(&v.name)?)))
+            .map(|(v, m)| json!({"kind": v.kind, "name": v.name, "message": m}))
+            .collect();
+        if !fautes.is_empty() {
+            return json!({ "refused": fautes });
+        }
+        for v in voulues {
+            let la = |d: &Declaration| d.kind == v.kind && d.name == v.name;
+            match (t.declarations.iter().position(la), v.value.is_some()) {
+                (Some(i), true) => t.declarations[i] = v,
+                (Some(i), false) => drop(t.declarations.remove(i)),
+                (None, true) => t.declarations.push(v),
+                (None, false) => {}
+            }
         }
         let mut dernier = 0;
         for (nom, depot) in corps["domains"].as_object().into_iter().flatten() {
@@ -420,7 +503,12 @@ pub mod papier {
         for s in &mut t.suiveurs {
             let _ = s.write_all(format!("{{\"changed\":{{\"batch\":{dernier}}}}}\n").as_bytes());
         }
-        json!({"configured": {"batch": dernier, "remarks": []}})
+        match corps.get("confirm_within") {
+            Some(s) => {
+                json!({"configured": {"batch": dernier, "remarks": [], "confirm_within": s}})
+            }
+            None => json!({"configured": {"batch": dernier, "remarks": []}}),
+        }
     }
 }
 
@@ -522,7 +610,12 @@ mod tests {
             }],
             ..Default::default()
         };
-        assert_eq!(hors.configurer(&lot), Err(hors_session()));
+        // Un délai demande un Kinesis en marche ; le reste passe par lui.
+        let presse = Lot {
+            confirm_within: Some(10),
+            ..lot
+        };
+        assert_eq!(hors.configurer(&presse), Err(hors_session()));
         assert_eq!(hors.annuler_lua("a"), Err(hors_session()));
     }
 

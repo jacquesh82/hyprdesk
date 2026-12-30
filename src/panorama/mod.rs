@@ -80,7 +80,7 @@ pub fn map_touch(config_path: &std::path::Path, output: Option<&str>) -> Result<
     i.touch_output = want;
     crate::inputs::apply(&i)?;
     // Une sortie retirée n'est plus écrite : la rendre aussi à chaud.
-    if cleared {
+    if cleared && !crate::declarations::ici() {
         let _ = hyprpanel_core::ipc::eval(
             "hl.config({ input = { touchdevice = { output = \"[[Auto]]\" } } })",
         );

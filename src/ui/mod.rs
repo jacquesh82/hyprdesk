@@ -799,6 +799,8 @@ pub struct App {
     /// Changement d'écrans appliqué mais pas confirmé : disposition d'avant
     /// et échéance du retour automatique.
     screens_pending: Option<(Vec<crate::screens::Screen>, Instant)>,
+    /// Ce que le compositeur a refusé des derniers réglages, avec ses raisons.
+    refus: Option<String>,
     popover: Option<popover::Popover>,
     menu_request: u64,
     /// Icônes du thème par nom (symboliques teintées), résolues à la demande.
@@ -1408,6 +1410,7 @@ impl App {
             launcher_popup_hover: false,
             screens: Vec::new(),
             screens_pending: None,
+            refus: None,
             popover: None,
             menu_request: 0,
             named_icons: HashMap::new(),
@@ -5896,12 +5899,16 @@ impl App {
                 }
                 // Config lue sur le disque (enregistrée) : les fichiers de
                 // Hyprland générés par hyprdesk la suivent (rien si à jour).
-                // Le programme des Réglages les laisse au bureau.
-                let (files, a11y) = if self.fenetre {
-                    (Task::none(), Task::none())
-                } else {
-                    // Accessibilité portée aux applications (GSettings, MLG-483).
-                    (self.sync_genfiles(&cfg), self.sync_a11y_desktop(&cfg))
+                // Le programme des Réglages les laisse au bureau ; une base, il
+                // l'écrit aussi, pour montrer un refus sur la page.
+                let files = match self.fenetre && !crate::declarations::ici() {
+                    true => Task::none(),
+                    false => self.sync_genfiles(&cfg),
+                };
+                // Accessibilité portée aux applications (GSettings, MLG-483).
+                let a11y = match self.fenetre {
+                    true => Task::none(),
+                    false => self.sync_a11y_desktop(&cfg),
                 };
                 // Réglages → Écrans ouvert : la mise à l'échelle des
                 // applications relue (`config set app_scaling`, MLG-372),

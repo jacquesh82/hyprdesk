@@ -61,6 +61,19 @@ and this project adheres to
   and back. Existing files are taken over at the first start and kept under the
   name `….avant-kinesis-db`; widgets, themes, calibrations and reset copies now
   go to `~/.local/share/kinesis_desktop`. Nothing changes on Hyprland (MLG-802).
+- **On Kinesis, Settings also hold the compositor, without any Lua file** —
+  windows, borders, effects, animations, rules, environment, keyboard and mouse,
+  screens, shortcuts and startup programs are declared to Kinesis through its
+  socket. They apply at once and survive a new login; nothing is written in
+  `~/.config/kinesis` any more, and the files an earlier version left there are
+  kept under the name `….avant-kinesis-db`. What Settings no longer hold is
+  forgotten; what you declared yourself with `kinesis config` is never touched.
+  A refusal is shown on the page with Kinesis's reason, and the rest is still
+  saved. A screen layout that nobody confirms is undone by Kinesis itself, even
+  if the desktop is gone. Kinesis's own shortcuts can be turned off and back on;
+  they cannot change keys yet. An option Kinesis does not have says so instead
+  of showing a control without effect. When Kinesis stops answering, a command
+  gives up after about ten seconds instead of a minute (MLG-801).
 - **kinesis_desktop: the desktop on Kinesis, in its own package** — hyprdesk is
   the desktop on Hyprland; on the Kinesis compositor it is `kinesis_desktop`,
   with its own package, session, command and dependencies. The package brings
