@@ -592,17 +592,19 @@ fn export_all(config_path: &Path, out: &Path) -> Result<Manifest, String> {
         m.theme = effective.as_ref().map(|c| Summary::of(&c.general.theme));
         std::fs::create_dir_all(stage.join("hyprdesk")).map_err(|e| e.to_string())?;
         let mut texts = Vec::new();
-        if config_path.is_file() {
-            std::fs::copy(config_path, stage.join("hyprdesk.lua")).map_err(|e| e.to_string())?;
+        let lire = |p: &Path| {
+            crate::config::depot::lire_si_present(p).map_err(|e| format!("{} : {e}", p.display()))
+        };
+        if let Some(texte) = lire(config_path)? {
+            std::fs::write(stage.join("hyprdesk.lua"), &texte).map_err(|e| e.to_string())?;
             m.files.push("hyprdesk.lua".into());
-            texts.push(std::fs::read_to_string(config_path).unwrap_or_default());
+            texts.push(texte);
         }
-        let settings = crate::config::lua::settings_path(config_path);
-        if settings.is_file() {
-            std::fs::copy(&settings, stage.join("hyprdesk/settings.lua"))
+        if let Some(texte) = lire(&crate::config::lua::settings_path(config_path))? {
+            std::fs::write(stage.join("hyprdesk/settings.lua"), &texte)
                 .map_err(|e| e.to_string())?;
             m.files.push("hyprdesk/settings.lua".into());
-            texts.push(std::fs::read_to_string(&settings).unwrap_or_default());
+            texts.push(texte);
             let cfg = crate::config::lua::load_settings_only(config_path)?;
             stage_wallpapers(&cfg.wallpapers, &stage, &mut m)?;
         }
@@ -610,7 +612,8 @@ fn export_all(config_path: &Path, out: &Path) -> Result<Manifest, String> {
             stage_wallpapers(&c.wallpapers, &stage, &mut m)?;
         }
         // Plugins tiers (pas ceux retirés).
-        let widgets = dir.join("hyprdesk/widgets");
+        let annexe = crate::config::dossier_annexe(dir);
+        let widgets = annexe.join("widgets");
         if let Ok(rd) = std::fs::read_dir(&widgets) {
             std::fs::create_dir_all(stage.join("hyprdesk/widgets")).map_err(|e| e.to_string())?;
             for e in rd.flatten() {
@@ -624,7 +627,7 @@ fn export_all(config_path: &Path, out: &Path) -> Result<Manifest, String> {
         }
         // « Thèmes personnels » et calibrations d'écran.
         for sub in ["themes", "calibration"] {
-            let from = dir.join("hyprdesk").join(sub);
+            let from = annexe.join(sub);
             for rel in files_under(&from) {
                 let dst = stage.join("hyprdesk").join(sub).join(&rel);
                 if let Some(d) = dst.parent() {
@@ -951,7 +954,7 @@ fn import_from(
     if !stage.join("hyprdesk.lua").is_file() {
         std::fs::write(stage.join("hyprdesk.lua"), "").map_err(|e| e.to_string())?;
     }
-    let user_widgets = dir.join("hyprdesk/widgets");
+    let user_widgets = crate::config::dossier_annexe(&dir).join("widgets");
     let mut report = Report {
         manifest: manifest.clone(),
         scope,
@@ -1106,7 +1109,11 @@ fn import_from(
         .metadata()
         .is_ok_and(|m| m.len() > 0)
     {
-        std::fs::copy(stage.join("hyprdesk.lua"), config_path).map_err(|e| e.to_string())?;
+        let texte = std::fs::read(stage.join("hyprdesk.lua")).map_err(|e| e.to_string())?;
+        let motif = crate::history::reason_label("import");
+        if !crate::config::depot::ecrire(config_path, &texte, &motif).map_err(|e| e.to_string())? {
+            std::fs::write(config_path, &texte).map_err(|e| e.to_string())?;
+        }
         crate::history::note(config_path);
     }
     // 3. Plugins (sans écraser), écrans sur demande.
@@ -1127,7 +1134,7 @@ fn import_from(
     for sub in ["themes", "calibration"] {
         let added = add_tree(
             &stage.join("hyprdesk").join(sub),
-            &dir.join("hyprdesk").join(sub),
+            &crate::config::dossier_annexe(&dir).join(sub),
         )?;
         report
             .added

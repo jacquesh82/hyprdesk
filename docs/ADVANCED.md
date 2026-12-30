@@ -276,6 +276,17 @@ to return to. The SUPER + Tab switcher filters it out too.
 - **Command line.** `hyprdesk config list [package] | get | set | unset` has
   the same effect as the drawer: it writes to `settings.lua`, which the daemon
   reloads right away.
+- **On Kinesis, a database instead of files.** `kinesis_desktop` keeps the same
+  settings in `~/.config/kinesis/kinesis.db`, in the domain `desktop`, through
+  the socket `$KINESIS_SOCKET` (or the `kinesis` program when no session runs).
+  `settings.lua` becomes one named value per setting (`theme.accent`,
+  `bar.height`; icons and widgets are lists), and only the differences are
+  written. `hyprdesk.lua` and the modules it requires are the Lua of that
+  domain: `kinesis_desktop config lua [export <folder> | import <file|folder>]`.
+  The rest of this page applies as is: the settings are turned back into the
+  same Lua before they are loaded. `src/config/depot.rs` is the only place that
+  knows the difference. With `--config` or `$HYPRDESK_CONFIG`, a configuration
+  stays in files.
 - **Hyprland files written by hyprdesk.** What Settings holds for Hyprland is
   written to small files next to `hyprland.lua`, loaded by a block of
   `require` at its end so they win over what comes before: `env.lua`,
@@ -290,6 +301,16 @@ to return to. The SUPER + Tab switcher filters it out too.
   a device without a name, a gesture without an action) stays in Settings
   but is not written. Every write goes through Hyprland's check: a new
   config error puts everything back.
+- **On Kinesis, declarations instead of those files.** The same Lua is run by
+  `src/hyprsrc.rs`, which records its calls, and `src/declarations.rs` turns
+  each call into a declaration of `kinesis.db` (`setting`, `window_rule`, `env`,
+  `monitor`, `bind`, `exec`…), sent by `configure`. The names of the settings
+  are in `src/declarations/reglages.txt`, copied from Kinesis's own table. What
+  was a file is a group: the domain `desktop.compositor` remembers the names
+  each group declared, so that only those are forgotten later. Lua functions
+  and custom layouts have no equivalent there: they are logged as “without
+  effect”. A page never asks which compositor runs; it asks
+  `declarations::reglable(option)`.
 - **Taking over `hyprland.lua`.** Options, curves, animations, `hl.env`,
   window and layer rules, `hl.gesture`, `hl.device` and `hl.permission`
   calls found in `hyprland.lua` are imported into hyprdesk and commented out

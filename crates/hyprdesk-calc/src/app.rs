@@ -396,7 +396,7 @@ impl App {
             return;
         }
         if let Err(e) = etat::ecrire(&self.etat()) {
-            eprintln!("hyprdesk-calc : état non gardé : {e}");
+            eprintln!("kinesis-calc : état non gardé : {e}");
         }
     }
 

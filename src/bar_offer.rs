@@ -95,7 +95,7 @@ pub fn pending(offered: &str) -> Vec<&'static str> {
     OFFERED
         .iter()
         .copied()
-        .filter(|id| !seen.contains(id))
+        .filter(|id| !seen.contains(id) && crate::widgets::offert(id))
         .collect()
 }
 

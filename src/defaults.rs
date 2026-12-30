@@ -384,10 +384,12 @@ pub fn config_with(config_path: &Path, s: &Settings) -> Result<Config, String> {
     let base = config_path.parent().unwrap_or(Path::new("."));
     let sp = crate::config::lua::settings_path(config_path);
     let mut chunks = vec![(s.to_lua(), sp.display().to_string(), Origin::Settings)];
-    if let Ok(src) = std::fs::read_to_string(config_path) {
+    let mut modules = Default::default();
+    if let Ok(src) = crate::config::depot::lire(config_path) {
         chunks.push((src, config_path.display().to_string(), Origin::User));
+        modules = crate::config::depot::modules(config_path);
     }
-    crate::config::lua::load_chunks(&chunks, base).map(|l| l.config)
+    crate::config::lua::load_chunks_with(&chunks, base, false, &modules).map(|l| l.config)
 }
 
 /// Prépare la remise de `target` (`None` : tout), sans rien écrire.
@@ -438,7 +440,8 @@ pub fn apply(config_path: &Path, plan: &Plan, opts: Apply) -> Result<PathBuf, St
     let dir = config_path.parent().unwrap_or(Path::new(".")).to_path_buf();
     // Un dossier par remise, même deux dans la même seconde.
     let stamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
-    let root = dir.join("hyprdesk").join("sauvegardes");
+    let annexe = crate::config::dossier_annexe(&dir);
+    let root = annexe.join("sauvegardes");
     let mut backup = root.join(&stamp);
     let mut n = 2;
     while backup.exists() {
@@ -457,7 +460,16 @@ pub fn apply(config_path: &Path, plan: &Plan, opts: Apply) -> Result<PathBuf, St
         Ok(())
     };
     let settings_file = crate::config::lua::settings_path(config_path);
-    keep(&settings_file, "settings.lua")?;
+    // Une erreur arrête tout : pas de remise à zéro sans copie.
+    if let Some(s) = crate::config::depot::lire_si_present(&settings_file)
+        .map_err(|e| crate::tr!("settings.lua : {e}", e = e))?
+    {
+        std::fs::write(backup.join("settings.lua"), s).map_err(|e| e.to_string())?;
+    }
+    if crate::declarations::ici() && opts.live {
+        let copie = crate::declarations::copie()?;
+        std::fs::write(backup.join("kinesis.json"), copie).map_err(|e| e.to_string())?;
+    }
     for h in &plan.held {
         match h {
             Held::Binds => keep(&crate::binds_file::path(config_path), "binds.lua")?,
@@ -562,6 +574,10 @@ fn reset_held(
             }
             Ok(())
         }
+        Held::Monitors if crate::declarations::ici() => crate::declarations::oublier_ecrans(),
+        Held::Autostart if crate::declarations::ici() => {
+            crate::session_start::save_ours(config_path, &[])
+        }
         Held::Monitors => {
             let p = crate::screens::monitors_path(config_path);
             crate::storage::write(
@@ -614,7 +630,7 @@ fn reset_held(
             } else {
                 "widgets"
             };
-            let src = dir.join("hyprdesk").join(name);
+            let src = crate::config::dossier_annexe(dir).join(name);
             let empty = std::fs::read_dir(&src)
                 .map(|mut d| d.next().is_none())
                 .unwrap_or(true);

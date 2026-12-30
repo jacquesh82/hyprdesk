@@ -462,7 +462,7 @@ impl App {
 
     /// Ce qui a trouvé l'application `i` pour `query`, quand ce n'est pas son
     /// nom (MLG-443) : sous-titre de sa ligne ou de sa tuile (« Mot-clé :
-    /// scout », « Commande : hyprdesk-scout »).
+    /// scout », « Commande : kinesis-scout »).
     pub(super) fn app_found_by(&self, i: usize, query: &str) -> Option<String> {
         use crate::search::Field;
         let a = self.apps.get(i)?;

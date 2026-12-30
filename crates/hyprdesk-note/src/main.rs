@@ -1,4 +1,4 @@
-//! HyprNote (`hyprdesk-note`) : bloc-notes de hyprdesk, texte brut et
+//! HyprNote (`kinesis-note`) : bloc-notes de hyprdesk, texte brut et
 //! Markdown. Autant de fenêtres que voulu, une par processus ; ouvrir un
 //! fichier déjà ouvert donne le focus à sa fenêtre (instance.rs).
 
@@ -17,7 +17,7 @@ use std::path::PathBuf;
 use app::Demande;
 
 const AIDE: &str = "\
-hyprdesk-note (HyprNote) — bloc-notes, texte brut et Markdown
+kinesis-note (HyprNote) — bloc-notes, texte brut et Markdown
 
 Usage : hyprnote [<fichier>] [--new] [--new-window] [--folder <dossier>]
 
@@ -54,7 +54,7 @@ fn lire(args: &[String]) -> Result<Option<Ligne>, String> {
         match a.as_str() {
             "-h" | "--help" | "--aide" => return Ok(None),
             "-V" | "--version" => {
-                println!("hyprdesk-note {}", env!("CARGO_PKG_VERSION"));
+                println!("kinesis-note {}", env!("CARGO_PKG_VERSION"));
                 std::process::exit(0);
             }
             "-n" | "--new" | "--nouvelle" => l.demande.nouvelle = true,
@@ -85,7 +85,7 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::SUCCESS;
         }
         Err(e) => {
-            eprintln!("hyprdesk-note : {e}\n\n{AIDE}");
+            eprintln!("kinesis-note : {e}\n\n{AIDE}");
             return std::process::ExitCode::from(2);
         }
     };
@@ -123,7 +123,7 @@ fn main() -> std::process::ExitCode {
     .run();
     instance::quitter();
     if let Err(e) = resultat {
-        eprintln!("hyprdesk-note : {e}");
+        eprintln!("kinesis-note : {e}");
         return std::process::ExitCode::FAILURE;
     }
     std::process::ExitCode::SUCCESS

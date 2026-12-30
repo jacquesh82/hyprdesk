@@ -10,8 +10,9 @@
 #   release_pkg_url <v> <pm> [<paquet>]
 #                             → URL du paquet pour ce gestionnaire (vide : rien
 #                               pour cette architecture ou distribution) ;
-#                               <paquet> : hyprdesk (défaut) ou une application
-#                               de packaging/applications.tsv
+#                               <paquet> : hyprdesk (défaut), kinesis_desktop
+#                               (kinesis-desktop en deb) ou une application de
+#                               packaging/applications.tsv
 #   release_verify <v> <fichier>
 #                             → vérifie le paquet téléchargé (MLG-151) :
 #                               empreinte dans SHA256SUMS de la release,
@@ -27,8 +28,9 @@
 #                               release. cosign obligatoire. Code 1 : refusé
 #   release_pkg_install <pm> <fichier…> → installe les paquets vérifiés, d'un
 #                               coup (une seule autorisation)
-#   release_pkg_extract <fichier> <pm> <dossier>
-#                             → extrait <dossier>/usr/bin/hyprdesk du paquet
+#   release_pkg_extract <fichier> <pm> <dossier> [<programme>]
+#                             → extrait <dossier>/usr/bin/hyprdesk (ou
+#                               <programme>, sans « / » devant) du paquet
 #                               vérifié, sans root ni installation : de quoi
 #                               ouvrir l'assistant iced d'une première
 #                               installation (MLG-423)
@@ -196,18 +198,18 @@ release_pkg_install() {
 }
 
 release_pkg_extract() {
-    local file="$1" pm="$2" dir="$3"
+    local file="$1" pm="$2" dir="$3" quoi="${4:-usr/bin/hyprdesk}"
     case "$file" in /*) ;; *) file="$PWD/$file" ;; esac
     mkdir -p "$dir" || return 1
     case "$pm" in
         # pkg.tar.zst : tar de GNU lit le zstd s'il est là, bsdtar (libarchive) sinon.
-        pacman) tar -xf "$file" -C "$dir" usr/bin/hyprdesk 2>/dev/null \
-                    || bsdtar -xf "$file" -C "$dir" usr/bin/hyprdesk 2>/dev/null ;;
+        pacman) tar -xf "$file" -C "$dir" "$quoi" 2>/dev/null \
+                    || bsdtar -xf "$file" -C "$dir" "$quoi" 2>/dev/null ;;
         apt-get) dpkg-deb -x "$file" "$dir" 2>/dev/null ;;
         dnf|zypper) { command -v rpm2cpio >/dev/null 2>&1 && command -v cpio >/dev/null 2>&1 \
-                        && (cd "$dir" && rpm2cpio "$file" | cpio -idm --quiet ./usr/bin/hyprdesk) 2>/dev/null; } \
-                    || bsdtar -xf "$file" -C "$dir" ./usr/bin/hyprdesk 2>/dev/null ;;
+                        && (cd "$dir" && rpm2cpio "$file" | cpio -idm --quiet "./$quoi") 2>/dev/null; } \
+                    || bsdtar -xf "$file" -C "$dir" "./$quoi" 2>/dev/null ;;
         *) return 1 ;;
     esac
-    [[ -x "$dir/usr/bin/hyprdesk" ]]
+    [[ -x "$dir/$quoi" ]]
 }

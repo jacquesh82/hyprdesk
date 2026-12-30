@@ -25,6 +25,9 @@
 #   --yes          sans confirmation (obligatoire sans terminal)
 #   --dry-run      liste les actions sans rien modifier
 #   --lang fr|en   langue des messages (sans : celle du système)
+#   --compositor kinesis|hyprland  quand les deux bureaux sont installés :
+#                  celui à désinstaller ; l'autre garde ses programmes, les
+#                  applications et le thème
 #   --mode full|hyprland  le mode d'installation à défaire (sans : celui que
 #                  l'installation a retenu, clé install_mode ; à défaut, full
 #                  si l'écran de connexion de hyprdesk est en place)
@@ -57,6 +60,7 @@ RESTORE=0
 REMOVE_PKGS=0
 MODE=""
 MODE_FROM=""
+COMPOSITEUR=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --purge) PURGE=1 ;;
@@ -67,8 +71,9 @@ while [ $# -gt 0 ]; do
         --yes|-y) YES=1 ;;
         --dry-run|-n) DRY=1 ;;
         --lang) case "${2:-}" in fr|en) UI="$2" ;; *) echo "--lang fr|en" >&2; exit 2 ;; esac; shift ;;
+        --compositor) case "${2:-}" in kinesis|hyprland) COMPOSITEUR="$2" ;; *) echo "--compositor kinesis|hyprland" >&2; exit 2 ;; esac; shift ;;
         --mode) case "${2:-}" in full|hyprland) MODE="$2" MODE_FROM=explicit ;; *) echo "--mode full|hyprland" >&2; exit 2 ;; esac; shift ;;
-        -h|--help) sed -n '4,47p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '4,50p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "argument inconnu / unknown argument : $1 (--help)" >&2; exit 2 ;;
     esac
     shift
@@ -99,7 +104,47 @@ HYPR_CONF="$HYPR_DIR/hyprland.lua"
 BAK_SUFFIX=".avant-desinstallation-hyprdesk.bak"
 BIN="$(command -v hyprdesk 2>/dev/null || echo "$BIN_DIR/hyprdesk")"
 IN_SESSION=0
-[[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]] && command -v hyprctl >/dev/null 2>&1 && IN_SESSION=1
+
+# Le bureau à désinstaller, et l'autre s'il est là (AUTRE).
+LA_HYPRLAND=0 LA_KINESIS=0
+[[ -x "$BIN_DIR/hyprdesk" || -x "${HYPRDESK_RACINE:-}/usr/bin/hyprdesk" ]] && LA_HYPRLAND=1
+[[ -x "${HYPRDESK_RACINE:-}$KINESIS_DOSSIER/kinesis" ]] && LA_KINESIS=1
+if [[ -z "$COMPOSITEUR" ]]; then
+    if ((LA_HYPRLAND && LA_KINESIS)); then
+        hd_die_line "$(t "deux bureaux sont installés, sur Hyprland et sur Kinesis : dire lequel retirer, --compositor hyprland ou --compositor kinesis" "two desktops are installed, on Hyprland and on Kinesis: say which one to remove, --compositor hyprland or --compositor kinesis")"
+        exit 2
+    fi
+    if ((LA_KINESIS)); then COMPOSITEUR=kinesis; else COMPOSITEUR=hyprland; fi
+fi
+export HYPRDESK_COMPOSITEUR="$COMPOSITEUR"
+KINESIS=0
+AUTRE="$LA_KINESIS"
+BUREAU=hyprdesk
+if [[ "$COMPOSITEUR" == kinesis ]]; then
+    KINESIS=1
+    AUTRE="$LA_HYPRLAND"
+    BUREAU=kinesis_desktop
+    BIN="$KINESIS_DOSSIER/hyprdesk"
+    if [[ "$RESTORE" == 1 ]]; then
+        hd_die_line "$(t "--restore : sans objet avec Kinesis, qui ne touche pas à la configuration de Hyprland" "--restore: not applicable with Kinesis, which leaves the Hyprland configuration alone")"
+        exit 2
+    fi
+elif [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]] && ! hyprdesk_session_kinesis && command -v hyprctl >/dev/null 2>&1; then
+    IN_SESSION=1
+fi
+if ((AUTRE)) && [[ "$RESTORE" == 1 ]]; then
+    hd_die_line "$(t "--restore : l'autre bureau (kinesis_desktop) s'en sert encore ; le désinstaller d'abord (--compositor kinesis)" "--restore: the other desktop (kinesis_desktop) still needs it; uninstall it first (--compositor kinesis)")"
+    exit 2
+fi
+# L'écran de connexion est-il celui de ce bureau-ci ?
+greeter_ici() {
+    hyprdesk_greeter_ours || return 1
+    if grep -qsE "^[[:space:]]*command[[:space:]]*=.*$KINESIS_DOSSIER/" "${HYPRDESK_RACINE:-}/etc/greetd/config.toml"; then
+        ((KINESIS))
+    else
+        ((!KINESIS || !AUTRE))
+    fi
+}
 
 if [[ "$RESTORE" == 1 ]]; then
     if ! origine_exists; then
@@ -165,7 +210,7 @@ pkg_remove_cmd() {
     local p=hyprdesk a
     # Chaque application autonome a son paquet (MLG-700) ; avant la 0.5.2,
     # elles étaient dans hyprdesk et hyprdesk-apps.
-    for a in "${HYPRDESK_APPS[@]}"; do pkg_installed "$a" && p+=" $a"; done
+    for a in "${HYPRDESK_APPS[@]}"; do ((!AUTRE)) && pkg_installed "$a" && p+=" $a"; done
     pkg_installed hyprdesk-apps && p+=" hyprdesk-apps"
     case "$(hyprdesk_pm)" in
         pacman) echo "sudo pacman -R $p" ;;
@@ -200,7 +245,7 @@ lyra_bins() {
 # -- Récapitulatif -----------------------------------------------------------------------
 BANNER=("$(t "Défait ce que scripts/install.sh a posé." "Undoes what scripts/install.sh set up.")")
 [[ "$DRY" == 1 ]] && BANNER+=("$(t "Essai à blanc : rien ne sera modifié." "Dry run: nothing will change.")")
-hd_banner "hyprdesk · $(t "désinstallation" "uninstall")" "${BANNER[@]}"
+hd_banner "$BUREAU · $(t "désinstallation" "uninstall")" "${BANNER[@]}"
 hd_section "📋" "Ce qui sera fait" "What will happen"
 case "$MODE_FROM" in
     explicit) MODE_WHY="$(t "--mode" "--mode")" ;;
@@ -209,7 +254,7 @@ case "$MODE_FROM" in
     *) MODE_WHY="$(t "aucun mode retenu" "no mode kept")" ;;
 esac
 hd_info "$(t "mode :" "mode:") $(plan_mode_label "$MODE") ($MODE_WHY)"
-if hyprdesk_greeter_ours; then
+if greeter_ici; then
     if [[ "$MODE" == full ]]; then
         hd_info "$(t "écran de connexion : retour au gestionnaire d'avant (sudo)" "login screen: back to the previous display manager (sudo)")"
     else
@@ -217,20 +262,35 @@ if hyprdesk_greeter_ours; then
     fi
 elif [[ "$MODE" == full ]]; then
     hd_info "$(t "écran de connexion : celui de hyprdesk n'est plus en place, rien à rendre" "login screen: the hyprdesk one is no longer in place, nothing to give back")"
+elif ((KINESIS)); then
+    hd_info "$(t "écran de connexion gardé tel quel" "login screen kept as it is")"
 else
     hd_info "$(t "écran de connexion et session Hyprland gardés tels quels (dans Hyprland)" "login screen and Hyprland session kept as they are (inside Hyprland)")"
 fi
+if ((AUTRE)); then
+    hd_note "$(t "l'autre bureau est installé : applications, thème, LYRA et myMFA restent pour lui" "the other desktop is installed: applications, theme, LYRA and myMFA stay for it")"
+fi
+if ((KINESIS)); then
+    hd_info "$(t "Kinesis, le bureau et la session « kinesis_desktop » retirés ($KINESIS_DOSSIER)" "Kinesis, the desktop and the “kinesis_desktop” session removed ($KINESIS_DOSSIER)")"
+else
 hd_info "$(t "démarrage de hyprdesk retiré de hyprland.lua" "hyprdesk startup removed from hyprland.lua")"
 hd_info "$(t "service hyprdesk arrêté et retiré ; binaires (${HYPRDESK_BINARIES[*]}), applications (${HYPRDESK_APPS[*]}) et police supprimés" "hyprdesk service stopped and removed; binaries (${HYPRDESK_BINARIES[*]}), applications (${HYPRDESK_APPS[*]}) and font deleted")"
 [[ "$RESTORE" == 1 ]] || hd_info "$(t "hyprland.lua et binds.lua nettoyés (copie de sauvegarde d'abord)" "hyprland.lua and binds.lua cleaned up (backup copy first)")"
 [[ "$RESTORE" == 1 ]] || hd_info "$(t "thème des applications retiré (kitty, Thunar, GTK, Qt)" "application theme removed (kitty, Thunar, GTK, Qt)")"
+fi # sans Kinesis
 if [[ "$RESTORE" == 1 ]]; then
     hd_info "$(t "tout remis comme avant hyprdesk (--restore), état d'origine du" "everything put back as before hyprdesk (--restore), original state from") $(sed -n 's/^date //p' "$ORIGINE_DIR/manifest")"
     hd_note "$(t "ce qui a changé depuis (vos retouches comprises) est rangé dans" "what changed since (your own edits included) is moved to") ${KEEP/#$HOME/\~}/"
     grep -q '^partielle' "$ORIGINE_DIR/manifest" \
         && hd_warn "$(t "état d'origine pris alors que hyprdesk était déjà là : retour à ce moment-là" "original state taken while hyprdesk was already there: back to that moment")"
 fi
-if [[ "$PURGE" == 1 ]]; then
+if ((KINESIS)); then
+    if [[ "$PURGE" == 1 ]]; then
+        hd_info "$(t "réglages de Kinesis et du bureau effacés : ~/.config/kinesis (--purge)" "Kinesis and desktop settings deleted: ~/.config/kinesis (--purge)")"
+    else
+        hd_note "$(t "réglages gardés (~/.config/kinesis) : --purge pour les effacer" "settings kept (~/.config/kinesis): --purge to delete them")"
+    fi
+elif [[ "$PURGE" == 1 ]]; then
     hd_info "$(t "configuration de hyprdesk effacée (--purge)" "hyprdesk configuration deleted (--purge)")"
 else
     hd_note "$(t "configuration gardée (hyprdesk.lua, hyprdesk/) : --purge pour l'effacer" "configuration kept (hyprdesk.lua, hyprdesk/): --purge to delete it")"
@@ -243,7 +303,7 @@ fi
 if [[ "$DRY" == 0 && "$YES" == 0 ]]; then
     if [[ -t 0 ]]; then
         printf '\n  %s?%s ' "$C_ACCENT$C_BOLD" "$C_RESET"
-        read -r -p "$(t "Désinstaller hyprdesk ? [o/N] " "Uninstall hyprdesk? [y/N] ")" reply
+        read -r -p "$(t "Désinstaller $BUREAU ? [o/N] " "Uninstall $BUREAU? [y/N] ")" reply
         [[ "$reply" =~ ^[oOyY] ]] || { hd_info "$(t "rien n'a été modifié" "nothing was changed")"; exit 0; }
     else
         hd_die_line "$(t "sans terminal : relancez avec --yes" "no terminal: run again with --yes")"
@@ -256,11 +316,11 @@ fi
 # jamais celui de ~/.local/bin, modifiable par l'utilisateur (MLG-152).
 hd_section "🖥" "Écran de connexion" "Login screen"
 ROOT_BIN="$(hyprdesk_root_bin || true)"
-if hyprdesk_greeter_ours && [[ -z "$ROOT_BIN" ]] && ! hyprdesk_root_helper greeter >/dev/null; then
+if greeter_ici && [[ -z "$ROOT_BIN" ]] && ! hyprdesk_root_helper greeter >/dev/null; then
     hd_ko "$(t "aucun binaire hyprdesk appartenant à root (/usr/bin ou /usr/local/bin) : écran de connexion non rétabli, désinstallation arrêtée" "no root-owned hyprdesk binary (/usr/bin or /usr/local/bin): login screen not restored, uninstall stopped")"
     hd_hint "$(t "après avoir vérifié le binaire : sudo install -o root -g root -m0755 <binaire> /usr/local/bin/hyprdesk, puis relancer" "after checking the binary: sudo install -o root -g root -m0755 <binary> /usr/local/bin/hyprdesk, then run again")"
     exit 1
-elif hyprdesk_greeter_ours; then
+elif greeter_ici; then
     if [[ "$DRY" == 1 ]]; then
         hd_info "$(t "ferait :" "would:") sudo $ROOT_BIN greeter setup restore"
     elif hd_sudo_ready "$(t "rendre l'écran de connexion d'avant" "restore the previous login screen")" \
@@ -274,9 +334,12 @@ elif hyprdesk_greeter_ours; then
     fi
 elif [[ "$MODE" == full ]]; then
     hd_ok "$(t "celui de hyprdesk n'est plus en place : rien à rendre" "the hyprdesk one is no longer in place: nothing to give back")"
+elif ((KINESIS)); then
+    hd_ok "$(t "votre gestionnaire de connexion reste, rien à faire" "your login manager stays, nothing to do")"
 else
     hd_ok "$(t "dans Hyprland : votre gestionnaire de connexion reste, rien à faire" "inside Hyprland: your login manager stays, nothing to do")"
 fi
+if ((!KINESIS)); then
 # La session « hyprdesk » retirée (MLG-381) : XDG_CURRENT_DESKTOP revient à sa
 # valeur d'origine à la prochaine connexion, celle que pose Hyprland.
 rm_system /usr/share/wayland-sessions/hyprdesk.desktop "$(t "session « hyprdesk »" "“hyprdesk” session")"
@@ -287,6 +350,7 @@ rm_system /usr/share/xdg-desktop-portal/hyprdesk-portals.conf "$(t "préférence
 # La déclaration du backend et son activation D-Bus (MLG-384), copie système.
 rm_system /usr/share/xdg-desktop-portal/portals/hyprdesk.portal "$(t "déclaration du backend de portail" "portal backend declaration")"
 rm_system /usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.hyprdesk.service "$(t "activation D-Bus du backend de portail" "portal backend D-Bus activation")"
+fi # sans Kinesis
 
 # -- 2. myMFA et LYRA (demandés) ----------------------------------------------------------
 # Lancé par D-Bus, sans unit à arrêter.
@@ -320,6 +384,39 @@ if [[ "$LYRA" == 1 ]]; then
     rm_path $(lyra_bins) "$UNIT_DIR/hyprpanel.service" "$DATA/hyprdesk/src/mindlog.hyprland_tools"
 fi
 
+# Kinesis : ni service, ni ligne dans hyprland.lua, tout est dans ses dossiers.
+# Une session en cours continue, sur les programmes déjà chargés.
+if ((KINESIS)); then
+    hd_section "🗑" "Kinesis et le bureau" "Kinesis and the desktop"
+    KINESIS_PAQUET="$(kinesis_tenu_par)"
+    if ((!AUTRE)) && [[ -x "$BIN" ]]; then
+        do_ "$(t "thème des applications retiré" "application theme removed")" "$BIN" app-theme remove || true
+    fi
+    if [[ -n "$KINESIS_PAQUET" ]]; then
+        case "$(hyprdesk_pm)" in
+            pacman) KINESIS_CMD="sudo pacman -R" ;;
+            apt-get) KINESIS_CMD="sudo apt-get remove" ;;
+            *) KINESIS_CMD="sudo $(hyprdesk_pm) remove" ;;
+        esac
+        for a in "${HYPRDESK_APPS[@]}"; do
+            if ((!AUTRE)) && pkg_installed "$a"; then KINESIS_PAQUET+=" $a"; fi
+        done
+        TODO+=("$(t "retirer le paquet :" "remove the package:") $KINESIS_CMD $KINESIS_PAQUET")
+    elif [[ "$DRY" == 1 ]]; then
+        hd_info "$(t "ferait :" "would:") sudo rm — $(kinesis_fichiers "${HYPRDESK_RACINE:-}$KINESIS_LISTE" | grep -c .) $(t "fichiers de" "files of") $KINESIS_LISTE"
+    elif [[ ! -f "${HYPRDESK_RACINE:-}$KINESIS_LISTE" ]]; then
+        hd_ok "$(t "rien à retirer dans $KINESIS_DOSSIER" "nothing to remove in $KINESIS_DOSSIER")"
+    elif hd_sudo_ready "$(t "retirer Kinesis et le bureau" "remove Kinesis and the desktop")" && kinesis_retire; then
+        hd_ok "$(t "Kinesis, le bureau et la session retirés" "Kinesis, the desktop and the session removed")"
+    else
+        hd_ko "$(t "Kinesis non retiré : relancer la désinstallation" "Kinesis not removed: run the uninstall again")"
+        exit 1
+    fi
+    rm_path "$STATE/install-options-kinesis" "$STATE/install-commit-kinesis"
+    if hyprdesk_session_kinesis; then
+        TODO+=("$(t "la session en cours continue jusqu'à la déconnexion ; choisir ensuite une autre session" "the current session goes on until you log out; then choose another session")")
+    fi
+else
 # -- 3. Service et démon ------------------------------------------------------------------
 hd_section "⚙" "Arrêt de hyprdesk" "Stopping hyprdesk"
 if [[ "$IN_SESSION" == 1 && -x "$BIN" && "$DRY" == 0 ]] && "$BIN" status >/dev/null 2>&1; then
@@ -330,16 +427,25 @@ fi
 # Le superviseur d'abord : lui en vie, le démon reviendrait.
 stop_hyprdesk() {
     systemctl --user disable --now hyprdesk.service hyprdesk-portal.service >/dev/null 2>&1 || true
-    pkill -u "$(id -u)" -f '(^|/)hyprdesk( .*)? start$' 2>/dev/null || true
+    demons | xargs -r kill 2>/dev/null || true
     for _ in $(seq 1 30); do
-        pgrep -u "$(id -u)" -f '(^|/)hyprdesk( .*)? start$' >/dev/null || break
+        [[ -n "$(demons)" ]] || break
         sleep 0.5
     done
-    if "$BIN" status >/dev/null 2>&1; then "$BIN" quit >/dev/null 2>&1 || true; fi
+    if ! hyprdesk_session_kinesis && "$BIN" status >/dev/null 2>&1; then "$BIN" quit >/dev/null 2>&1 || true; fi
     # Le backend de portail aussi (MLG-384) ; son activation D-Bus part avec
     # le fichier retiré ci-dessous.
-    pkill -u "$(id -u)" -x hyprdesk-portal 2>/dev/null || true
+    pgrep -u "$(id -u)" -x hyprdesk-portal | sans_kinesis | xargs -r kill 2>/dev/null || true
 }
+# Les programmes de kinesis_desktop ont les mêmes noms : ceux de sa session,
+# ouverte à côté, ne sont pas à arrêter.
+sans_kinesis() {
+    local p
+    while read -r p; do
+        [[ "$(readlink "/proc/$p/exe" 2>/dev/null)" == "$KINESIS_DOSSIER"/* ]] || echo "$p"
+    done
+}
+demons() { pgrep -u "$(id -u)" -f '(^|/)hyprdesk( .*)? start$' | sans_kinesis; }
 do_ "$(t "hyprdesk et son portail arrêtés, plus lancés à la connexion" "hyprdesk and its portal stopped, no longer started at login")" \
     stop_hyprdesk || true
 rm_path "$UNIT_DIR/hyprdesk.service" "$UNIT_DIR/hyprdesk.service.d" \
@@ -460,6 +566,7 @@ fi
 # que son binaire est là (il connaît les fichiers réglés et ses marqueurs) ;
 # sinon, motifs connus. Aussi avant --restore : une origine plus ancienne ne
 # couvre pas tous ces fichiers.
+if ((!AUTRE)); then
 hd_section "🎨" "Thème des applications" "Application theme"
 strip_lines() { # strip_lines <fichier> <motif awk> : lignes de hyprdesk retirées
     local f="$1" re="$2"
@@ -506,6 +613,7 @@ if [[ "$REMOVED_OK" == 0 || "$DRY" == 0 ]]; then
         "$CFG"/qt6ct/colors/hyprdesk-*.conf "$CFG/hypr/theme/hyprland.conf" "$CFG/hypr/theme/hyprlock.conf"
     [[ "$DRY" == 1 ]] || rmdir "$CFG/hypr/theme" 2>/dev/null || true
 fi
+fi # sans l'autre bureau
 [[ "$RESTORE" == 1 ]] && hd_note "$(t "fichiers d'avant hyprdesk remis plus bas (--restore)" "files from before hyprdesk put back further down (--restore)")"
 
 # -- 5 bis. Comme avant (--restore) --------------------------------------------------------
@@ -525,29 +633,33 @@ if [[ "$RESTORE" == 1 ]]; then
     fi
 fi
 
+fi # sans Kinesis
 # -- 6. Fichiers ---------------------------------------------------------------------------
 hd_section "🗑" "Fichiers" "Files"
 # Les binaires du bureau (scripts/deps.sh, HYPRDESK_BINARIES, MLG-442), ceux
 # que install.sh pose en compilation.
-for b in "${HYPRDESK_BINARIES[@]}"; do rm_path "$BIN_DIR/$b"; done
+((KINESIS)) || for b in "${HYPRDESK_BINARIES[@]}"; do rm_path "$BIN_DIR/$b"; done
 # Les Réglages en programme (MLG-799) : le lien, l'entrée de menu, l'icône.
-if [[ -L "$BIN_DIR/$HYPRDESK_REGLAGES" ]]; then
+if ((!KINESIS)) && [[ -L "$BIN_DIR/$HYPRDESK_REGLAGES" ]]; then
     rm_path "$BIN_DIR/$HYPRDESK_REGLAGES" "$DATA/applications/$HYPRDESK_REGLAGES.desktop" \
         "$DATA/icons/hicolor/scalable/apps/$HYPRDESK_REGLAGES.svg"
 fi
 # Applications autonomes posées pour l'utilisateur : chacune par son script
 # (binaire, commande, entrée .desktop, icône, licences) ; les notes restent.
 for a in "${HYPRDESK_APPS[@]}"; do
-    [[ -e "$BIN_DIR/$(hyprdesk_app "$a" 2)" || -L "$BIN_DIR/$a" ]] || continue
+    ((!AUTRE)) || break
+    [[ -e "$BIN_DIR/$(hyprdesk_app "$a" 2)" || -e "$BIN_DIR/$(hyprdesk_app "$a" 6)" || -L "$BIN_DIR/$a" ]] || continue
     do_ "$(t "$a retiré" "$a removed")" bash "packaging/$a/uninstall.sh" --bin-dir "$BIN_DIR" || true
 done
-rm_path "$DATA/fonts/hyprdesk" "$CFG/hyprpanel/context.d/hyprdesk.md" "$CFG/hyprdesk-mimeapps.list"
+((KINESIS)) || rm_path "$DATA/fonts/hyprdesk"
+((AUTRE)) || rm_path "$CFG/hyprpanel/context.d/hyprdesk.md" "$CFG/hyprdesk-mimeapps.list"
 # HyprNote, éditeur par défaut des fichiers texte (MLG-706) : ses lignes
 # partent avec lui, les autres choix restent.
-if grep -qF "=$HYPRNOTE_DESKTOP" "$CFG/mimeapps.list" 2>/dev/null; then
+if ((!AUTRE)) && grep -qF "=$HYPRNOTE_DESKTOP" "$CFG/mimeapps.list" 2>/dev/null; then
     do_ "$(t "HyprNote n'est plus l'éditeur par défaut des fichiers texte" "HyprNote is no longer the default text editor")" \
         hyprdesk_hyprnote_defaults_remove "$CFG/mimeapps.list" || true
 fi
+if ((!KINESIS)); then
 # Copies root de la compilation (/usr/local/bin : écran de connexion,
 # gestes root), rendues inutiles une fois l'écran de connexion rétabli.
 rm_system /usr/local/bin/hyprdesk "$(t "copie root de hyprdesk" "root copy of hyprdesk")"
@@ -579,10 +691,21 @@ if [[ -f "$XDPH_CONF" ]] && grep -qxF "$XDPH_MARK" "$XDPH_CONF"; then
     fi
 fi
 rm_path "$DATA/hyprdesk/hyprdesk-share-picker"
+fi # sans Kinesis
 [[ "$DRY" == 1 ]] || { command -v fc-cache >/dev/null 2>&1 && fc-cache -f >/dev/null 2>&1; } || true
+# Sources, état et cache servent aux deux bureaux : gardés tant que l'autre est là.
 if [[ "$PURGE" == 1 ]]; then
-    rm_path "$HYPR_DIR/hyprdesk.lua" "$HYPR_DIR/hyprdesk.meta.lua" "$HYPR_DIR/hyprdesk" \
-        "$DATA/hyprdesk" "$STATE" "$CACHE"
+    if ((KINESIS)); then
+        rm_path "$CFG/kinesis" "$DATA/kinesis_desktop"
+    else
+        rm_path "$HYPR_DIR/hyprdesk.lua" "$HYPR_DIR/hyprdesk.meta.lua" "$HYPR_DIR/hyprdesk"
+    fi
+    ((AUTRE)) || rm_path "$DATA/hyprdesk" "$STATE" "$CACHE"
+elif ((KINESIS)); then
+    ((AUTRE)) || rm_path "$CACHE"
+    hd_note "$(t "gardés pour une réinstallation :" "kept for a reinstall:") ~/.config/kinesis"
+elif ((AUTRE)); then
+    hd_note "$(t "gardés pour une réinstallation :" "kept for a reinstall:") ~/.config/hypr/hyprdesk.lua, ~/.config/hypr/hyprdesk/"
 else
     rm_path "$CACHE"
     hd_note "$(t "gardés pour une réinstallation :" "kept for a reinstall:") ~/.config/hypr/hyprdesk.lua, ~/.config/hypr/hyprdesk/, ${DATA/#$HOME/\~}/hyprdesk"
@@ -590,11 +713,11 @@ fi
 
 # -- Bilan ---------------------------------------------------------------------------------
 hd_section "📝" "Ce qu'il reste à faire" "What is left to do"
-if [[ "$PKG_KEPT" == 1 ]] || pkg_owned /usr/bin/hyprdesk; then
+if ((!KINESIS)) && { [[ "$PKG_KEPT" == 1 ]] || pkg_owned /usr/bin/hyprdesk; }; then
     TODO+=("$(t "le paquet hyprdesk reste installé (binaires de /usr/bin, session « hyprdesk ») : $(pkg_remove_cmd) le retire" "the hyprdesk package stays installed (binaries in /usr/bin, “hyprdesk” session): $(pkg_remove_cmd) removes it")")
 fi
-[[ "$MODE" == hyprland ]] && TODO+=("$(t "dans Hyprland : votre session continue sans hyprdesk dès la prochaine connexion (ou hyprctl reload)" "inside Hyprland: your session goes on without hyprdesk from the next login (or hyprctl reload)")")
-[[ "$RESTORE" == 1 ]] || TODO+=("$(t "restent à vous, chargés par hyprland.lua : inputs.lua, monitors.lua, binds.lua, autostart.lua (--restore : tout comme avant)" "yours to keep, loaded by hyprland.lua: inputs.lua, monitors.lua, binds.lua, autostart.lua (--restore: everything as before)")")
+((!KINESIS)) && [[ "$MODE" == hyprland ]] && TODO+=("$(t "dans Hyprland : votre session continue sans hyprdesk dès la prochaine connexion (ou hyprctl reload)" "inside Hyprland: your session goes on without hyprdesk from the next login (or hyprctl reload)")")
+((KINESIS)) || [[ "$RESTORE" == 1 ]] || TODO+=("$(t "restent à vous, chargés par hyprland.lua : inputs.lua, monitors.lua, binds.lua, autostart.lua (--restore : tout comme avant)" "yours to keep, loaded by hyprland.lua: inputs.lua, monitors.lua, binds.lua, autostart.lua (--restore: everything as before)")")
 i=1
 for item in "${TODO[@]}"; do
     printf '  %s%d.%s %s\n' "$C_ACCENT$C_BOLD" "$i" "$C_RESET" "$item"
@@ -605,7 +728,7 @@ if [[ "$DRY" == 1 ]]; then
     hd_panel "$C_CYAN" "$C_CYAN$C_BOLD$I_INFO $(t "essai à blanc : rien n'a été modifié" "dry run: nothing was changed")$C_RESET" \
         "$(t "relancez sans --dry-run pour désinstaller" "run again without --dry-run to uninstall")"
 else
-    hd_panel "$C_GREEN" "$C_GREEN$C_BOLD$I_OK $(t "hyprdesk est désinstallé" "hyprdesk is uninstalled")$C_RESET" \
+    hd_panel "$C_GREEN" "$C_GREEN$C_BOLD$I_OK $(t "$BUREAU est désinstallé" "$BUREAU is uninstalled")$C_RESET" \
         "$(t "pour revenir : ./scripts/install.sh" "to come back: ./scripts/install.sh")"
 fi
 echo

@@ -2190,10 +2190,13 @@ impl Settings {
             }
             let _ = writeln!(o, "hd.icon({{ {} }})", f.join(", "));
         }
+        #[cfg(test)]
+        crate::config::valeurs::verifier_aller_retour(&o);
         o
     }
 
-    /// Écriture atomique (fichier temporaire + renommage) : la surveillance de
+    /// Dans `kinesis.db` chez kinesis_desktop, sinon dans `settings.lua` :
+    /// écriture atomique (fichier temporaire + renommage) : la surveillance de
     /// la config ne voit jamais un fichier à moitié écrit.
     /// Enregistrement simple ; l'écran Réglages passe par `save_versioned`.
     #[cfg_attr(not(test), allow(dead_code))]

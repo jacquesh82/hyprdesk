@@ -35,6 +35,10 @@ fn put(path: &Path, content: Option<&str>) -> std::io::Result<()> {
 /// revient en arrière si une erreur de config nouvelle apparaît. Renvoie le
 /// nombre de fichiers changés.
 pub fn write_checked(changes: &[Change]) -> Result<usize, String> {
+    let (en_base, changes): (Vec<&Change>, Vec<&Change>) = changes
+        .iter()
+        .partition(|c| crate::declarations::en_base(c));
+    let ranges = crate::declarations::ecrire(&en_base)?;
     let olds: Vec<Option<String>> = changes
         .iter()
         .map(|c| std::fs::read_to_string(&c.path).ok())
@@ -43,7 +47,7 @@ pub fn write_checked(changes: &[Change]) -> Result<usize, String> {
         .filter(|&i| olds[i].as_deref() != changes[i].content.as_deref())
         .collect();
     if todo.is_empty() {
-        return Ok(0);
+        return Ok(ranges);
     }
     let session = in_session();
     let before: BTreeSet<String> = if session {
@@ -66,7 +70,7 @@ pub fn write_checked(changes: &[Change]) -> Result<usize, String> {
         written.push(i);
     }
     if !session {
-        return Ok(todo.len());
+        return Ok(ranges + todo.len());
     }
     crate::compositeur::hyprctl::recharger_et_attendre();
     let fresh: Vec<String> = crate::hyprcheck::config_errors()
@@ -83,7 +87,7 @@ pub fn write_checked(changes: &[Change]) -> Result<usize, String> {
             e = fresh.join(" ; ")
         ));
     }
-    Ok(todo.len())
+    Ok(ranges + todo.len())
 }
 
 /// Source de hyprland.lua avec `require("<module>")` dans le bloc des

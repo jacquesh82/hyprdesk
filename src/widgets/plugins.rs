@@ -142,7 +142,7 @@ pub fn all(dirs: &[PathBuf]) -> Vec<(String, Source)> {
 
 /// Dossiers de plugins, du plus prioritaire au moins prioritaire.
 pub fn dirs(config_dir: &Path) -> Vec<PathBuf> {
-    let mut out = vec![config_dir.join("hyprdesk").join("widgets")];
+    let mut out = vec![crate::config::dossier_annexe(config_dir).join("widgets")];
     let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
     out.push(
         std::env::var_os("XDG_DATA_HOME")

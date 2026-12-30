@@ -1211,7 +1211,7 @@ fn lasso_finds_covered_items() {
     assert_eq!(lasso_hits(list, 3, width, area), vec![2]);
 }
 
-/// `hyprdesk-scout drop`, lancé par le bureau (MLG-515), avec les arguments
+/// `kinesis-scout drop`, lancé par le bureau (MLG-515), avec les arguments
 /// que construit `hyprdesk_files::bridge::drop_args`.
 #[test]
 fn drop_command_from_the_desktop() {

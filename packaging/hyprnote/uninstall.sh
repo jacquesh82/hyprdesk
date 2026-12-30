@@ -12,9 +12,11 @@ while (($#)); do
     esac
 done
 id=io.github.jacquesh82.HyprNote
-if [[ -L "$bin_dir/hyprnote" && $(readlink -- "$bin_dir/hyprnote") == hyprdesk-note ]]; then
+if [[ -L "$bin_dir/hyprnote" && $(readlink -- "$bin_dir/hyprnote") =~ ^(kinesis-note|hyprdesk-note)$ ]]; then
     rm -f -- "$bin_dir/hyprnote"
 fi
-rm -f -- "$bin_dir/hyprdesk-note" "$data_dir/applications/$id.desktop" \
+# hyprdesk-note : le programme jusqu'à la 0.5.2, un lien depuis.
+rm -rf -- "$data_dir/licenses/hyprdesk-note"
+rm -f -- "$bin_dir/kinesis-note" "$bin_dir/hyprdesk-note" "$data_dir/applications/$id.desktop" \
     "$data_dir/icons/hicolor/scalable/apps/$id.svg" \
-    "$data_dir/licenses/hyprdesk-note/OFL-Mindlog.txt"
+    "$data_dir/licenses/kinesis-note/OFL-Mindlog.txt"

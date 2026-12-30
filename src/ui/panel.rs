@@ -96,6 +96,8 @@ pub(in crate::ui) fn beside_slider<'a, M: 'a>(
 /// Messages du tiroir : ceux de la coquille, et ceux des paquets (enveloppés).
 #[derive(Debug, Clone)]
 pub enum PanelMsg {
+    /// L'en-tête de la fenêtre des Réglages est pris : elle suit la souris.
+    Deplacer,
     /// Affiche le paquet d'identifiant donné.
     Tab(Tab),
     /// Affiche un onglet du paquet (paquet, onglet) ; retenu pour la suite.
@@ -601,6 +603,13 @@ impl App {
     /// Affiche un paquet dans le tiroir ouvert ; c'est désormais le dernier
     /// consulté, celui de la réouverture (HIG PAT-09).
     fn panel_show(&mut self, tab: Tab) -> Task<Msg> {
+        // Une page sans objet chez ce compositeur : le Bureau, comme pour une
+        // page inconnue.
+        let tab = if plugins::present(tab) {
+            tab
+        } else {
+            plugins::desktop::INFO.id
+        };
         self.adv_arrive(tab);
         let Some(panel) = self.panel.as_mut() else {
             return Task::none();
@@ -652,6 +661,7 @@ impl App {
             .is_some_and(|p| !p.search.trim().is_empty());
         ids.iter()
             .filter_map(|id| plugins::BUILTIN.iter().find(|i| i.id == *id))
+            .filter(|i| plugins::present(i.id))
             .filter(|i| self.setting_visible(i.id) || (searching && self.cfg.plugin_on(i.id)))
             .filter(|i| !searching || found.iter().any(|e| e.page == i.id))
             .collect()
@@ -661,7 +671,7 @@ impl App {
     /// configuration avancée suffisante. Le tiroir et le lanceur (`:r`) ont
     /// la même liste (HIG PAT-13).
     pub(in crate::ui) fn setting_visible(&self, id: &str) -> bool {
-        self.cfg.plugin_on(id) && self.adv_page_visible(id)
+        plugins::present(id) && self.cfg.plugin_on(id) && self.adv_page_visible(id)
     }
 
     /// Ouvre le tiroir des réglages sur l'écran principal, dans sa propre
@@ -1140,6 +1150,8 @@ impl App {
                 self.slider_close();
                 Task::none()
             }
+            // La fenêtre le traite avant (`reglages.rs`) ; un tiroir ne bouge pas.
+            PanelMsg::Deplacer => Task::none(),
             PanelMsg::SearchClear => {
                 if let Some(p) = self.panel.as_mut() {
                     p.search.clear();
@@ -1917,11 +1929,18 @@ impl App {
                     border: Border::default().rounded(5),
                     ..Default::default()
                 }),
-                text("Modifications enregistrées automatiquement")
-                    .font(self.font)
-                    .size(crate::ui::tokens::ts(12.0))
-                    .color(dim),
-                Space::new().width(Length::Fill),
+                match &self.refus {
+                    Some(e) => text(e.clone()).color(crate::ui::tone::warning()),
+                    None => {
+                        text(crate::i18n::tr(
+                            "Modifications enregistrées automatiquement",
+                        ))
+                        .color(dim)
+                    }
+                }
+                .font(self.font)
+                .size(crate::ui::tokens::ts(12.0))
+                .width(Length::Fill),
                 if volet {
                     self.defaults_button(p)
                 } else {
@@ -1952,6 +1971,30 @@ impl App {
         ]
         .spacing(18)
         .width(Length::Fill);
+        // Dans sa fenêtre, l'en-tête va jusqu'aux bords et se prend à la
+        // souris, comme une barre de titre ; ses boutons et ses champs gardent
+        // leurs clics.
+        let header: Element<'_, Msg> = if self.fenetre {
+            let poignee =
+                container(Space::new().width(44).height(4)).style(move |_| container::Style {
+                    background: Some(Color { a: 0.28, ..fg }.into()),
+                    border: Border::default().rounded(2),
+                    ..Default::default()
+                });
+            mouse_area(
+                container(
+                    column![container(poignee).center_x(Length::Fill).height(16), header]
+                        .width(Length::Fill),
+                )
+                .padding(iced::Padding::from([0, 24]).top(8)),
+            )
+            .on_press(Msg::Panel(PanelMsg::Deplacer))
+            .interaction(iced::mouse::Interaction::Grab)
+            .into()
+        } else {
+            header
+        };
+        let cote = if self.fenetre { 24.0 } else { 0.0 };
         let card = container(
             column![
                 header,
@@ -1968,11 +2011,16 @@ impl App {
                     row![super::focus::group(PANEL_GROUPS[1], detail)]
                 }
                 .spacing(24)
+                .padding(iced::Padding::from([0.0, cote]))
                 .height(Length::Fill)
             ]
             .spacing(22),
         )
-        .padding(24)
+        .padding(if self.fenetre {
+            iced::Padding::ZERO.bottom(24)
+        } else {
+            iced::Padding::from(24)
+        })
         .width(self.panel_width() - 2.0 * DRAWER_GAP)
         .height(Length::Fill);
         if self.fenetre {

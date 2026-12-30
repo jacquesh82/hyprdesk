@@ -29,7 +29,7 @@ source scripts/deps.sh
 BUREAU="${HYPRDESK_BINARIES[*]} hyprdesk-helper $HYPRDESK_REGLAGES"
 
 # Dans le conteneur : <gestionnaire> <programmes attendus> <fichiers…>, et APPS,
-# les commandes de packaging/applications.tsv.
+# les commandes et les programmes de packaging/applications.tsv.
 read -r -d '' DEDANS <<'FIN' || true
 set -u
 pm="$1" attendus="$2"; shift 2
@@ -92,6 +92,13 @@ if [ -d "$k" ]; then
         [ -x "$f" ] || ko "$f, nommé par la session ou le portail, absent"
     done
     [ "$(readlink -f /usr/bin/kinesis)" = "$k/kinesis" ] || ko "commande kinesis absente"
+    # Les Réglages, sous leur nom et au menu.
+    [ "$(readlink -f /usr/bin/kinesis-settings)" = "$k/hyprdesk" ] || ko "commande kinesis-settings absente"
+    v="$(kinesis-settings --version 2>&1 </dev/null | head -1)"
+    case "$v" in "kinesis-settings "[0-9]*) ;; *) ko "kinesis-settings --version : $v" ;; esac
+    for f in applications/kinesis-settings.desktop icons/hicolor/scalable/apps/kinesis-settings.svg; do
+        [ -f "/usr/share/$f" ] || ko "/usr/share/$f absent"
+    done
     # La session n'emploie que des options que ce Kinesis connaît.
     "$k/kinesis" --help > /tmp/aide 2>&1
     for o in $(sed -n 's/^exec "$dossier\/kinesis"//p' "$k/session" | grep -oE -e '--[a-z-]+'); do
@@ -141,7 +148,7 @@ essai() {
     shift 4
     for p in "$@"; do f="$(paquet "$p" "$pm")" || { ECHECS+=("$d : $p"); return 0; }; fichiers+=("/p/$f"); done
     echo "  $titre"
-    timeout 900 docker run --rm -e APPS="${HYPRDESK_APPS[*]}" -v "$PAQUETS:/p:ro" "$d" \
+    timeout 900 docker run --rm -e APPS="$(hyprdesk_apps_rows | cut -f1,2 | tr '\t\n' '  ')" -v "$PAQUETS:/p:ro" "$d" \
         bash -c "$DEDANS" essai "$pm" "$attendus" "${fichiers[@]}" || ECHECS+=("$d : $titre")
 }
 
@@ -171,10 +178,10 @@ for d in "${DISTRIBUTIONS[@]}"; do
         essai "$d" "$pm" "$nom à côté de hyprdesk" "$BUREAU kinesis_desktop" hyprdesk "$nom"
     fi
     [[ "${BUREAUX:-0}" == 0 ]] || continue
-    while IFS=$'\t' read -r nom binaire _; do
-        essai "$d" "$pm" "$nom seul" "$nom $binaire" "$nom"
+    while IFS=$'\t' read -r nom binaire _ _ _ ancien; do
+        essai "$d" "$pm" "$nom seul" "$nom $binaire $ancien" "$nom"
         TOUT+=("$nom")
-        PROGRAMMES+=" $nom $binaire"
+        PROGRAMMES+=" $nom $binaire $ancien"
     done < <(grep -v '^#' packaging/applications.tsv)
     # Avant la version de séparation, les applications refusent hyprdesk.
     if hyprdesk_version_ge "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" \

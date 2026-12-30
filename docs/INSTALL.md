@@ -48,7 +48,9 @@ The same code makes two desktops, each with its compositor and its package:
 | --- | --- | --- |
 | Compositor | Hyprland, from the distribution | Kinesis, in the package |
 | Session | “hyprdesk” | “kinesis_desktop” |
-| Programs | `/usr/bin` | `/usr/lib/kinesis_desktop`, `kinesis_desktop` and `kinesis` commands |
+| Desktop settings | `~/.config/hypr/hyprdesk/settings.lua` | `~/.config/kinesis/kinesis.db` |
+| Screens, keyboard, shortcuts, rules | Lua files next to `hyprland.lua` | `~/.config/kinesis/kinesis.db` |
+| Programs | `/usr/bin` | `/usr/lib/kinesis_desktop`, `kinesis_desktop`, `kinesis-settings` and `kinesis` commands |
 | Screen sharing | `xdg-desktop-portal-hyprland` | `xdg-desktop-portal-wlr` |
 | X11 applications | through Hyprland's package | `xwayland`, recommended |
 | Night light | `hyprsunset` | not yet |
@@ -57,11 +59,19 @@ They share no file: both install side by side, and the login screen offers both
 sessions. On Debian and Ubuntu, where a package name cannot hold a `_`, the
 second one is `kinesis-desktop`.
 
-`kinesis_desktop` is not in the releases yet. It is built from this repository
-and from [Kinesis](https://github.com/lelabnet-creator/mindlog.kinesis)'s:
+The installer asks which one to install (`--compositor kinesis|hyprland`),
+Kinesis first. `scripts/update.sh` and `scripts/uninstall.sh` take the same
+option, for a computer that has both. `kinesis_desktop` joins the releases with
+0.6.0. Until then, `scripts/install_nightly_build.sh` builds the desktop and
+[Kinesis](https://github.com/lelabnet-creator/mindlog.kinesis), at the commit
+written in [`scripts/versions.sh`](../scripts/versions.sh), and installs the
+same files as the package; their list, `/usr/lib/kinesis_desktop/fichiers`, is
+what the uninstaller removes. Allow 8 GiB of free space and two long builds.
+
+To make the packages yourself:
 
 ```bash
-git clone https://github.com/lelabnet-creator/mindlog.kinesis ../mindlog.kinesis
+bash scripts/kinesis.sh sources ../mindlog.kinesis
 scripts/package.sh --conteneur --bureaux --kinesis ../mindlog.kinesis
 ```
 
@@ -98,11 +108,11 @@ Arch, `makepkg -si` in [`packaging/hyprfiles/`](../packaging/hyprfiles/) or
 
 HyprFiles, HyprTerm, HyprPerf, HyprNote, HyprCalc and
 HyprIndex (the file index daemon, `crates/hyprdesk-index`) each have their own
-repository ([hyprfiles](https://github.com/jacquesh82/hyprfiles),
-[hyprterm](https://github.com/jacquesh82/hyprterm),
-[hyprperf](https://github.com/jacquesh82/hyprperf),
-[hyprnote](https://github.com/jacquesh82/hyprnote),
-[hyprcalc](https://github.com/jacquesh82/hyprcalc),
+repository ([kinesis-scout](https://github.com/jacquesh82/kinesis-scout),
+[kinesis-term](https://github.com/jacquesh82/kinesis-term),
+[kinesis-perfmon](https://github.com/jacquesh82/kinesis-perfmon),
+[kinesis-note](https://github.com/jacquesh82/kinesis-note),
+[kinesis-calc](https://github.com/jacquesh82/kinesis-calc),
 [hyprindex](https://github.com/jacquesh82/hyprindex)), with their
 packaging and CI. This repository stays the source of truth: every
 push to `main` touching them is synced by `scripts/miroir.sh`

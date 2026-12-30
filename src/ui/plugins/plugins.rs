@@ -16,7 +16,7 @@ use iced::{Alignment, Border, Color, Element, Length, Task};
 use super::super::etats::Etat;
 use super::super::panel::PanelMsg;
 use super::super::{App, Msg as UiMsg, color};
-use super::{BUILTIN, GROUPS, PluginInfo, PluginMsg};
+use super::{GROUPS, PluginInfo, PluginMsg, presents};
 use crate::config::{CORE_PLUGINS, WidgetSource};
 
 pub const INFO: PluginInfo = PluginInfo {
@@ -143,7 +143,7 @@ impl App {
             for info in g
                 .ids
                 .iter()
-                .filter_map(|id| BUILTIN.iter().find(|i| i.id == *id))
+                .filter_map(|id| presents().find(|i| i.id == *id))
             {
                 let core = CORE_PLUGINS.contains(&info.id);
                 let on = self.cfg.plugin_on(info.id);
@@ -211,7 +211,7 @@ impl App {
         let mut integres: Vec<Element<'_, UiMsg>> = Vec::new();
         let mut livres: Vec<Element<'_, UiMsg>> = Vec::new();
         let mut tiers: Vec<Element<'_, UiMsg>> = Vec::new();
-        for t in &self.cfg.catalog {
+        for t in crate::widgets::offerts(&self.cfg.catalog) {
             let active = self.cfg.widgets.iter().any(|w| w.type_id == t.id);
             let (origin, path, bucket) = match &t.source {
                 WidgetSource::Builtin => (Etat::Integre.libelle(), None, &mut integres),
@@ -481,13 +481,13 @@ impl App {
         };
         let tabs = row![
             tab_button(
-                crate::tr!("Paquets intégrés ({n})", n = BUILTIN.len()),
+                crate::tr!("Paquets intégrés ({n})", n = presents().count()),
                 Tab::Packages
             ),
             tab_button(
                 crate::tr!(
                     "Plugins de widget de barre ({n})",
-                    n = self.cfg.catalog.len()
+                    n = crate::widgets::offerts(&self.cfg.catalog).count()
                 ),
                 Tab::Widgets
             ),

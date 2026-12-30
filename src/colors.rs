@@ -264,11 +264,8 @@ pub fn import(config_path: &std::path::Path, file: &str) -> Result<String, Strin
             ));
         }
     }
-    let dir = config_path
-        .parent()
-        .unwrap_or(std::path::Path::new("."))
-        .join("hyprdesk")
-        .join("calibration");
+    let dir = config_path.parent().unwrap_or(std::path::Path::new("."));
+    let dir = crate::config::dossier_annexe(dir).join("calibration");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let dest = dir.join(src.file_name().unwrap_or_default());
     if dest != src {

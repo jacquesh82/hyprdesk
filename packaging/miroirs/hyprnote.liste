@@ -1,8 +1,8 @@
 # Miroir public de HyprNote (scripts/miroir.sh) : ce qui part de hyprdesk
-# vers github.com/jacquesh82/hyprnote, aux mêmes chemins. Clés : voir
+# vers github.com/jacquesh82/kinesis-note, aux mêmes chemins. Clés : voir
 # hyprterm.liste. Pas d'installeur en une ligne : packaging/hyprnote/install.sh
 # après cargo build (README du modèle).
-depot   jacquesh82/hyprnote
+depot   jacquesh82/kinesis-note
 paquet  hyprdesk-note
 membre  crates/hyprdesk-note
 membre  crates/hyprdesk-compositeur

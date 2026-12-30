@@ -238,7 +238,7 @@ impl App {
         };
 
         let mut col = column![
-            text("Programmes lancés à chaque ouverture de session Hyprland. Une modification vaut pour la prochaine connexion ; « Lancer » l'essaie tout de suite.")
+            text("Programmes lancés à chaque ouverture de session. Une modification vaut pour la prochaine connexion ; « Lancer » l'essaie tout de suite.")
                 .font(self.font)
                 .size(crate::ui::tokens::ts(12.0))
                 .color(dim)
@@ -314,6 +314,10 @@ impl App {
         }
 
         // -- hyprland.lua --------------------------------------------------------
+        // Relu et corrigé seulement là où l'on sait lire cette configuration.
+        if !crate::compositeur::actuel().menage() {
+            return col.into();
+        }
         col = col.push(self.section("Dans hyprland.lua"));
         if !s.has_hyprland {
             col = col.push(

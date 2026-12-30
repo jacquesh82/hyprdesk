@@ -2,7 +2,7 @@
 //!
 //! Sans iced ni tokio : la barre, les widgets et le Panorama de hyprdesk
 //! lisent les mêmes fonctions que la fenêtre HyprPerf (binaire
-//! `hyprdesk-perfmon`, fonction `ui`). Tout est bloquant : à appeler hors du
+//! `kinesis-perfmon`, fonction `ui`). Tout est bloquant : à appeler hors du
 //! fil de l'interface (`spawn_blocking`).
 //!
 //! - [`systeme`] : processeur, mémoire, disques, réseau, pression (PSI) ;
@@ -31,7 +31,7 @@ pub mod regles;
 pub mod systeme;
 
 /// Nom du binaire (lancé par hyprdesk depuis la barre, le bureau, le Panorama).
-pub const BINAIRE: &str = "hyprdesk-perfmon";
+pub const BINAIRE: &str = "kinesis-perfmon";
 
 /// Identifiant d'application Wayland (classe de la fenêtre dans Hyprland).
 pub const APP_ID: &str = "io.github.jacquesh82.HyprPerf";

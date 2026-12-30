@@ -33,6 +33,8 @@ use std::sync::{Mutex, OnceLock};
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, TimeZone};
 use serde::{Deserialize, Serialize};
 
+use crate::config::depot;
+
 /// Fichiers suivis, relatifs au dossier de `hyprdesk.lua` (en plus de
 /// `hyprdesk.lua` lui-même et de tout `*.lua` de premier niveau généré par
 /// hyprdesk). Ceux qui n'existent pas sont simplement absents de l'instantané.
@@ -229,6 +231,9 @@ fn config_dir(config_path: &Path) -> &Path {
 
 /// Fichier généré par hyprdesk (d'après son en-tête).
 fn generated(p: &Path) -> bool {
+    if depot::dans_la_base(p) {
+        return depot::lire(p).is_ok_and(|s| GENERATED.iter().any(|g| s.starts_with(g)));
+    }
     let mut head = [0u8; 64];
     let Ok(mut f) = std::fs::File::open(p) else {
         return false;
@@ -289,7 +294,17 @@ pub fn tracked(config_path: &Path) -> Vec<String> {
             set.insert(name.to_string());
         }
     }
-    set.into_iter().filter(|r| dir.join(r).is_file()).collect()
+    set.into_iter()
+        .filter(|r| depot::existe(&dir.join(r)))
+        .collect()
+}
+
+/// Le contenu d'un fichier suivi, sur le disque ou dans `kinesis.db`.
+fn lire(p: &Path) -> Option<Vec<u8>> {
+    if depot::dans_la_base(p) {
+        return depot::lire(p).ok().map(String::into_bytes);
+    }
+    std::fs::read(p).ok()
 }
 
 /// Fichiers suivis et leur contenu.
@@ -298,7 +313,7 @@ fn current(config_path: &Path) -> Vec<(FileEntry, Vec<u8>)> {
     tracked(config_path)
         .into_iter()
         .filter_map(|rel| {
-            let bytes = std::fs::read(dir.join(&rel)).ok()?;
+            let bytes = lire(&dir.join(&rel))?;
             Some((
                 FileEntry {
                     hash: fingerprint(&bytes),
@@ -754,7 +769,7 @@ impl Store {
         let keep: BTreeSet<&str> = snap.files.iter().map(|e| e.file.as_str()).collect();
         let mut plan = Plan::default();
         for e in snap.files.iter().filter(|e| safe_rel(&e.file)) {
-            let now = std::fs::read(dir.join(&e.file)).ok();
+            let now = lire(&dir.join(&e.file));
             if now.as_deref().map(fingerprint).as_deref() != Some(e.hash.as_str()) {
                 plan.restore.push(e.file.clone());
             }
@@ -773,11 +788,16 @@ impl Store {
         let plan = self.plan(config_path, snap);
         for rel in &plan.restore {
             let bytes = std::fs::read(snap.dir.join(rel))?;
-            atomic_write(&dir.join(rel), &bytes)?;
+            let p = dir.join(rel);
+            if depot::ecrire(&p, &bytes, crate::i18n::tr("Retour arrière"))? {
+                self.record(rel, lire(&p).as_deref());
+                continue;
+            }
+            atomic_write(&p, &bytes)?;
             self.record(rel, Some(&bytes));
         }
         for rel in &plan.remove {
-            std::fs::remove_file(dir.join(rel))?;
+            depot::supprimer(&dir.join(rel), crate::i18n::tr("Retour arrière"))?;
             self.record(rel, None);
         }
         Ok(plan)
@@ -988,6 +1008,14 @@ fn log(r: io::Result<Option<Snapshot>>) {
     }
 }
 
+/// Pourquoi `path` va être écrit, tel que le dira l'historique de Kinesis.
+pub fn motif(path: &Path) -> String {
+    let rel = config().and_then(|cfg| path.strip_prefix(config_dir(cfg)).ok());
+    reason_label(implicit_reason(
+        rel.and_then(Path::to_str).unwrap_or_default(),
+    ))
+}
+
 /// Avant une écriture implicite (`storage::write`) : instantané si `path`
 /// est un fichier suivi.
 pub fn before_write(path: &Path) {
@@ -1016,7 +1044,7 @@ pub fn note(path: &Path) {
     }) else {
         return;
     };
-    Store::user().record(&rel, std::fs::read(path).ok().as_deref());
+    Store::user().record(&rel, lire(path).as_deref());
 }
 
 /// `fs::write` d'un fichier suivi : instantané avant, retenue après.

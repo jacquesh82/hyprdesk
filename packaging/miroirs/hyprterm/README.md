@@ -24,8 +24,8 @@ font) and its `SUPER + Return` shortcut opens it.
 
 ## Windows 11 x64
 
-Download [hyprterm-windows-x64.exe](https://github.com/jacquesh82/hyprterm/releases/latest/download/hyprterm-windows-x64.exe) from the
-[latest release](https://github.com/jacquesh82/hyprterm/releases/latest) and open it. HyprTerm starts Windows PowerShell by default and supports tabs, split panes and scrollback.
+Download [hyprterm-windows-x64.exe](https://github.com/jacquesh82/kinesis-term/releases/latest/download/hyprterm-windows-x64.exe) from the
+[latest release](https://github.com/jacquesh82/kinesis-term/releases/latest) and open it. HyprTerm starts Windows PowerShell by default and supports tabs, split panes and scrollback.
 
 ```powershell
 .\hyprterm-windows-x64.exe -d "$env:USERPROFILE\Documents"
@@ -58,7 +58,7 @@ HyprTerm follows the freedesktop.org conventions, like the desktop around it:
 ## Install on Linux
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/jacquesh82/hyprterm/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/jacquesh82/kinesis-term/main/install.sh | bash
 ```
 
 It installs the latest release under `~/.local` (or builds from source when
@@ -126,7 +126,7 @@ computes the SHA-256 checksum of the signed file before publishing it.
 <details>
 <summary>SignPath setup for maintainers</summary>
 
-- In SignPath, configure the GitHub origin for `jacquesh82/hyprterm`, workflow
+- In SignPath, configure the GitHub origin for `jacquesh82/kinesis-term`, workflow
   `.github/workflows/ci.yml`, with origin verification and manual release
   approval. Use the [artifact configuration](.github/signpath/artifact-configuration.xml)
   as the project's default. It checks the executable name, product name and

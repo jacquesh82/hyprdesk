@@ -27,6 +27,71 @@
 
 PLAN_FORMAT=1
 
+# Kinesis : son commit, sa première release, ses fichiers.
+# shellcheck source=versions.sh disable=SC1091
+source "$(dirname "${BASH_SOURCE[0]}")/versions.sh"
+# shellcheck source=kinesis.sh disable=SC1091
+source "$(dirname "${BASH_SOURCE[0]}")/kinesis.sh"
+
+# -- Compositeur --------------------------------------------------------------------
+# kinesis (défaut) : le paquet kinesis_desktop, qui apporte Kinesis et le
+# bureau ; hyprland : le paquet hyprdesk, sur un Hyprland 0.57 ou plus déjà
+# installé. Les deux s'installent côte à côte, chacun sa session.
+
+# plan_compositeur_resolve : COMPOSITEUR et COMPOSITEUR_FROM.
+#   explicit   --compositor
+#   session    la session Kinesis en cours
+#   installed  celui du bureau déjà là : une mise à jour n'en change jamais
+#   default    kinesis
+#   repli      hyprland, cette release n'ayant pas encore le paquet de Kinesis
+plan_compositeur_resolve() {
+    local r="${HYPRDESK_RACINE:-}" sur_hyprland=0 sur_kinesis=0
+    if [[ -n "${COMPOSITEUR:-}" ]]; then
+        COMPOSITEUR_FROM="${COMPOSITEUR_FROM:-explicit}"
+    else
+        # Pas par le PATH : dans sa session, celui de Kinesis passe devant.
+        [[ -x "$HOME/.local/bin/hyprdesk" || -x "$r/usr/bin/hyprdesk" ]] && sur_hyprland=1
+        [[ -x "$r$KINESIS_DOSSIER/kinesis" ]] && sur_kinesis=1
+        if hyprdesk_session_kinesis; then
+            COMPOSITEUR=kinesis COMPOSITEUR_FROM=session
+        elif [[ "$sur_hyprland" == 1 && ( "$sur_kinesis" == 0 || -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ) ]]; then
+            COMPOSITEUR=hyprland COMPOSITEUR_FROM=installed
+        elif [[ "$sur_kinesis" == 1 ]]; then
+            COMPOSITEUR=kinesis COMPOSITEUR_FROM=installed
+        elif plan_kinesis_possible; then
+            COMPOSITEUR=kinesis COMPOSITEUR_FROM=default
+        else
+            COMPOSITEUR=hyprland COMPOSITEUR_FROM=repli
+        fi
+    fi
+    export HYPRDESK_COMPOSITEUR="$COMPOSITEUR"
+}
+
+# Compilé, ou dans la release de ce dépôt.
+plan_kinesis_possible() {
+    [[ "${FROM_SOURCE:-0}" == 1 ]] || kinesis_publie "$(plan_version)"
+}
+plan_version() { sed -n 's/^version = "\(.*\)"/\1/p' "${HYPRDESK_ROOT:-.}/Cargo.toml" | head -1; }
+
+plan_compositeur_label() {
+    case "$1" in
+        kinesis) echo "Kinesis" ;;
+        hyprland) echo "Hyprland" ;;
+    esac
+}
+# Hyprland demandé, et ce qui est là.
+plan_hyprland_detail() {
+    local v min="${HYPRDESK_HYPRLAND_MIN:-0.57}"
+    v="$(hyprdesk_hyprland_installed || true)"
+    if [[ -z "$v" ]]; then
+        hyprdesk_t "Hyprland $min ou plus requis : absent, à installer d'abord" "Hyprland $min or newer required: missing, install it first"
+    elif ! hyprdesk_version_ge "$v" "$min"; then
+        hyprdesk_t "Hyprland $min ou plus requis : $v installé, à mettre à jour d'abord" "Hyprland $min or newer required: $v installed, update it first"
+    else
+        hyprdesk_t "le bureau sur votre Hyprland $v ($min ou plus requis)" "the desktop on your Hyprland $v ($min or newer required)"
+    fi
+}
+
 # -- Mode d'installation ------------------------------------------------------------
 # full : bureau complet (écran de connexion hyprdesk par greetd, session
 # « hyprdesk » dans wayland-sessions) ; hyprland : dans la session Hyprland de
@@ -36,6 +101,10 @@ PLAN_FORMAT=1
 
 # Binaire hyprdesk déjà là (sondes : mode retenu, écran de connexion).
 plan_bin() {
+    if [[ "$(hyprdesk_compositeur)" == kinesis ]]; then
+        [[ ! -x "${HYPRDESK_RACINE:-}$KINESIS_DOSSIER/hyprdesk" ]] || echo "${HYPRDESK_RACINE:-}$KINESIS_DOSSIER/hyprdesk"
+        return 0
+    fi
     command -v hyprdesk 2>/dev/null || { [[ -x "$HOME/.local/bin/hyprdesk" ]] && echo "$HOME/.local/bin/hyprdesk"; } || true
 }
 
@@ -70,11 +139,18 @@ plan_mode_resolve() {
 plan_mode_label() {
     case "$1" in
         full) hyprdesk_t "Bureau complet" "Full desktop" ;;
-        hyprland) hyprdesk_t "Dans Hyprland" "Inside Hyprland" ;;
+        hyprland) if [[ "$(hyprdesk_compositeur)" == kinesis ]]; then hyprdesk_t "Dans Kinesis" "Inside Kinesis"
+                  else hyprdesk_t "Dans Hyprland" "Inside Hyprland"; fi ;;
     esac
 }
 plan_mode_detail() {
-    case "$1" in
+    local kinesis=""
+    [[ "$(hyprdesk_compositeur)" == kinesis ]] && kinesis=-kinesis
+    case "$1$kinesis" in
+        full-kinesis) hyprdesk_t "écran de connexion du bureau (greetd), qui ouvre la session « kinesis_desktop »" \
+                                 "the desktop's login screen (greetd), which opens the “kinesis_desktop” session" ;;
+        hyprland-kinesis) hyprdesk_t "votre gestionnaire de connexion reste ; la session « kinesis_desktop » y ouvre le bureau" \
+                                     "your login manager stays; its “kinesis_desktop” session opens the desktop" ;;
         full) hyprdesk_t "écran de connexion hyprdesk (greetd), session « hyprdesk », hyprdesk par défaut pour les services du bureau" \
                          "hyprdesk login screen (greetd), “hyprdesk” session, hyprdesk by default for desktop services" ;;
         hyprland) hyprdesk_t "votre session Hyprland et votre gestionnaire de connexion restent ; hyprdesk démarre depuis hyprland.lua" \
@@ -102,8 +178,8 @@ plan_probe() {
         PLAN_KB_CURRENT="${PLAN_KB_CURRENT//\[\[EMPTY\]\]/}"
     fi
     if [[ -z "$PLAN_KB_CURRENT" ]] && command -v localectl >/dev/null 2>&1; then
-        l="$(localectl status 2>/dev/null | sed -n 's/.*X11 Layout: *//p')"
-        v="$(localectl status 2>/dev/null | sed -n 's/.*X11 Variant: *//p')"
+        l="$(localectl status 2>/dev/null | sed -n 's/.*X11 Layout: *//p' || true)"
+        v="$(localectl status 2>/dev/null | sed -n 's/.*X11 Variant: *//p' || true)"
         [[ -n "$l" ]] && PLAN_KB_CURRENT="$l${v:+:$v}"
     fi
     PLAN_KB_CURRENT="${PLAN_KB_CURRENT:-us}"
@@ -192,6 +268,19 @@ plan_b() { [[ "${1:-0}" == 1 ]] && echo 1 || echo 0; }
 plan_choices() {
     [[ "${PLAN_PROBED:-0}" == 1 ]] || plan_probe
     local state detail v k l
+    # Compositeur.
+    case "${COMPOSITEUR_FROM:-}" in
+        session|installed) detail="$(hyprdesk_t "celui de votre bureau actuel ; l'autre s'installe à côté" "the one your desktop uses now; the other installs alongside")" ;;
+        *) detail="$(hyprdesk_t "ce qui affiche les fenêtres ; les deux peuvent être installés, chacun sa session" "what displays the windows; both can be installed, each with its session")" ;;
+    esac
+    plan_line choice compositor enum offered "$COMPOSITEUR" --compositor "$(hyprdesk_t "Compositeur" "Compositor")" "$detail"
+    state=offered detail="$(hyprdesk_t "installé avec le bureau, sans rien demander d'autre (recommandé)" "installed with the desktop, nothing else needed (recommended)")"
+    if ! plan_kinesis_possible; then
+        state=unavailable
+        detail="$(hyprdesk_t "pas encore dans la release $(plan_version) : ./scripts/install_nightly_build.sh le compile" "not in the $(plan_version) release yet: ./scripts/install_nightly_build.sh builds it")"
+    fi
+    plan_line option compositor kinesis "$state" "$(plan_compositeur_label kinesis)" "$detail"
+    plan_line option compositor hyprland offered "$(plan_compositeur_label hyprland)" "$(plan_hyprland_detail)"
     # Mode.
     plan_line choice mode enum offered "$MODE" --mode \
         "$(hyprdesk_t "Mode d'installation" "Install mode")" \
@@ -312,13 +401,14 @@ plan_choices() {
     plan_line choice lockkey bool "$state" "$(plan_b "$LOCK_KEY")" "|--no-lock-key" \
         "$(hyprdesk_t "SUPER + L verrouille avec hyprdesk" "SUPER + L locks with hyprdesk")" "$chez_kinesis"
     # Proposé seulement quand un autre agent est là ; sinon, rien à rendre.
-    [[ -n "$PLAN_POLKIT_OTHER" ]] && plan_line choice polkit bool offered "$(plan_b "$POLKIT_TAKE")" "|--keep-polkit-agent" \
+    [[ -n "$PLAN_POLKIT_OTHER" && "$compositeur" != kinesis ]] && plan_line choice polkit bool offered "$(plan_b "$POLKIT_TAKE")" "|--keep-polkit-agent" \
         "$(hyprdesk_t "Agent polkit de hyprdesk, à la place de $PLAN_POLKIT_OTHER" "hyprdesk polkit agent, instead of $PLAN_POLKIT_OTHER")" \
         "$(hyprdesk_t "un seul agent par session ; l'autre n'est plus lancé, la désinstallation le remet" "one agent per session; the other is no longer started, uninstalling puts it back")"
     v="$(plan_b "$REMOVE_HYPRPAPER")"
     [[ "$REMOVE_HYPRPAPER_SET" == 0 ]] && v="$PLAN_HAS_HYPRPAPER"
-    plan_line choice hyprpaper bool offered "$v" "--remove-hyprpaper|" \
-        "$(hyprdesk_t "Retirer hyprpaper (hyprdesk dessine le fond)" "Remove hyprpaper (hyprdesk draws the wallpaper)")" ""
+    [[ "$compositeur" == kinesis ]] && v=0
+    plan_line choice hyprpaper bool "$state" "$v" "--remove-hyprpaper|" \
+        "$(hyprdesk_t "Retirer hyprpaper (hyprdesk dessine le fond)" "Remove hyprpaper (hyprdesk draws the wallpaper)")" "$chez_kinesis"
 }
 
 # plan_args_for <type> <option> <valeur> : les options de install.sh pour une
@@ -397,6 +487,13 @@ fingerprint|👆|Empreinte digitale|Fingerprint"
 
 # plan_step_on <id> : vrai si l'étape a lieu avec les options lues.
 plan_step_on() {
+    # Avec Kinesis, tout est dans son dossier et sa session lance le bureau :
+    # police, programmes, helper, portail et démarrage viennent avec lui.
+    if [[ "$(hyprdesk_compositeur)" == kinesis ]]; then
+        case "$1" in
+            font|binary|helper|hyprbars|service|portal|polkit|autostart|lockkey|hyprpaper) return 1 ;;
+        esac
+    fi
     case "$1" in
         build) [[ "${FROM_SOURCE:-0}" == 1 ]] ;;
         release) [[ "${FROM_SOURCE:-0}" != 1 ]] ;;

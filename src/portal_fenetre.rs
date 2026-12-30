@@ -96,18 +96,28 @@ pub fn réglages(titre: &str, taille: (u32, u32), parent: &Parent) -> IcedXdgWin
 /// sur l'écran ; [`déplacer_lua`] recentre sur l'application au besoin).
 /// Idempotente : l'ancienne règle est retirée avant d'être reposée (un
 /// rechargement de la configuration de Hyprland l'efface).
-pub fn règle_lua() -> String {
+///
+/// `épinglé` : le dialogue l'est aussi, voir [`demandeur_épinglé`].
+pub fn règle_lua(épinglé: bool) -> String {
     format!(
         "if __hyprdesk_dialog then pcall(function() __hyprdesk_dialog:set_enabled(false) end) end\n\
          __hyprdesk_dialog = hl.window_rule({{ name = \"hyprdesk-dialog\", \
-         match = {{ class = \"^({CLASSE})$\" }}, float = true, center = true }})\n"
+         match = {{ class = \"^({CLASSE})$\" }}, float = true, pin = {épinglé}, center = true }})\n"
     )
+}
+
+/// La fenêtre active, d'où vient la demande, est épinglée (les Réglages) :
+/// elle passe devant les autres, son dialogue doit l'être aussi pour ne pas
+/// s'ouvrir dessous.
+pub fn demandeur_épinglé() -> bool {
+    hyprpanel_core::ipc::query_json("activewindow")
+        .is_ok_and(|w| w["pinned"].as_bool() == Some(true))
 }
 
 /// Pose la règle (bloquant, court) : à appeler avant d'ouvrir un dialogue.
 /// Hors Hyprland, rien : la fenêtre s'ouvre là où le compositeur la met.
 pub fn poser_règle() {
-    if let Err(e) = hyprpanel_core::ipc::eval(&règle_lua()) {
+    if let Err(e) = hyprpanel_core::ipc::eval(&règle_lua(demandeur_épinglé())) {
         tracing::debug!("règle des dialogues non posée : {e}");
     }
 }
@@ -655,9 +665,10 @@ mod tests {
 
     #[test]
     fn règle_des_dialogues() {
-        let l = règle_lua();
+        let l = règle_lua(false);
         assert!(l.contains("class = \"^(hyprdesk-dialog)$\""));
         assert!(l.contains("float = true") && l.contains("center = true"));
+        assert!(l.contains("pin = false") && règle_lua(true).contains("pin = true"));
         // Reposée sans s'empiler : l'ancienne est retirée d'abord.
         assert!(l.find("set_enabled(false)") < l.find("hl.window_rule"));
     }

@@ -24,6 +24,9 @@ use serde_json::Value as Json;
 /// Plafond d'instructions de l'évaluation (une config fait quelques milliers).
 const BUDGET: u32 = 5_000_000;
 
+/// Ce qui tient la place d'une fonction Lua dans les arguments relevés.
+pub const FONCTION: &str = "<fonction>";
+
 /// Un appel `hl.<func>(…)` relevé à l'évaluation.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Call {
@@ -289,7 +292,7 @@ fn to_json(v: &Value, depth: usize) -> Json {
                 Json::Object(m)
             }
         }
-        Value::Function(_) => Json::String("<fonction>".into()),
+        Value::Function(_) => Json::String(FONCTION.into()),
         _ => Json::Null,
     }
 }

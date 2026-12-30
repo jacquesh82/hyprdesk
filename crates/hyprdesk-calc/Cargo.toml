@@ -17,7 +17,7 @@ path = "src/lib.rs"
 doctest = false
 
 [[bin]]
-name = "hyprdesk-calc"
+name = "kinesis-calc"
 path = "src/main.rs"
 required-features = ["ui"]
 

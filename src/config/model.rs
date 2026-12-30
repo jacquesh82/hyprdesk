@@ -1628,11 +1628,18 @@ impl BarStyle {
             BarStyle::Convexe => 0,
         }
     }
+    /// Les modules du style ([`Self::modules`]) qui ont un objet ici.
+    pub fn preset(self) -> [Vec<BarPreset>; 3] {
+        self.modules().map(|mut zone| {
+            zone.retain(|e| crate::widgets::offert(e.type_id));
+            zone
+        })
+    }
     /// La composition proposée par le style (gauche, centre, droite) :
     /// choisir un style pose toute la barre — rendu, pose et modules. Une
     /// zone écrite explicitement dans `hd.bar` reste maîtresse ; Graphite
     /// conserve son lanceur dans la zone centrale.
-    pub fn preset(self) -> [Vec<BarPreset>; 3] {
+    fn modules(self) -> [Vec<BarPreset>; 3] {
         match self {
             // Continuité, le style par défaut : la barre des menus de macOS.
             // À gauche, les menus du shell ; au centre, la fenêtre active et
@@ -1797,7 +1804,7 @@ pub struct Keys {
     /// Visualiseur de caractères et emoji (`hyprdesk characters`, MLG-365).
     pub characters: String,
     /// Ouvrir les fichiers (`hyprdesk files`, MLG-441) : HyprFiles
-    /// (hyprdesk-scout), sinon le gestionnaire choisi dans Réglages →
+    /// (kinesis-scout), sinon le gestionnaire choisi dans Réglages →
     /// Applications.
     pub files: String,
     /// Ouvrir un terminal (`hyprdesk term`, MLG-454) : le terminal choisi
@@ -2734,6 +2741,36 @@ impl General {
 }
 
 impl Config {
+    /// Rien d'autre que les rangements ne sépare ces deux lectures. Les
+    /// fonctions Lua ne comptent pas : renumérotées à chaque lecture.
+    pub fn same_but_tiling(&self, other: &Config) -> bool {
+        let neutral = |c: &Config| {
+            let mut c = c.clone();
+            c.general.tiling = Default::default();
+            c.keys_settings.clear();
+            for w in &mut c.widgets {
+                if let WidgetKind::Lua {
+                    func,
+                    click,
+                    scroll,
+                    menu,
+                    toggle,
+                } = &mut w.kind
+                {
+                    *func = 0;
+                    for id in [click, scroll, menu, toggle].into_iter().flatten() {
+                        *id = 0;
+                    }
+                }
+            }
+            for (_, id) in &mut c.hooks {
+                *id = 0;
+            }
+            c
+        };
+        neutral(self) == neutral(other)
+    }
+
     /// Le paquet intégré `id` est-il actif ?
     pub fn plugin_on(&self, id: &str) -> bool {
         CORE_PLUGINS.contains(&id) || !self.general.disabled_plugins.contains(id)

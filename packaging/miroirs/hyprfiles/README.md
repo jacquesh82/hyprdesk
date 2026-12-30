@@ -52,7 +52,7 @@ with the rest of the desktop instead of keeping its own:
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/jacquesh82/hyprfiles/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/jacquesh82/kinesis-scout/main/install.sh | bash
 ```
 
 It installs the latest release under `~/.local` (or builds from source when

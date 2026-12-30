@@ -36,6 +36,8 @@ pub struct Facts {
     pub smartui_icons: usize,
     /// Fichiers Lua de ~/.config/hypr : (nom, généré par hyprdesk).
     pub files: Vec<(String, bool)>,
+    /// Les réglages du bureau sont dans `kinesis.db`.
+    pub base: bool,
     /// Lignes de hyprland.lua reprises par hyprdesk (`-- [hyprdesk]`).
     pub adopted: usize,
     /// Historique : nombre d'instantanés, et le plus récent (date, motif).
@@ -193,6 +195,10 @@ fn facts(config_path: &std::path::Path) -> Facts {
         })
         .collect();
     files.sort_by(|a, b| (a.1, &a.0).cmp(&(b.1, &b.0)));
+    let base = crate::config::depot::dans_la_base(config_path);
+    if base {
+        files.insert(0, ("kinesis.db".into(), true));
+    }
     let adopted = std::fs::read_to_string(dir.join(crate::compositeur::fichier()))
         .map(|s| {
             s.lines()
@@ -224,15 +230,7 @@ fn facts(config_path: &std::path::Path) -> Facts {
         .unwrap_or_default();
     let hyprland = hyprpanel_core::ipc::query_json("version")
         .ok()
-        .and_then(|v| {
-            let tag = v["tag"].as_str().or(v["version"].as_str())?.to_string();
-            let commit: String = v["commit"].as_str().unwrap_or("").chars().take(7).collect();
-            Some(if commit.is_empty() {
-                tag
-            } else {
-                format!("{tag} ({commit})")
-            })
-        })
+        .and_then(|v| version_du_compositeur(&v))
         .unwrap_or_default();
     let list = crate::doctor::cached();
     let deps = (
@@ -254,9 +252,29 @@ fn facts(config_path: &std::path::Path) -> Facts {
         deps,
         smartui_icons,
         files,
+        base,
         adopted,
         history,
     }
+}
+
+/// La version du compositeur, dans sa réponse à `version`. Kinesis y donne
+/// celle de Hyprland qu'il imite, et la sienne dans `commit_message`.
+fn version_du_compositeur(v: &serde_json::Value) -> Option<String> {
+    if v["branch"].as_str() == Some("kinesis")
+        && let Some(n) = v["commit_message"]
+            .as_str()
+            .and_then(|m| m.strip_prefix("Kinesis "))
+    {
+        return Some(n.to_string());
+    }
+    let tag = v["tag"].as_str().or(v["version"].as_str())?.to_string();
+    let commit: String = v["commit"].as_str().unwrap_or("").chars().take(7).collect();
+    Some(if commit.is_empty() {
+        tag
+    } else {
+        format!("{tag} ({commit})")
+    })
 }
 
 impl App {
@@ -270,11 +288,13 @@ impl App {
                 s.to_string()
             }
         };
-        let settings = self
-            .config_path
-            .parent()
-            .map(|d| d.join("hyprdesk/settings.lua"))
-            .unwrap_or_default();
+        let (config, settings) = if f.base {
+            let base = self.config_path.with_file_name("kinesis.db");
+            (base.clone(), base)
+        } else {
+            let settings = crate::config::lua::settings_path(&self.config_path);
+            (self.config_path.clone(), settings)
+        };
         [
             format!(
                 "hyprdesk {} ({})",
@@ -287,7 +307,11 @@ impl App {
             ),
             format!("{} : {}", crate::i18n::tr("Système"), or(&f.os)),
             format!("{} : {}", crate::i18n::tr("Noyau"), or(&f.kernel)),
-            format!("Hyprland : {}", or(&f.hyprland)),
+            format!(
+                "{} : {}",
+                crate::compositeur::actuel().nom(),
+                or(&f.hyprland)
+            ),
             format!("{} : {}", crate::i18n::tr("Installation"), or(&f.install)),
             format!(
                 "LYRA : {}",
@@ -295,11 +319,7 @@ impl App {
                     .clone()
                     .unwrap_or_else(|| crate::i18n::tr("absente").to_string())
             ),
-            format!(
-                "{} : {}",
-                crate::i18n::tr("Configuration"),
-                tilde(&self.config_path)
-            ),
+            format!("{} : {}", crate::i18n::tr("Configuration"), tilde(&config)),
             format!("{} : {}", crate::i18n::tr("Réglages"), tilde(&settings)),
             crate::tr!(
                 "Dépendances : {n}/{m} présentes",
@@ -316,10 +336,15 @@ impl App {
                 r = crate::render::running_summary()
                     .unwrap_or_else(|| crate::i18n::tr("pas encore relevé").to_string())
             ),
-            crate::tr!(
-                "hyprland.lua : {n} ligne(s) reprise(s) par hyprdesk",
-                n = f.adopted.to_string()
-            ),
+            // Sans objet là où la configuration n'est pas un fichier Lua.
+            if crate::compositeur::actuel().menage() {
+                crate::tr!(
+                    "hyprland.lua : {n} ligne(s) reprise(s) par hyprdesk",
+                    n = f.adopted.to_string()
+                )
+            } else {
+                String::new()
+            },
             crate::tr!(
                 "Historique : {n} instantané(s){last}",
                 n = f.history.0.to_string(),
@@ -331,6 +356,9 @@ impl App {
                     .unwrap_or_default()
             ),
         ]
+        .into_iter()
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
         .join("\n")
     }
 
@@ -430,10 +458,11 @@ impl App {
             ]
             .spacing(10)
             .align_y(Alignment::Center),
-            text("Le mode d'installation (bureau complet, ou dans Hyprland) se change en relançant ./scripts/install.sh --mode full|hyprland depuis le dépôt de hyprdesk.")
+            // kinesis_desktop est toujours le bureau complet.
+            (!crate::compositeur::kinesis()).then(|| text("Le mode d'installation (bureau complet, ou dans Hyprland) se change en relançant ./scripts/install.sh --mode full|hyprland depuis le dépôt de hyprdesk.")
                 .font(self.font)
                 .size(crate::ui::tokens::ts(12.0))
-                .color(dim),
+                .color(dim)),
             text("Pour un rapport de bogue : copiez ces informations, et joignez « hyprdesk doctor ».")
                 .font(self.font)
                 .size(crate::ui::tokens::ts(12.0))
@@ -441,7 +470,11 @@ impl App {
             self.section("Mises à jour de hyprdesk"),
             self.about_updates(p),
             self.section("Fichiers de configuration"),
-            text("Dans ~/.config/hypr : les fichiers générés par hyprdesk sont réécrits par les Réglages (ne pas les éditer) ; hyprland.lua et les autres restent à vous. Chaque changement est gardé 30 jours dans l'historique.")
+            text(if p.about.facts.as_ref().is_some_and(|f| f.base) {
+                "Vos réglages sont dans kinesis.db, avec ceux de Kinesis, qui les vérifie et garde chaque changement. Votre Lua y est aussi : « kinesis_desktop config lua export » le rend en fichiers, « config lua import » le reprend."
+            } else {
+                "Dans ~/.config/hypr : les fichiers générés par hyprdesk sont réécrits par les Réglages (ne pas les éditer) ; hyprland.lua et les autres restent à vous. Chaque changement est gardé 30 jours dans l'historique."
+            })
                 .font(self.font)
                 .size(crate::ui::tokens::ts(12.0))
                 .color(dim),
@@ -860,5 +893,25 @@ impl App {
                 Task::none()
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_de_chaque_compositeur() {
+        let v = |t: &str| version_du_compositeur(&serde_json::from_str(t).unwrap());
+        assert_eq!(
+            v(r#"{"branch":"main","commit":"abcdef0123","tag":"v0.57.2"}"#).as_deref(),
+            Some("v0.57.2 (abcdef0)")
+        );
+        assert_eq!(
+            v(r#"{"branch":"kinesis","commit":"","tag":"v0.57.2","commit_message":"Kinesis 0.1.0"}"#)
+                .as_deref(),
+            Some("0.1.0")
+        );
+        assert_eq!(v("{}"), None);
     }
 }

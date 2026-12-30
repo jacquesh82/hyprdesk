@@ -769,6 +769,7 @@ impl Preview {
                 monitor: crate::i18n::tr("APERÇU").into(),
                 windows: if id == 1 { 2 } else { 0 },
                 fullscreen: false,
+                layout: String::new(),
             })
             .collect();
         if let Ok(name) = std::env::var("HYPRDESK_PREVIEW_THEME") {
@@ -1726,7 +1727,7 @@ impl Preview {
                     "HyprFiles",
                     "system-file-manager-symbolic",
                     &["scout", "fichiers", "dossiers", "explorateur"],
-                    "hyprdesk-scout",
+                    "kinesis-scout",
                 ),
                 app("firefox", "Firefox", "firefox", &[], "firefox"),
                 app(
@@ -2592,6 +2593,7 @@ impl Preview {
             && let Some(p) = self.app.panel.as_mut()
         {
             p.about.facts = Some(super::plugins::about::Facts {
+                base: false,
                 os: "Arch Linux".into(),
                 kernel: "7.2.15-arch1-1".into(),
                 hyprland: "v0.57.0 (3f1a2c4)".into(),
@@ -4214,6 +4216,7 @@ impl Preview {
                         monitor: crate::i18n::tr("APERÇU").into(),
                         windows: 1,
                         fullscreen: false,
+                        layout: String::new(),
                     })
                     .collect();
                 if let Some((_, entries)) =
@@ -4636,6 +4639,7 @@ impl Preview {
                         monitor: self.app.monitors[0].name.clone(),
                         windows: 0,
                         fullscreen: false,
+                        layout: String::new(),
                     }));
                 for i in 0..10 {
                     let id = format!("preview-module-{i}");
@@ -4765,6 +4769,7 @@ impl Preview {
                     monitor: self.app.monitors[0].name.clone(),
                     windows: 1,
                     fullscreen: false,
+                    layout: String::new(),
                 })
                 .collect();
             let mut m = if SCENES[self.scene] == "menu-espace" {

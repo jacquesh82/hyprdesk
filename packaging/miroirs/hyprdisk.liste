@@ -1,8 +1,8 @@
 # Miroir public de HyprDisk (scripts/miroir.sh) : ce qui part de hyprdesk
-# vers github.com/jacquesh82/hyprdisk, aux mêmes chemins. Clés : voir
+# vers github.com/jacquesh82/kinesis-disk, aux mêmes chemins. Clés : voir
 # hyprterm.liste. Pas d'installeur en une ligne : packaging/hyprdisk/install.sh
 # après cargo build (README du modèle).
-depot   jacquesh82/hyprdisk
+depot   jacquesh82/kinesis-disk
 paquet  hyprdesk-disk
 membre  crates/hyprdesk-disk
 membre  crates/hyprdesk-compositeur

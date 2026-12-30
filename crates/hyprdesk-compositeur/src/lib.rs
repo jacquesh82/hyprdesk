@@ -9,6 +9,7 @@
 //! - [`bureau`] : le nom, la configuration et les chemins de chaque bureau ;
 //! - [`session`] : la session en cours et ses sockets ;
 //! - [`hyprctl`] : le programme qui parle au compositeur ;
+//! - [`base`] : `kinesis.db`, où Kinesis et son bureau rangent leurs réglages ;
 //! - [`Compositeur`] : ce que l'un a et que l'autre n'a pas.
 //!
 //! Une différence de plus entre les deux mondes : une méthode de
@@ -16,6 +17,7 @@
 //! `if kinesis()` là où on s'en aperçoit. Le test
 //! `src/compositeur.rs::la_frontiere_tient` refuse les appels directs.
 
+pub mod base;
 pub mod bureau;
 pub mod hyprctl;
 pub mod session;
@@ -56,6 +58,10 @@ fn executable(p: &Path) -> bool {
     p.is_file()
 }
 
+/// Le rangement de Kinesis qui n'en est pas un : un canevas sans bords, où les
+/// fenêtres se posent n'importe où et s'aimantent.
+pub const PLAN_LIBRE: &str = "free";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Compositeur {
     #[default]
@@ -95,6 +101,34 @@ impl Compositeur {
     /// rend sur la carte où l'écran est branché.
     pub fn carte_au_choix(self) -> bool {
         self == Compositeur::Hyprland
+    }
+
+    /// `hyprsunset` y change l'écran : il parle `hyprland-ctm-control-v1`, un
+    /// protocole propre à Hyprland. Les couleurs des écrans, elles, passent par
+    /// `wlr-gamma-control`, que les deux compositeurs appliquent.
+    pub fn hyprsunset(self) -> bool {
+        self == Compositeur::Hyprland
+    }
+
+    /// Ses réglages sont dans sa base (`kinesis.db`), et non dans des fichiers
+    /// Lua que le bureau écrit à côté de `hyprland.lua`.
+    pub fn reglages_en_base(self) -> bool {
+        self == Compositeur::Kinesis
+    }
+
+    /// Les rangements qu'il connaît, dans l'ordre où la barre les propose.
+    /// Kinesis a tous ceux d'Hyprland, et [`PLAN_LIBRE`] en plus.
+    pub fn rangements(self) -> &'static [&'static str] {
+        match self {
+            Compositeur::Hyprland => &["dwindle", "master", "scrolling", "monocle"],
+            Compositeur::Kinesis => &["dwindle", "master", "scrolling", "monocle", PLAN_LIBRE],
+        }
+    }
+
+    /// Il retient lui-même le rangement choisi, avec la session. Sur Hyprland,
+    /// c'est un réglage du bureau, reposé à chaque relecture.
+    pub fn retient_le_rangement(self) -> bool {
+        self == Compositeur::Kinesis
     }
 
     /// Il a un veilleur qui le relance (`start-hyprland`).
