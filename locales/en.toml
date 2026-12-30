@@ -2674,14 +2674,10 @@
 "Bureau affiché, les fenêtres du workspace flottent, organisées sur l'écran ; une fenêtre que vous déplacez garde sa place (par workspace et par application) et n'est plus réorganisée. Elles reprennent leur disposition quand on masque le bureau." = "While the desktop is shown, the workspace's windows float, arranged on the screen; a window you move keeps its place (per workspace and per application) and is no longer rearranged. They return to their layout when the desktop is hidden."
 "Oublier ces places" = "Forget these positions"
 "{n} place(s) de fenêtre choisie(s) par vous." = "{n} window position(s) chosen by you."
-"bureau masqué" = "desktop hidden"
-"fenêtres et lanceur" = "windows and launcher"
-"bureau complet" = "full desktop"
 "chaque fenêtre partage la place de la précédente" = "each window shares the room of the previous one"
 "une grande fenêtre, les autres à côté" = "one large window, the others beside it"
 "une bande de colonnes qui défile" = "a strip of columns that scrolls"
-"une fenêtre à la fois" = "one window at a time"
-"un clic passe au rangement suivant" = "click for the next layout"
+"une seule fenêtre à la fois, en grand" = "a single window at a time, full size"
 "canevas sans bords, les fenêtres s'aimantent" = "boundless canvas, windows snap together"
 
 # Menus contextuels : widget, fond du bureau.

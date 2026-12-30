@@ -65,13 +65,14 @@ and this project adheres to
   follow the same rule. Screen colors work there; the night light widget is not
   offered, because it drives hyprsunset, which only works on Hyprland. Widgets
   can read `hd.compositor` (MLG-800).
-- **Window layouts in the bar** — next to the three desktop modes, one button per
-  layout the compositor knows: dwindle, master, scrolling and monocle, plus the
-  boundless canvas (`free`) on Kinesis. The current one is highlighted, per
-  screen. On Hyprland it is the same setting as Settings → Layouts, and the
-  buttons go away when that plugin is off; a workspace with its own layout keeps
-  it. When the bar runs out of room, they fold into one button showing the
-  current layout, and a click moves to the next one (MLG-818).
+- **Desktop mode and window layout in the bar** — one button shows what is in
+  place on this screen: the icon of the desktop mode, then the icon and name of
+  the layout. A click opens a menu where every choice has its name: the three
+  desktop modes, and each layout the compositor knows (dwindle, master, scrolling
+  and monocle, plus the boundless canvas, `free`, on Kinesis). On Hyprland the
+  layout is the same setting as Settings → Layouts, and it leaves the bar when
+  that plugin is off; a workspace with its own layout keeps it. When the bar runs
+  out of room, the layout name goes first (MLG-818).
 - **Settings stay in front and move by their header** — the window opens
   floating, centered, above the others and on every workspace, and is dragged by
   its header. The dialogs it opens come in front of it (MLG-820).

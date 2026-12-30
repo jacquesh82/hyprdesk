@@ -3098,6 +3098,9 @@ impl App {
                 config::BarItem::Workspaces if kind == "workspaces" => {
                     Some(("workspaces".into(), popover::Request::Workspaces))
                 }
+                config::BarItem::Desktop if kind == "desktop" => {
+                    Some(("desktop".into(), popover::Request::Desktop))
+                }
                 config::BarItem::Volume if kind == "volume" => {
                     Some(("volume".to_string(), popover::Request::Volume))
                 }
@@ -6366,6 +6369,21 @@ impl App {
                         key,
                         popover::Kind::Workspaces,
                     )),
+                    popover::Request::Desktop => {
+                        let Some(s) = self.bar_surfaces.get(&bar_id) else {
+                            return Task::none();
+                        };
+                        let entries = plugins::bar::menus::desktop_entries(self, &s.monitor);
+                        Task::done(Msg::PopoverReady(
+                            request,
+                            bar_id,
+                            key,
+                            popover::Kind::Menu {
+                                entries,
+                                source: popover::MenuSource::Module,
+                            },
+                        ))
+                    }
                     // Menu « hyprdesk » (HIG MENU-01) : rien à lire, le contenu
                     // est fixe ; seule « Mettre à la corbeille » dépend de
                     // l'icône du bureau sélectionnée (HIG MENU-04).
@@ -10118,7 +10136,7 @@ mod regression_tests {
         assert_eq!(layouts, ["master", "monocle", "master"]);
     }
 
-    /// Barre trop pleine : les rangements se replient d'abord en un bouton,
+    /// Barre trop pleine : le nom du rangement se retire d'abord,
     /// la barre ne devient compacte qu'ensuite.
     #[test]
     fn rangements_replies_avant_la_barre_compacte() {
@@ -10172,16 +10190,6 @@ mod regression_tests {
         let mut app = with_bar("hd.bar({right={'clock'}})");
         let _ = app.update_inner(measured(1430));
         assert!(app.bar_layouts_folded.is_empty() && app.bar_compact("DP-1"));
-    }
-
-    #[test]
-    fn rangement_suivant() {
-        use plugins::bar::surface::next_layout;
-        let known = &["dwindle", "master", "monocle"];
-        assert_eq!(next_layout(known, Some("dwindle")), "master");
-        assert_eq!(next_layout(known, Some("monocle")), "dwindle");
-        assert_eq!(next_layout(known, Some("inconnu")), "dwindle");
-        assert_eq!(next_layout(known, None), "dwindle");
     }
 
     /// MLG-363 : la rangée des espaces de l'écran surmonte les vignettes ;

@@ -45,7 +45,7 @@ struct Preview {
     dialogue: super::filechooser::Dialogue,
 }
 
-const SCENES: [&str; 263] = [
+const SCENES: [&str; 264] = [
     "desktop",
     "typography",
     "icons",
@@ -158,6 +158,7 @@ const SCENES: [&str; 263] = [
     "bar-menu-workspaces",
     "bar-menu-window",
     "bar-menu-help",
+    "bar-menu-desktop",
     "bar-menu-global",
     "bar-bottom",
     "bar-overflow",
@@ -769,7 +770,7 @@ impl Preview {
                 monitor: crate::i18n::tr("APERÇU").into(),
                 windows: if id == 1 { 2 } else { 0 },
                 fullscreen: false,
-                layout: String::new(),
+                layout: "master".into(),
             })
             .collect();
         if let Ok(name) = std::env::var("HYPRDESK_PREVIEW_THEME") {
@@ -4272,6 +4273,21 @@ impl Preview {
                 );
                 let _ = self.app.refresh_popover_anchor();
             }
+            // Menu du module « bureau » : modes et rangements, ceux en place
+            // cochés. Ancré au module, comme son clic.
+            if SCENES[self.scene] == "bar-menu-desktop" {
+                let monitor = self.app.bar_surfaces[&self.bar].monitor.clone();
+                let entries = super::plugins::bar::menus::desktop_entries(&self.app, &monitor);
+                let _ = self.app.open_popover(
+                    self.bar,
+                    "desktop".into(),
+                    popover::Kind::Menu {
+                        entries,
+                        source: popover::MenuSource::Module,
+                    },
+                );
+                let _ = self.app.refresh_popover_anchor();
+            }
             // Menu « Aide » ouvert (HIG MENU-05) : le champ de recherche en
             // tête, l'aide du shell, « À propos de hyprdesk ». Même idiome :
             // icône résolue tout de suite, ancre provisoire (quatrième titre).
@@ -5638,6 +5654,13 @@ impl Preview {
                     popover::Request::Calendar => popover::Kind::Calendar,
                     popover::Request::Widget(id) => popover::Kind::Widget(id),
                     popover::Request::Workspaces => popover::Kind::Workspaces,
+                    popover::Request::Desktop => popover::Kind::Menu {
+                        entries: super::plugins::bar::menus::desktop_entries(
+                            &self.app,
+                            &self.app.bar_surfaces[&self.bar].monitor,
+                        ),
+                        source: popover::MenuSource::Module,
+                    },
                     popover::Request::Overflow => {
                         popover::Kind::Overflow(self.app.bar_overflow_items(self.bar))
                     }
