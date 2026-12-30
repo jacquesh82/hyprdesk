@@ -1,3 +1,4 @@
+-- @source panorama-player.lua (Panorama, bureau Kinesis)
 -- Cadre des lecteurs Panorama, dans le compositeur (aucun IPC par image).
 -- Le bail est renouvelé par hyprdesk ; un arrêt du processus libère le cadre.
 __hyprdesk_player = __hyprdesk_player or { frames = {} }
