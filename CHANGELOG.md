@@ -183,8 +183,8 @@ and this project adheres to
   chart shown on both. hyprdesk measures the offset along the shared edge and the
   colour difference, shows them, and applies them if you agree; position and
   colours can then be touched up by eye, or put back. The page the phone opens is
-  served by your computer on the local network only, behind a one-time code; the
-  photo stays in memory. No phone: choose a photo, or adjust by eye. Also
+  served by your computer on the local network only, while the assistant is open
+  and behind a code drawn each time; the photo stays in memory. No phone: choose a photo, or adjust by eye. Also
   `hyprdesk screen-match`. Colours need gamma tables: with `AQ_NO_ATOMIC=1`,
   Hyprland has none, so only the position changes and the assistant says why
   (MLG-827).
