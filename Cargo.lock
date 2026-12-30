@@ -2166,6 +2166,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "toml 1.2.1+spec-1.1.0",
+ "wonderful_iced",
 ]
 
 [[package]]
@@ -6241,7 +6242,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]
@@ -6708,8 +6709,8 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "wonderful_iced"
-version = "0.2.0"
-source = "git+https://github.com/jacquesh82/wonderful_iced?rev=1e4f9d2#1e4f9d29eaf04fb896d5dcb7c14d60698d915739"
+version = "0.2.1"
+source = "git+https://github.com/jacquesh82/wonderful_iced?rev=1ef063d#1ef063d3cb1d56e1f8aac874634ad09836f17f63"
 dependencies = [
  "iced",
 ]

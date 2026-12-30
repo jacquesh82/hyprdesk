@@ -1,13 +1,16 @@
 //! Vues : barre de recherche, navigation latérale, page, bandeau d'état.
 
+use std::time::Duration;
+
 use hyprdesk_store::langue::{nombre, t, tf};
 use iced::widget::{
     Space, button, column, container, image, row, scrollable, svg, text, text_input,
 };
 use iced::{Alignment, Color, Element, Fill, Font, Length, font};
+use wonderful_iced::{Look, appear, layer, skeleton};
 
 use super::grille::{self, CARTE_MIN, ECART, PAS_CARTE, PAS_LIGNE};
-use super::{App, Carte, Defilement, EtatCarte, Message, Page, RECHERCHE, Rubrique};
+use super::{App, Arrivee, Carte, Defilement, EtatCarte, Message, Page, RECHERCHE, Rubrique};
 
 type El<'a> = Element<'a, Message>;
 
@@ -19,6 +22,13 @@ const ENTETE: f32 = 150.0;
 const RACCOURCI: &str = "Ctrl+K";
 /// Paquets montrés au plus dans les résultats d'une recherche.
 const MAX_LIGNES: usize = 200;
+/// Retard d'une carte sur sa voisine, à leur arrivée.
+const CASCADE: Duration = Duration::from_millis(45);
+/// Sans flou : il se recalcule à chaque image, trop cher pour quinze cartes.
+const DEPART: Look = Look {
+    blur: 0.0,
+    ..Look::AWAY
+};
 
 fn gras() -> Font {
     Font {
@@ -58,7 +68,7 @@ fn barre(app: &App) -> El<'_> {
             text(hyprdesk_store::NOM).size(18).font(gras()),
             champ,
             text(RACCOURCI).size(12).color(d.discret),
-            reglages,
+            d.voile(reglages, 8.0),
         ]
         .spacing(14)
         .align_y(Alignment::Center),
@@ -105,13 +115,12 @@ fn navigation(app: &App) -> El<'_> {
             }
             r.into()
         };
-        col = col.push(
-            button(contenu)
-                .width(Fill)
-                .padding(if compacte { [6, 4] } else { [7, 10] })
-                .style(d.entree(choisie))
-                .on_press(Message::Page(p)),
-        );
+        let entree = button(contenu)
+            .width(Fill)
+            .padding(if compacte { [6, 4] } else { [7, 10] })
+            .style(d.entree(choisie))
+            .on_press(Message::Page(p));
+        col = col.push(d.voile(entree, 8.0));
     }
     container(scrollable(col).height(Fill))
         .width(if compacte { NAV_COMPACTE } else { NAV_LARGE })
@@ -235,10 +244,7 @@ fn avis(app: &App) -> Option<El<'_>> {
                     ))
                     .size(14)
                     .width(Fill),
-                    button(text(t("Diagnostics")).size(13))
-                        .padding([5, 12])
-                        .style(d.puce(false))
-                        .on_press(Message::Page(Page::Diagnostics)),
+                    puce(app, t("Diagnostics"), false, Message::Page(Page::Diagnostics)),
                 ]
                 .spacing(12)
                 .align_y(Alignment::Center),
@@ -270,6 +276,15 @@ fn avis(app: &App) -> Option<El<'_>> {
         }
     }
     (!vide).then(|| col.into())
+}
+
+/// Puce : filtre choisi ou non, ou petite action.
+fn puce<'a>(app: &App, nom: impl text::IntoFragment<'a>, choisie: bool, m: Message) -> El<'a> {
+    let b = button(text(nom).size(13))
+        .padding([5, 14])
+        .style(app.design.puce(choisie))
+        .on_press(m);
+    app.design.voile(b, 999.0)
 }
 
 fn page<'a>(app: &'a App, titre: &'a str, sous_titre: &'a str, corps: El<'a>) -> El<'a> {
@@ -387,10 +402,9 @@ fn squelettes(app: &App, n: usize) -> El<'_> {
         let mut r = row![].spacing(ECART);
         for _ in 0..cols {
             r = r.push(
-                container(Space::new())
-                    .width(Fill)
-                    .height(PAS_CARTE - ECART)
-                    .style(app.design.squelette()),
+                skeleton(Fill, PAS_CARTE - ECART)
+                    .radius(12.0)
+                    .color(app.design.encre),
             );
         }
         col = col.push(r);
@@ -414,10 +428,22 @@ fn grille_cartes<'a>(app: &'a App, cartes: Vec<&'a Carte>, decalage: f32) -> El<
     for i in vis.clone() {
         let mut r = row![].spacing(ECART);
         for j in 0..cols {
-            r = r.push(match cartes.get(i * cols + j) {
-                Some(c) => carte(app, c, largeur_carte),
+            let place: El<'_> = match cartes.get(i * cols + j) {
+                Some(c) => {
+                    let c = carte(app, c, largeur_carte);
+                    if app.arrivee == Arrivee::EnCours {
+                        // En diagonale, depuis le haut à gauche.
+                        appear(c)
+                            .from(DEPART)
+                            .delay(CASCADE * (i + j) as u32)
+                            .into()
+                    } else {
+                        layer(c).into()
+                    }
+                }
                 None => Space::new().width(Fill).into(),
-            });
+            };
+            r = r.push(place);
         }
         col = col.push(container(r).height(PAS_CARTE));
     }
@@ -500,25 +526,16 @@ fn applications(app: &App) -> El<'_> {
 }
 
 fn categories(app: &App) -> El<'_> {
-    let d = &app.design;
     let corps = match &app.donnees {
         None => squelettes(app, 6),
         Some(x) => {
-            let mut puces = row![
-                button(text(t("Toutes")).size(13))
-                    .padding([5, 14])
-                    .style(d.puce(app.categorie.is_none()))
-                    .on_press(Message::Categorie(None))
-            ]
-            .spacing(8);
+            let toutes = app.categorie.is_none();
+            let mut puces =
+                row![puce(app, t("Toutes"), toutes, Message::Categorie(None))].spacing(8);
             for c in x.categories() {
                 let choisie = app.categorie.as_deref() == Some(c.as_str());
-                puces = puces.push(
-                    button(text(categorie(&c)).size(13))
-                        .padding([5, 14])
-                        .style(d.puce(choisie))
-                        .on_press(Message::Categorie(Some(c))),
-                );
+                let nom = categorie(&c);
+                puces = puces.push(puce(app, nom, choisie, Message::Categorie(Some(c))));
             }
             let v: Vec<&Carte> = x
                 .applications()
@@ -951,19 +968,14 @@ fn recherche(app: &App) -> El<'_> {
                 .filter(|c| c.technique && c.correspond(q))
                 .collect();
             if apps.is_empty() && paquets.is_empty() {
+                let effacer = puce(app, t("Effacer la recherche"), false, Message::Effacer);
                 column![
                     rien(
                         app,
                         t("Aucun résultat"),
                         t("Modifiez la recherche ou effacez-la pour tout revoir."),
                     ),
-                    container(
-                        button(text(t("Effacer la recherche")).size(13))
-                            .padding([6, 14])
-                            .style(app.design.puce(false))
-                            .on_press(Message::Effacer),
-                    )
-                    .center_x(Fill),
+                    container(effacer).center_x(Fill),
                 ]
                 .into()
             } else {
