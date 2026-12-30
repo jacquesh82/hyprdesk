@@ -916,6 +916,7 @@ fn scout_reads_resolved_typography_and_validated_smartui_icons() {
         icons_stamp: 0,
         smartui_pack: true,
         window_profile: None,
+        reduced_motion: false,
     };
     fs::write(&desktop_file, serde_json::to_vec(&desktop).unwrap()).unwrap();
     fs::write(
