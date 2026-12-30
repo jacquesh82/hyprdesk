@@ -2,9 +2,9 @@
 //!
 //! Deux modes, choisis à l'installation et retenus par la clé `install_mode` :
 //!
-//! - [`Mode::Full`] (bureau complet) : écran de connexion hyprdesk (greetd),
+//! - [`Mode::Full`] (installation complète) : écran de connexion hyprdesk (greetd),
 //!   session « hyprdesk » dans `wayland-sessions` ;
-//! - [`Mode::Hyprland`] (dans Hyprland) : la session Hyprland de
+//! - [`Mode::Hyprland`] (dans la session courante) : la session Hyprland de
 //!   l'utilisateur et son gestionnaire de connexion restent.
 //!
 //! Dans les deux, hyprdesk démarre par hyprland.lua et tient le dialogue de
@@ -51,23 +51,15 @@ impl Mode {
 
     pub fn label(self) -> String {
         match self {
-            Mode::Full => crate::tr!("bureau complet").to_string(),
-            Mode::Hyprland => crate::tr!("dans Hyprland").to_string(),
-        }
-    }
-
-    /// Le mode, nommé d'après le compositeur en place.
-    fn label_on(self, c: Compositeur) -> String {
-        match (self, c) {
-            (Mode::Hyprland, Compositeur::Kinesis) => crate::tr!("dans Kinesis").to_string(),
-            _ => self.label(),
+            Mode::Full => crate::tr!("installation complète").to_string(),
+            Mode::Hyprland => crate::tr!("dans la session courante").to_string(),
         }
     }
 
     fn detail_on(self, c: Compositeur) -> String {
         match (self, c) {
             (Mode::Hyprland, Compositeur::Kinesis) => crate::tr!(
-                "votre gestionnaire de connexion reste ; la session « kinesis_desktop » ouvre le bureau"
+                "votre gestionnaire de connexion et votre session restent ; la session « kinesis_desktop » ouvre le bureau"
             )
             .to_string(),
             _ => self.detail(),
@@ -78,11 +70,11 @@ impl Mode {
     pub fn detail(self) -> String {
         match self {
             Mode::Full => crate::tr!(
-                "écran de connexion hyprdesk (greetd), session « hyprdesk », hyprdesk par défaut pour les services du bureau"
+                "écran de connexion Kinesis (greetd), session « hyprdesk », Kinesis par défaut pour les services du bureau"
             )
             .to_string(),
             Mode::Hyprland => crate::tr!(
-                "votre session Hyprland et votre gestionnaire de connexion restent ; hyprdesk démarre depuis hyprland.lua"
+                "votre session Hyprland et votre gestionnaire de connexion restent ; Kinesis démarre depuis hyprland.lua"
             )
             .to_string(),
         }
@@ -529,7 +521,7 @@ pub fn summary(i: &Installed) -> String {
         }
     };
     match i.mode {
-        Some(m) => format!("{} · {screen}", m.label_on(i.compositeur)),
+        Some(m) => format!("{} · {screen}", m.label()),
         None => crate::tr!("mode non retenu · {s}", s = screen),
     }
 }
@@ -543,7 +535,7 @@ pub fn report(i: &Installed) -> String {
             true,
             crate::tr!(
                 "mode : {m} ({d})",
-                m = m.label_on(i.compositeur),
+                m = m.label(),
                 d = m.detail_on(i.compositeur)
             ),
         )),
@@ -1438,7 +1430,7 @@ choice\tmode\tenum\tinconnu\tfull\t--mode\tMode\t\n";
             greeter_ours: false,
             ..k
         };
-        assert!(report(&k).contains("mode : dans Kinesis"));
+        assert!(report(&k).contains("mode : dans la session courante"));
         // Mode non retenu : dit comment le fixer.
         let n = Installed::default();
         assert!(report(&n).contains("✗ mode non retenu"));

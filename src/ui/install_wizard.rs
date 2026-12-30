@@ -89,20 +89,25 @@ pub struct PageDef {
     pub ids: &'static [&'static str],
 }
 
-pub const PAGES: [PageDef; 5] = [
+pub const PAGES: [PageDef; 6] = [
+    PageDef {
+        label: "Préparation",
+        summary: "Le compositeur, et ce qui manque à ce poste, relevé avant toute modification.",
+        ids: &[COMPOSITOR, "deps", "widget_deps", "optional_deps"],
+    },
     PageDef {
         label: "Mode",
         summary: "Comment le bureau prend place sur ce poste. Dans les deux modes, il tient le dialogue de fichiers, les applications par défaut et les portails.",
-        ids: &[COMPOSITOR, "mode"],
+        ids: &["mode"],
     },
     PageDef {
         label: "Langue et clavier",
-        summary: "La langue de hyprdesk et le clavier de la session, repris par l'écran de connexion.",
+        summary: "La langue de Kinesis et le clavier de la session, repris par l'écran de connexion.",
         ids: &["lang", "keyboard", "syskb"],
     },
     PageDef {
         label: "Applications",
-        summary: "Les programmes de hyprdesk, chacun avec son paquet. Cochés, ils sont installés ; décochés, le bureau marche sans eux.",
+        summary: "Les programmes de Kinesis, chacun avec son paquet. Cochés, ils sont installés ; décochés, le bureau marche sans eux.",
         ids: &[
             "hyprfiles",
             "hyprterm",
@@ -115,20 +120,13 @@ pub const PAGES: [PageDef; 5] = [
     },
     PageDef {
         label: "Composants",
-        summary: "Ce qui s'ajoute à hyprdesk. Rien n'est installé sans être coché ; ce qui est déjà là est gardé.",
-        ids: &["widget_deps", "lyra", "mymfa", "hyprbars", "fingerprint"],
+        summary: "Ce qui s'ajoute à Kinesis. Rien n'est installé sans être coché ; ce qui est déjà là est gardé.",
+        ids: &["lyra", "mymfa", "hyprbars", "fingerprint"],
     },
     PageDef {
         label: "Installation",
-        summary: "Prérequis, démarrage et raccourcis. Les valeurs proposées conviennent à la plupart des postes.",
-        ids: &[
-            "deps",
-            "optional_deps",
-            "autostart",
-            "lockkey",
-            "polkit",
-            "hyprpaper",
-        ],
+        summary: "Démarrage et raccourcis. Les valeurs proposées conviennent à la plupart des postes.",
+        ids: &["autostart", "lockkey", "polkit", "hyprpaper"],
     },
 ];
 
@@ -163,7 +161,7 @@ pub fn pages(plan: &Plan) -> Vec<(usize, Vec<String>)> {
 }
 
 /// Réponses de départ : la valeur par défaut de chaque choix ; pour un enum
-/// dont le défaut n'est pas proposé (mode « bureau complet » sans greetd),
+/// dont le défaut n'est pas proposé (mode « installation complète » sans greetd),
 /// la première option proposée.
 pub fn initial_answers(plan: &Plan) -> BTreeMap<String, String> {
     plan.choices
@@ -1116,7 +1114,7 @@ impl Wizard {
             .into()
         });
         let title = self.title_line(
-            crate::tr!("Installation de hyprdesk").to_string(),
+            crate::tr!("Installation de Kinesis").to_string(),
             badge,
             narrow,
         );
@@ -1135,7 +1133,7 @@ impl Wizard {
                 .into()
         });
         let title = self.title_line(
-            crate::tr!("Mise à jour de hyprdesk").to_string(),
+            crate::tr!("Mise à jour de Kinesis").to_string(),
             badge,
             narrow,
         );
@@ -1516,7 +1514,7 @@ impl Wizard {
                 crate::ui::tone::success(),
             ),
             Some(Verdict::Ok) if update => (
-                crate::tr!("hyprdesk est à jour.").to_string(),
+                crate::tr!("Kinesis est à jour.").to_string(),
                 crate::ui::tone::success(),
             ),
             Some(Verdict::Todo) if update => (
@@ -1546,11 +1544,11 @@ impl Wizard {
                 crate::ui::tone::success(),
             ),
             Some(Verdict::Ok) => (
-                crate::tr!("hyprdesk est installé et fonctionne.").to_string(),
+                crate::tr!("Kinesis est installé et fonctionne.").to_string(),
                 crate::ui::tone::success(),
             ),
             Some(Verdict::Todo) => (
-                crate::tr!("hyprdesk est installé ; le bilan du terminal dit ce qu'il reste à faire.")
+                crate::tr!("Kinesis est installé ; le bilan du terminal dit ce qu'il reste à faire.")
                     .to_string(),
                 crate::ui::tone::warning(),
             ),
@@ -1724,10 +1722,10 @@ pub fn update_simulation() -> Vec<Event> {
         "plan\tupdate-check\t🔎\tCe qui a changé".into(),
         "step\tupdate-check\t1\t0\tCe qui a changé".into(),
         "plan\tupdate-pull\t⬇\tRécupération".into(),
-        "plan\tupdate-hyprdesk\t📦\thyprdesk".into(),
+        "plan\tupdate-hyprdesk\t📦\tKinesis".into(),
         "plan\tupdate-lyra\t🤖\tLYRA".into(),
         "step\tupdate-pull\t2\t0\tRécupération".into(),
-        "step\tupdate-hyprdesk\t3\t0\thyprdesk".into(),
+        "step\tupdate-hyprdesk\t3\t0\tKinesis".into(),
     ];
     let sub = sample_plan().steps;
     let total = sub.len();
@@ -1749,8 +1747,13 @@ fn sample_plan() -> Plan {
         "option\tcompositor\tkinesis\toffered\tKinesis\tinstallé avec le bureau, sans rien demander d'autre (recommandé)",
         "option\tcompositor\thyprland\toffered\tHyprland\tHyprland 0.57 ou plus requis : absent, à installer d'abord",
         "choice\tmode\tenum\toffered\tfull\t--mode\tMode d'installation\tchangeable en relançant l'installation",
-        "option\tmode\tfull\toffered\tBureau complet\técran de connexion du bureau (greetd), qui ouvre la session « kinesis_desktop » ; remplace GDM",
-        "option\tmode\thyprland\toffered\tDans Kinesis\tvotre gestionnaire de connexion reste ; la session « kinesis_desktop » y ouvre le bureau",
+        "option\tmode\tfull\toffered\tInstallation complète\técran de connexion Kinesis (greetd) et ses entrées de session ; il ouvre « kinesis_desktop » ; remplace GDM",
+        "option\tmode\thyprland\toffered\tDans la session courante\tvotre gestionnaire de connexion et votre session restent ; la session « kinesis_desktop » s'ajoute à la liste",
+        "choice\tdeps\tbool\toffered\t1\t|--no-deps\tInstaller les prérequis manquants (paquets, Rust récente)\tmanquants : base-devel, wayland",
+        "choice\toptional_deps\tenum\toffered\task\t--optional-deps\tDépendances facultatives absentes (veille, captures, Bluetooth…)\tabsentes : hypridle, grim",
+        "option\toptional_deps\task\toffered\tProposées à leur étape\t",
+        "option\toptional_deps\tall\toffered\tToutes installées\t",
+        "option\toptional_deps\tnone\toffered\tLaissées de côté\t",
         "choice\tlang\tenum\toffered\tfr\t--lang\tLangue\t",
         "option\tlang\tfr\toffered\tFrançais\t",
         "option\tlang\ten\toffered\tEnglish\t",
@@ -1885,7 +1888,7 @@ pub fn cli(config_path: &Path, args: &[String]) -> std::process::ExitCode {
         eprintln!(
             "{}",
             crate::tr!(
-                "hyprdesk install-wizard : {s} introuvable (--script-dir <dépôt de hyprdesk>)",
+                "hyprdesk install-wizard : {s} introuvable (--script-dir <dépôt du bureau>)",
                 s = script.display()
             )
         );
@@ -1941,9 +1944,9 @@ pub fn cli(config_path: &Path, args: &[String]) -> std::process::ExitCode {
     })
     .title(|w: &Wizard| {
         if w.update.is_some() {
-            crate::i18n::tr("Mise à jour de hyprdesk").to_string()
+            crate::i18n::tr("Mise à jour de Kinesis").to_string()
         } else {
-            crate::i18n::tr("Installation de hyprdesk").to_string()
+            crate::i18n::tr("Installation de Kinesis").to_string()
         }
     })
     .window(iced::window::Settings {
@@ -2001,7 +2004,7 @@ mod tests {
     #[test]
     fn plan_d_apercu_lisible() {
         let p = plan();
-        assert_eq!(p.choices.len(), 14);
+        assert_eq!(p.choices.len(), 16);
         assert_eq!(p.steps.len(), 8);
     }
 
@@ -2025,12 +2028,15 @@ mod tests {
         for c in &p.choices {
             assert_eq!(all.iter().filter(|id| ***id == c.id).count(), 1, "{}", c.id);
         }
-        assert_eq!(pg[0].1, ["compositor", "mode"]);
+        // Les dépendances dès la première page, avec le compositeur dont elles
+        // dépendent.
+        assert_eq!(pg[0].1, ["compositor", "deps", "optional_deps"]);
+        assert_eq!(pg[1].1, ["mode"]);
         assert_eq!(pg.last().unwrap().1, ["futur"]);
         // Sans choix des réglages ni futur : la page « Installation » disparaît.
         let p = plan();
         let pg = pages(&p);
-        assert_eq!(pg.len(), 4);
+        assert_eq!(pg.len(), 5);
         assert!(pg.iter().all(|(_, ids)| !ids.is_empty()));
     }
 
@@ -2040,7 +2046,7 @@ mod tests {
         let a = initial_answers(&p);
         assert_eq!(a["mode"], "full");
         assert_eq!(a["lyra"], "1");
-        // Mode « bureau complet » indisponible : « dans Hyprland » d'office.
+        // Installation complète indisponible : « dans la session courante » d'office.
         let m = p.choices.iter_mut().find(|c| c.id == "mode").unwrap();
         m.options[0].state = State::Unavailable;
         let a = initial_answers(&p);
@@ -2060,7 +2066,7 @@ mod tests {
     fn valeurs_du_recapitulatif() {
         let p = plan();
         let mode = p.choice("mode").unwrap();
-        assert_eq!(shown_value(mode, "hyprland"), "Dans Kinesis");
+        assert_eq!(shown_value(mode, "hyprland"), "Dans la session courante");
         assert_eq!(
             shown_value(p.choice("lyra").unwrap(), "1"),
             "déjà installée"
@@ -2133,7 +2139,7 @@ mod tests {
     fn parcours_simule() {
         let mut w = preview_state(false);
         w.dry_run = true;
-        // Page 1 → 2 → 3 → 4 → récapitulatif.
+        // Toutes les pages, puis le récapitulatif.
         for _ in 0..w.pages.len() {
             let _ = w.update(WMsg::Next);
         }
@@ -2142,10 +2148,10 @@ mod tests {
         let _ = w.update(WMsg::Back);
         let _ = w.update(WMsg::Back);
         let _ = w.update(WMsg::Back);
-        assert_eq!(w.stage, Stage::Page(1));
+        assert_eq!(w.stage, Stage::Page(2));
         let _ = w.update(WMsg::Set("keyboard".into(), String::new()));
         let _ = w.update(WMsg::Next);
-        assert_eq!(w.stage, Stage::Page(1));
+        assert_eq!(w.stage, Stage::Page(2));
         assert!(w.notice.is_some());
         let _ = w.update(WMsg::Set("keyboard".into(), "de".into()));
         let _ = w.update(WMsg::Next);

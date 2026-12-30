@@ -296,16 +296,21 @@ dans les releases avec la 0.6.0 : d'ici là,
 `scripts/install_nightly_build.sh` le compile, et `scripts/install.sh` propose
 Hyprland. Vient ensuite la façon d'installer le bureau :
 
-- **Dans Kinesis**, ou **dans Hyprland** (le choix par défaut d'une première
-  installation) : votre gestionnaire de connexion reste. Il ouvre la session
-  « kinesis_desktop », ou votre session Hyprland, où hyprdesk démarre depuis
-  `hyprland.lua`.
-- **Bureau complet** : l'écran de connexion hyprdesk (greetd) en plus, et sur
-  Hyprland une session « hyprdesk ».
+- **Installation complète** (le choix par défaut avec Kinesis, à la première
+  installation) : l'écran de connexion Kinesis (greetd) et ses entrées de
+  session. Il remplace votre gestionnaire de connexion, qui revient si vous
+  changez de mode ou désinstallez.
+- **Dans la session courante** (le choix par défaut sur Hyprland) : votre
+  gestionnaire de connexion et votre session restent. Kinesis démarre depuis
+  `hyprland.lua` ; avec le compositeur Kinesis, une session
+  « kinesis_desktop » s'ajoute à la liste.
+
+Ce qui manque au poste, prérequis et programmes facultatifs, est dit dès le
+compositeur choisi, avant toute modification.
 
 Dans les deux modes, le dialogue de fichiers, les applications par défaut et
 les portails suivent hyprdesk. Pour changer de mode, relancez l'installation
-(`--mode full|hyprland`) ; revenir au premier mode rend votre gestionnaire
+(`--mode full|session`) ; choisir la session courante rend votre gestionnaire
 de connexion d'avant. L'assistant demande ensuite la langue, le clavier et
 les intégrations. Par défaut, il installe le bureau avec ses applications,
 chacune sa case (`--no-hyprterm`, `--no-apps`…) ; LYRA et myMFA restent

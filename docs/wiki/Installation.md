@@ -38,15 +38,19 @@ The assistant first asks for the compositor (`--compositor kinesis|hyprland`):
 `./scripts/install_nightly_build.sh` builds it. Then comes how to install the
 desktop:
 
-- **Inside Kinesis**, or **inside Hyprland** (the default on a first install):
-  your login manager stays. It opens the “kinesis_desktop” session, or your
-  Hyprland session, where hyprdesk starts from `hyprland.lua`.
-- **Full desktop**: the hyprdesk login screen (greetd) as well, and on
-  Hyprland a “hyprdesk” session.
+- **Full install** (the default with Kinesis on a first install): the Kinesis
+  login screen (greetd) and its session entries. It replaces your login
+  manager, which comes back if you switch modes or uninstall.
+- **In the current session** (the default on Hyprland): your login manager and
+  session stay. Kinesis starts from `hyprland.lua`; with the Kinesis
+  compositor, a “kinesis_desktop” session is added to the list.
+
+What the computer is missing, prerequisites and optional programs, is listed
+right after the compositor is chosen, before anything changes.
 
 In both modes, the file dialog, default apps and portals follow hyprdesk.
-Run the installer again with `--mode full|hyprland` to switch; going back
-to the first mode gives back your previous login manager. The assistant
+Run the installer again with `--mode full|session` to switch; choosing
+the current session gives back your previous login manager. The assistant
 then asks for your language, keyboard and integrations. By default it
 installs the desktop with its six applications, each one its own checkbox
 (`--no-hyprterm`, `--no-apps`…); LYRA and myMFA stay off until you pick them.

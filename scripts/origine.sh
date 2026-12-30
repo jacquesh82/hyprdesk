@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC1111
 # (SC1111 : “ ” typographiques des traductions anglaises.)
-# État d'origine (MLG-210) : ce qu'était la machine avant hyprdesk, pour
+# État d'origine (MLG-210) : ce qu'était la machine avant Kinesis, pour
 # « remettre comme avant » (scripts/uninstall.sh --restore).
 #
 # Sourcé par install.sh (origine_capture, avant toute modification) et par
@@ -9,10 +9,10 @@
 # hyprdesk_root), et les variables DRY, YES et REMOVE_PKGS (0/1) côté uninstall.
 #
 # Contenu de ~/.local/state/hyprdesk/origine/ (écrit une seule fois, jamais
-# élagué ; hors de ~/.config/hypr, dont hyprdesk range les vieilles copies) :
+# élagué ; hors de ~/.config/hypr, dont Kinesis range les vieilles copies) :
 #   manifest        une ligne par chemin suivi : « present <chemin> » ou
 #                   « absent <chemin> » (chemins relatifs à $HOME, ou absolus
-#                   pour /etc…) ; plus « date », « partielle » (hyprdesk déjà là)
+#                   pour /etc…) ; plus « date », « partielle » (Kinesis déjà là)
 #   utilisateur.tar les chemins de $HOME présents (liens symboliques gardés :
 #                   services activés ou masqués de systemd --user)
 #   systeme.tar     les chemins système présents et lisibles sans root
@@ -180,7 +180,7 @@ origine_capture() {
     mv "$tmp" "$ORIGINE_DIR"
     hd_ok "$(origine_t "état d'origine gardé, pour tout remettre comme avant" "original state kept, to put everything back as it was") (${ORIGINE_DIR/#$HOME/\~})"
     if grep -q '^partielle' "$ORIGINE_DIR/manifest"; then
-        hd_note "$(origine_t "hyprdesk était déjà installé : « comme avant » ramènera à l'état d'aujourd'hui" "hyprdesk was already installed: “as before” will bring back today's state")"
+        hd_note "$(origine_t "Kinesis était déjà installé : « comme avant » ramènera à l'état d'aujourd'hui" "Kinesis was already installed: “as before” will bring back today's state")"
     fi
 }
 
@@ -233,7 +233,7 @@ origine_restore() {
                 if origine_has "$p"; then
                     hd_info "$(origine_t "ferait : remis comme avant :" "would: put back:") $t/$p"
                 else
-                    hd_info "$(origine_t "ferait : rangé (absent avant hyprdesk) :" "would: moved aside (absent before hyprdesk):") $t/$p"
+                    hd_info "$(origine_t "ferait : rangé (absent avant Kinesis) :" "would: moved aside (absent before Kinesis):") $t/$p"
                 fi
                 continue
             fi
@@ -248,7 +248,7 @@ origine_restore() {
                 hd_warn "$t/$p : $(origine_t "non remis (voir" "not put back (see") ${keep/#$HOME/\~}/actuel)"
             fi
         elif [[ "$DRY" == 0 && -e "$keep/actuel/$p" ]]; then
-            hd_ok "$t/$p $(origine_t "rangé : absent avant hyprdesk" "moved aside: absent before hyprdesk")"
+            hd_ok "$t/$p $(origine_t "rangé : absent avant Kinesis" "moved aside: absent before Kinesis")"
         fi
     done
     # La config de hyprdesk, rangée avec ~/.config/hypr, ne revient pas.
@@ -257,7 +257,7 @@ origine_restore() {
     if [[ -f "$ORIGINE_DIR/gsettings" ]] && command -v gsettings >/dev/null 2>&1; then
         local schema key value
         grep -q '^# tardif' "$ORIGINE_DIR/gsettings" \
-            && hd_note "$(origine_t "réglages GNOME relevés après l'installation de hyprdesk : remis à cet état-là" "GNOME settings recorded after hyprdesk was installed: put back to that state")"
+            && hd_note "$(origine_t "réglages GNOME relevés après l'installation de Kinesis : remis à cet état-là" "GNOME settings recorded after Kinesis was installed: put back to that state")"
         while read -r schema key value; do
             [[ -n "$schema" && "$schema" != \#* && -n "$value" ]] || continue
             [[ "$(gsettings get "$schema" "$key" 2>/dev/null)" == "$value" ]] && continue
@@ -288,7 +288,7 @@ origine_restore() {
             [[ -n "$u" ]] || continue
             systemctl --user is-active --quiet "$u" 2>/dev/null && continue
             systemctl --user start "$u" >/dev/null 2>&1 \
-                && hd_ok "$u $(origine_t "relancé (actif avant hyprdesk)" "restarted (active before hyprdesk)")" || true
+                && hd_ok "$u $(origine_t "relancé (actif avant Kinesis)" "restarted (active before Kinesis)")" || true
         done < "$ORIGINE_DIR/services-actifs"
     else
         hd_info "$(origine_t "ferait : services --user remis comme avant (activés, masqués, lancés)" "would: user services put back (enabled, masked, running)")"
@@ -314,7 +314,7 @@ origine_restore() {
                 if origine_has "$p"; then
                     hd_info "$(origine_t "ferait (sudo) : remis comme avant :" "would (sudo): put back:") $p"
                 else
-                    hd_info "$(origine_t "ferait (sudo) : rangé (absent avant hyprdesk) :" "would (sudo): moved aside (absent before hyprdesk):") $p"
+                    hd_info "$(origine_t "ferait (sudo) : rangé (absent avant Kinesis) :" "would (sudo): moved aside (absent before Kinesis):") $p"
                 fi
             done
         elif hd_sudo_ready "$(origine_t "remettre les fichiers système comme avant" "put the system files back")"; then
@@ -333,7 +333,7 @@ origine_restore() {
                         hd_warn "$p : $(origine_t "non remis" "not put back")"
                     fi
                 else
-                    hd_ok "$p $(origine_t "retiré : absent avant hyprdesk (copie :" "removed: absent before hyprdesk (copy:") ${keep/#$HOME/\~}/systeme)"
+                    hd_ok "$p $(origine_t "retiré : absent avant Kinesis (copie :" "removed: absent before Kinesis (copy:") ${keep/#$HOME/\~}/systeme)"
                 fi
             done
             hyprdesk_root chown -R "$(id -u):$(id -g)" "$keep/systeme" 2>/dev/null || true
@@ -352,7 +352,7 @@ origine_restore() {
     local pkgs=()
     mapfile -t pkgs < <(origine_pkgs_added)
     if ((${#pkgs[@]} > 0)); then
-        hd_info "$(origine_t "paquets installés pour hyprdesk :" "packages installed for hyprdesk:") ${pkgs[*]}"
+        hd_info "$(origine_t "paquets installés pour Kinesis :" "packages installed for Kinesis:") ${pkgs[*]}"
         local go=0
         if [[ "$DRY" == 1 ]]; then
             hd_info "$(origine_t "ferait (après accord) : retrait de ces paquets" "would (once approved): remove these packages")"

@@ -3,7 +3,7 @@
 # (SC2034 : variables lues par les scripts qui sourcent celui-ci, install.sh
 #  notamment, à travers ui.sh et hyprdesk_deps ; SC1111 : “ ” typographiques
 #  des traductions anglaises, pas des guillemets bash.)
-# Prérequis de construction de hyprdesk : installe ce qui manque au lieu de
+# Prérequis de construction de Kinesis : installe ce qui manque au lieu de
 # s'arrêter sur une erreur de compilation.
 #
 #   scripts/deps.sh              vérifie et installe ce qui manque
@@ -26,6 +26,17 @@
 # Habillage (couleurs, icônes, étapes, attente) et hyprdesk_t.
 # shellcheck source=ui.sh disable=SC1091
 source "$(dirname "${BASH_SOURCE[0]}")/ui.sh"
+
+# Le nom du produit, le même sur les deux compositeurs (MLG-822). Commandes,
+# paquets et sessions gardent le leur : hyprdesk sur Hyprland, kinesis_desktop
+# avec Kinesis.
+# shellcheck disable=SC2034 # lu par install.sh, update.sh, uninstall.sh et wizard.sh
+PRODUIT=Kinesis
+# Avec son mode, comme Réglages → À propos : les deux peuvent être installés.
+hyprdesk_produit() {
+    if [[ "$(hyprdesk_compositeur)" == kinesis ]]; then hyprdesk_t "$PRODUIT (mode natif)" "$PRODUIT (native mode)"
+    else hyprdesk_t "$PRODUIT (mode Hyprland)" "$PRODUIT (Hyprland mode)"; fi
+}
 
 # Version minimale de Rust : celle de Cargo.toml.
 hyprdesk_rust_min() {
@@ -793,7 +804,7 @@ hyprdesk_greeter_probe() {
     HYPRDESK_GREETER=ready HYPRDESK_GREETER_WHY=""
     if [[ -z "$(hyprdesk_init)" ]]; then
         HYPRDESK_GREETER=unavailable
-        HYPRDESK_GREETER_WHY="$(hyprdesk_t "l'écran de connexion de hyprdesk demande systemd ou OpenRC" "the hyprdesk login screen needs systemd or OpenRC")"
+        HYPRDESK_GREETER_WHY="$(hyprdesk_t "l'écran de connexion de Kinesis demande systemd ou OpenRC" "the Kinesis login screen needs systemd or OpenRC")"
         return 0
     fi
     for p in $(hyprdesk_greeter_needs); do
@@ -1106,7 +1117,7 @@ hyprdesk_preflight() {
     case "$(uname -m)" in
         x86_64|aarch64) hd_ok "$(hyprdesk_t "architecture :" "architecture:") $(uname -m)" ;;
         *) _pf_ko "$(hyprdesk_t "architecture non prise en charge :" "unsupported architecture:") $(uname -m)" \
-            "$(hyprdesk_t "hyprdesk se construit pour x86_64 et aarch64" "hyprdesk builds for x86_64 and aarch64")" ;;
+            "$(hyprdesk_t "Kinesis se construit pour x86_64 et aarch64" "Kinesis builds for x86_64 and aarch64")" ;;
     esac
     # Ouverte par logind ou elogind : systemd n'est pas requis (MLG-627).
     if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -w "$XDG_RUNTIME_DIR" ]; then
@@ -1149,7 +1160,7 @@ hyprdesk_preflight() {
     elif [ "$compositeur" = kinesis ]; then
         hd_warn "$(hyprdesk_t "hors d'une session Kinesis : le bureau s'ouvrira à la prochaine connexion, session « kinesis_desktop »" "outside a Kinesis session: the desktop opens at next login, “kinesis_desktop” session")"
     elif [ -z "$run" ]; then
-        hd_warn "$(hyprdesk_t "hors d'une session Hyprland : hyprdesk démarrera à la prochaine connexion" "outside a Hyprland session: hyprdesk starts at next login")"
+        hd_warn "$(hyprdesk_t "hors d'une session Hyprland : Kinesis démarrera à la prochaine connexion" "outside a Hyprland session: Kinesis starts at next login")"
     elif ! hyprdesk_version_ge "$run" "$hmin"; then
         _pf_ko "$(hyprdesk_t "session en Hyprland $run : $hmin ou plus requis" "session runs Hyprland $run: $hmin or newer required")" \
             "$(hyprdesk_t "se reconnecter pour passer à la version installée, puis relancer" "log out and back in to run the installed version, then run again")" hypr
@@ -1183,6 +1194,7 @@ hyprdesk_preflight() {
     else
         hd_warn "$(hyprdesk_t "curl absent : réseau non vérifié (curl sera installé avec les prérequis)" "no curl: network not checked (curl is installed with the prerequisites)")"
     fi
+    hyprdesk_deps_report
     unset -f _pf_ko _pf_kinesis
     if [ "$fails" -gt 0 ]; then
         hd_panel "$C_RED" \
@@ -1193,6 +1205,40 @@ hyprdesk_preflight() {
         return 1
     fi
     return 0
+}
+
+# Prérequis absents, un par ligne : paquets système, puis Rust si elle manque ou
+# date. Lecture seule. Hyprland a son propre contrôle (hyprdesk_preflight).
+hyprdesk_prereqs_missing() {
+    local pm="${1-$(hyprdesk_pm)}" min now
+    # shellcheck disable=SC2046
+    [ -z "$pm" ] || hyprdesk_missing "$pm" $(hyprdesk_packages "$pm")
+    min="$(hyprdesk_rust_min)" now="$(hyprdesk_rust_now)"
+    { [ -n "$now" ] && hyprdesk_version_ge "$now" "$min"; } || echo "Rust ≥ $min"
+}
+
+# Ce qui manque, dit dès les contrôles préalables, avant toute question et toute
+# modification : les prérequis, puis les facultatives. Jamais bloquant :
+# hyprdesk_deps et l'étape « Dépendances facultatives » les installent.
+hyprdesk_deps_report() {
+    local pm liste
+    pm="$(hyprdesk_pm)"
+    if [ "${HYPRDESK_NO_DEPS:-0}" = 1 ]; then
+        hd_warn "$(hyprdesk_t "prérequis non vérifiés (--no-deps)" "prerequisites not checked (--no-deps)")"
+    elif [ -n "$pm" ]; then
+        liste="$(hyprdesk_prereqs_missing "$pm" | paste -sd, - | sed 's/,/, /g')"
+        if [ -z "$liste" ]; then
+            hd_ok "$(hyprdesk_t "prérequis : tous présents" "prerequisites: all present")"
+        else
+            hd_info "$(hyprdesk_t "prérequis à installer :" "prerequisites to install:") $liste"
+        fi
+    fi
+    liste="$(hyprdesk_optdeps_missing "$pm" | cut -f1 | paste -sd, - | sed 's/,/, /g')"
+    if [ -z "$liste" ]; then
+        hd_ok "$(hyprdesk_t "dépendances facultatives : toutes présentes" "optional dependencies: all present")"
+    else
+        hd_info "$(hyprdesk_t "dépendances facultatives absentes :" "missing optional dependencies:") $liste"
+    fi
 }
 
 # rustup-init de l'architecture, téléchargé avec son empreinte publiée
@@ -1293,7 +1339,7 @@ hyprdesk_deps() {
                 hd_hint "$(hyprdesk_t "reconnectez-vous ensuite pour l'utiliser" "log out and back in afterwards to use it")"
             else
                 hd_ko "$(hyprdesk_t "Hyprland ${hnow:-absent} : la distribution ne fournit pas encore $hmin" "Hyprland ${hnow:-missing}: the distribution does not ship $hmin yet")"
-                hd_hint "$(hyprdesk_t "hyprdesk refusera de démarrer tant que Hyprland n'est pas en $hmin" "hyprdesk will refuse to start until Hyprland is $hmin")"
+                hd_hint "$(hyprdesk_t "Kinesis refusera de démarrer tant que Hyprland n'est pas en $hmin" "Kinesis will refuse to start until Hyprland is $hmin")"
             fi
         fi
     fi

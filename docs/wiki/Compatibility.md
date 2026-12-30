@@ -34,11 +34,11 @@ Ubuntu by the CI. hyprdesk is not on the AUR yet.
 
 ## Login managers
 
-- **Inside Hyprland** mode keeps your login manager and session: hyprdesk
+- **In the current session** mode keeps your login manager and session: Kinesis
   starts from `hyprland.lua`.
-- **Full desktop** mode uses greetd with the hyprdesk login screen, and
+- **Full install** mode uses greetd with the Kinesis login screen, and
   declares a “hyprdesk” session that any login manager can offer. Going back
-  to *inside Hyprland* restores your previous login manager.
+  to *in the current session* restores your previous login manager.
 
 ## freedesktop.org standards
 

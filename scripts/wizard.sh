@@ -3,7 +3,7 @@
 # (SC2034 : HYPRDESK_ROOT lu par deps.sh sourcé plus bas ; SC2015 : les
 # « cond && affiche || affiche » du récapitulatif sont voulus, les deux branches
 # affichent ; SC1111 : “ ” typographiques des traductions anglaises.)
-# Assistant d'installation de hyprdesk, sourcé par scripts/install.sh lancé
+# Assistant d'installation de Kinesis, sourcé par scripts/install.sh lancé
 # sans option au terminal (on ne lance pas ce fichier soi-même).
 #
 # 7 étapes : langue, compositeur, contrôles préalables, mode, clavier, options,
@@ -13,7 +13,7 @@
 # (scripts/install-plan.sh), le même que celui de l'assistant iced.
 #
 # Interface : whiptail s'il est là (paquet libnewt / whiptail / newt), aux
-# couleurs de hyprdesk ; sinon questions au terminal, en couleur. Un critère
+# couleurs de Kinesis ; sinon questions au terminal, en couleur. Un critère
 # de base manquant arrête tout juste après la langue. Rien n'est modifié avant
 # la confirmation finale.
 #   HYPRDESK_INSTALLER_TUI=0   questions au terminal même avec whiptail
@@ -30,7 +30,7 @@ t() { hyprdesk_t "$@"; }
 
 TUI=0
 command -v whiptail >/dev/null 2>&1 && [[ "${HYPRDESK_INSTALLER_TUI:-1}" != 0 ]] && TUI=1
-TITLE=" hyprdesk "
+TITLE=" Kinesis "
 WIZ_N=0
 WIZ_TOTAL=7
 WIZ_NAME=""
@@ -77,7 +77,7 @@ backtitle() {
     for ((i = 1; i <= WIZ_TOTAL; i++)); do
         if ((i <= WIZ_N)); then bar+="$I_FULL"; else bar+="$I_EMPTY"; fi
     done
-    printf ' hyprdesk · %s   %s  %s %d/%d : %s' "$(t "assistant d'installation" "setup assistant")" "$bar" \
+    printf ' Kinesis · %s   %s  %s %d/%d : %s' "$(t "assistant d'installation" "setup assistant")" "$bar" \
         "$(t "étape" "step")" "$WIZ_N" "$WIZ_TOTAL" "$WIZ_NAME"
 }
 wt() { whiptail --backtitle "$(backtitle)" --title "$TITLE" "$@"; }
@@ -173,7 +173,7 @@ quit() {
 
 # -- 1. Langue -----------------------------------------------------------------------
 if [[ "$TUI" == 0 ]]; then
-    hd_banner "hyprdesk · $(t "assistant d'installation" "setup assistant")" \
+    hd_banner "Kinesis · $(t "assistant d'installation" "setup assistant")" \
         "$(t "7 étapes, puis l'installation. Rien n'est modifié avant la confirmation." \
              "7 steps, then the install. Nothing is changed before you confirm.")"
 fi
@@ -211,7 +211,7 @@ choix_enum() {
             items+=("$v" "$l")
             [[ "$v" == "$PC_VALUE" ]] && defaut="$v"
             texte+="
-  · $l : $d"
+  · $l${d:+ : $d}"
         else
             texte+="
   · $l : $(t "non proposé" "not offered") ($d)"
@@ -232,20 +232,20 @@ plan_probe
 PLAN_TEXT="$(plan_choices)"
 
 # -- 3. Contrôles préalables : rien ne va plus loin si un critère de base manque ------
-wiz "Contrôles préalables" "Preflight checks"
+wiz "Contrôles et dépendances" "Checks and dependencies"
 WELCOME="$(t "Bienvenue ! Cet assistant installe le bureau sur $(plan_compositeur_label "$COMPOSITEUR")." "Welcome! This assistant installs the desktop on $(plan_compositeur_label "$COMPOSITEUR").")
 
 $(t "  1. Langue                  ✔
   2. Compositeur             ✔
-  3. Contrôles préalables    ← maintenant
-  4. Mode : bureau complet, ou votre écran de connexion
+  3. Contrôles, dépendances  ← maintenant
+  4. Mode : complète (greetd), ou dans la session courante
   5. Clavier
   6. Options
   7. Récapitulatif, puis installation (5 à 10 min la première fois)" \
 "  1. Language                ✔
   2. Compositor              ✔
-  3. Preflight checks        ← now
-  4. Mode: full desktop, or your login screen
+  3. Checks, dependencies    ← now
+  4. Mode: full (greetd), or in the current session
   5. Keyboard
   6. Options
   7. Summary, then install (5 to 10 min the first time)")
@@ -266,11 +266,11 @@ else t "Essai sans risque : avant de toucher à quoi que ce soit, l'installation
 sauvegarde l'état actuel (configuration Hyprland, thèmes, applications par
 défaut, services, écran de connexion, paquets ajoutés). Pour revenir en
 arrière, à tout moment :
-  ./scripts/uninstall.sh --restore    tout remis comme avant hyprdesk" \
+  ./scripts/uninstall.sh --restore    tout remis comme avant Kinesis" \
 "Risk-free trial: before touching anything, the install backs up the current
 state (Hyprland configuration, themes, default applications, services, login
 screen, added packages). To go back, at any time:
-  ./scripts/uninstall.sh --restore    everything put back as before hyprdesk"
+  ./scripts/uninstall.sh --restore    everything put back as before Kinesis"
 fi)"
 PREFLIGHT=0
 REPORT=""
@@ -318,6 +318,13 @@ if [[ "$TUI" == 1 ]]; then
 $(t "Tout est en ordre. Suivant : le mode d'installation." "All good. Next: the install mode.")" || quit
 fi
 
+# Les facultatives absentes : décidé ici, l'installation ne s'arrête plus pour
+# le demander. Rien ne manque : rien à demander.
+OPT_DEPS_CHOISIES=""
+if [[ -n "$(hyprdesk_optdeps_missing "$(hyprdesk_pm)")" ]]; then
+    OPT_DEPS_CHOISIES="$(choix_enum optional_deps ask)" || quit
+fi
+
 # -- 4. Mode d'installation ---------------------------------------------------------
 wiz "Mode d'installation" "Install mode"
 MODE="$(choix_enum mode hyprland)" || quit
@@ -359,6 +366,7 @@ ARGS=()
 add_args() { local x; while IFS= read -r x; do [[ -n "$x" ]] && ARGS+=("$x"); done < <(plan_args_for "$@"); }
 plan_choice compositor && add_args enum "$PC_ARG" "$COMPOSITEUR"
 plan_choice mode && add_args enum "$PC_ARG" "$MODE"
+[[ -z "$OPT_DEPS_CHOISIES" ]] || { plan_choice optional_deps && add_args enum "$PC_ARG" "$OPT_DEPS_CHOISIES"; }
 plan_choice lang && add_args enum "$PC_ARG" "$LANG_CHOICE"
 plan_choice keyboard && add_args text "$PC_ARG" "$KEYBOARD"
 for id in "${BOOL_IDS[@]}"; do
@@ -397,15 +405,13 @@ $( # Avec Kinesis, rien à remettre comme avant : ses fichiers sont à part.
     retour="./scripts/uninstall.sh --restore"
     [[ "$COMPOSITEUR" != kinesis ]] || retour="./scripts/uninstall.sh"
     t "Ensuite : compilation et installation en étapes numérotées (5 à 10 min la
-première fois). L'étape « Dépendances facultatives » propose d'installer celles
-qui manquent (veille, captures, Bluetooth…), puis un bilan dit ce qu'il reste
-à faire. sudo est demandé pour les paquets, le clavier du système et l'écran
-de connexion. Le mode se change en relançant l'installation.
+première fois), puis un bilan dit ce qu'il reste à faire. sudo est demandé
+pour les paquets, le clavier du système et l'écran de connexion. Le mode se
+change en relançant l'installation.
 
 Sauvegarde avant toute modification (${ORIGINE_DIR_SHOWN}) ; marche
 arrière à tout moment : $retour (essai : --dry-run)." "Then: build and install in numbered steps (5 to 10 min the first time).
-The “Optional dependencies” step offers to install the missing ones (idle,
-screenshots, Bluetooth…), then a report says what is left to do. sudo is asked
+Then a report says what is left to do. sudo is asked
 for packages, the system keyboard and the login screen. The mode is changed
 by running the install again.
 
