@@ -912,7 +912,7 @@ fn parametres(app: &App) -> El<'_> {
     page(
         app,
         t("Paramètres"),
-        t("Préférences de HyprStore."),
+        t("Préférences de KStore."),
         col.into(),
     )
 }

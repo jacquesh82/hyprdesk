@@ -94,14 +94,14 @@ pub const CHARACTERS_LABEL: &str = "Emoji et symboles";
 
 /// Libellé du raccourci des fichiers (MLG-441) : HyprFiles, sinon le
 /// gestionnaire choisi dans Réglages → Applications.
-pub const FILES_LABEL: &str = "Ouvrir les fichiers (HyprFiles)";
+pub const FILES_LABEL: &str = "Ouvrir les fichiers (KFiles)";
 
 /// Libellé du raccourci du terminal (MLG-454) : le terminal choisi dans
 /// Réglages → Applications (HyprTerm, kitty…).
 pub const TERMINAL_LABEL: &str = "Ouvrir un terminal";
 
 /// Libellé du raccourci du moniteur système (MLG-524) : HyprPerf.
-pub const PERFMON_LABEL: &str = "Moniteur système (HyprPerf)";
+pub const PERFMON_LABEL: &str = "Moniteur système (KPerf)";
 
 /// Libellé du raccourci de l'accès clavier complet (HIG ENT-01).
 pub const ACCESS_LABEL: &str = "Accès clavier complet";

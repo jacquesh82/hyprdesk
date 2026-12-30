@@ -2504,7 +2504,7 @@ fn main() -> ExitCode {
             let Some(cmd) = hyprdesk::companion::perfmon_command(&rest) else {
                 eprintln!(
                     "{}",
-                    hyprdesk::i18n::tr("hyprdesk : HyprPerf (kinesis-perfmon) n'est pas installé")
+                    hyprdesk::i18n::tr("hyprdesk : KPerf (kinesis-perfmon) n'est pas installé")
                 );
                 return ExitCode::FAILURE;
             };

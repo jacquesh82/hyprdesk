@@ -428,7 +428,7 @@ impl App {
         } else {
             &self.nom
         };
-        format!("{point}{nom} — HyprNote")
+        format!("{point}{nom} — KNotes")
     }
 
     pub fn theme(&self) -> Theme {

@@ -17,13 +17,13 @@ use std::path::PathBuf;
 use app::Demande;
 
 const AIDE: &str = "\
-kinesis-note (HyprNote) — bloc-notes, texte brut et Markdown
+kinesis-note (KNotes) — bloc-notes, texte brut et Markdown
 
 Usage : hyprnote [<fichier>] [--new] [--new-window] [--folder <dossier>]
 
   <fichier>     ouvre ce fichier (créé à l'enregistrement s'il n'existe pas) ;
                 déjà ouvert : sa fenêtre passe devant, sur son onglet ; une
-                fenêtre HyprNote sur ce bureau : un onglet chez elle
+                fenêtre KNotes sur ce bureau : un onglet chez elle
   --new         commence une nouvelle note
   --new-window  une fenêtre de plus, même sur un fichier déjà ouvert
                 (sans fichier, une seconde fenêtre commence une nouvelle note)

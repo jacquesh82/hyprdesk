@@ -221,6 +221,18 @@ if { [[ "$ARGC" == 0 ]] || [[ "$ARGC" == 1 && "$NO_GUI" == 1 ]]; } \
     && [[ -t 0 && -t 1 ]] && [[ "${HYPRDESK_WIZARD:-1}" != 0 ]]; then
     gui_t() { if [[ "${LANG:-}" == fr* ]]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
     GUI_WHY="" GUI_BIN=""
+    # D'abord ce qui manque, quel que soit l'assistant : celui d'un Kinesis
+    # déjà installé a les pages de sa version (MLG-831). Un sous-shell : le
+    # reste du script source ces fichiers plus loin, à son heure.
+    printf '\n%s\n' "$(gui_t "Prérequis et dépendances :" "Prerequisites and dependencies:")"
+    (
+        HYPRDESK_ROOT="$PWD"
+        # shellcheck source=ui.sh disable=SC1091
+        source scripts/ui.sh
+        # shellcheck source=deps.sh disable=SC1091
+        source scripts/deps.sh
+        hyprdesk_deps_report
+    ) || true
     if [[ "$NO_GUI" == 1 ]]; then
         :
     elif [[ -z "${WAYLAND_DISPLAY:-}" ]]; then
@@ -285,6 +297,9 @@ if { [[ "$ARGC" == 0 ]] || [[ "$ARGC" == 1 && "$NO_GUI" == 1 ]]; } \
         # 75 : l'assistant n'a pas pu s'ouvrir et rien n'a été lancé ;
         # sinon, le code de l'installation qu'il a conduite (ou 0 : annulée).
         GUI_RC=0
+        [[ "$GUI_BIN" == "$GUI_CACHE"/* ]] || printf '\n%s\n' "$(gui_t \
+            "L'assistant s'ouvre avec le Kinesis déjà installé ($("$GUI_BIN" --version 2>/dev/null)) : ses pages sont celles de cette version." \
+            "The assistant opens from the Kinesis already installed ($("$GUI_BIN" --version 2>/dev/null)): its pages are those of that version.")"
         "$GUI_BIN" install-wizard --script-dir "$PWD" || GUI_RC=$?
         if [[ "$GUI_RC" != 75 ]]; then
             [[ "$GUI_BIN" == "$GUI_CACHE"/* ]] && rm -rf -- "$GUI_CACHE"
@@ -691,7 +706,7 @@ if ((${#APPS[@]} > 0)); then
                 fi
             done < <(hyprdesk_hyprnote_defaults)
             if ((${#POSES[@]} > 0)); then
-                hd_ok "$(t "HyprNote ouvre par défaut :" "HyprNote opens by default:") ${POSES[*]}"
+                hd_ok "$(t "KNotes ouvre par défaut :" "KNotes opens by default:") ${POSES[*]}"
             fi
         fi
     fi
@@ -714,8 +729,8 @@ done
 # même : ils sont dans son dossier.
 if [[ "${FROM_SOURCE:-0}" == 1 ]] && ((!KINESIS)); then
     plan_step helper \
-        "Gestes root (imprimantes, groupes, ménage, langues, GPU, mises à jour, écran de connexion, groupes de HyprPerf sans systemd) : un binaire vérifié, une autorisation polkit par geste." \
-        "Root actions (printers, groups, cleanup, languages, GPU, updates, login screen, HyprPerf groups without systemd): one checked binary, one polkit authorization per action."
+        "Gestes root (imprimantes, groupes, ménage, langues, GPU, mises à jour, écran de connexion, groupes de KPerf sans systemd) : un binaire vérifié, une autorisation polkit par geste." \
+        "Root actions (printers, groups, cleanup, languages, GPU, updates, login screen, KPerf groups without systemd): one checked binary, one polkit authorization per action."
     HELPER_BUILD="${CARGO_TARGET_DIR:-target}/release/hyprdesk-helper"
     HELPER_DST=/usr/local/bin/hyprdesk-helper
     HELPER_POLICY=/usr/share/polkit-1/actions/io.github.jacquesh82.hyprdesk.helper-local.policy
@@ -734,8 +749,8 @@ if [[ "${FROM_SOURCE:-0}" == 1 ]] && ((!KINESIS)); then
             hd_warn "$(t "helper root non posé : les gestes d'administration gardent leur ancien chemin (pkexec direct)" \
                          "root helper not installed: administrator actions keep their former path (direct pkexec)")"
             [[ "$(hyprdesk_init)" == systemd ]] \
-                || hd_note "$(t "sans lui et sans systemd, les groupes de HyprPerf (plafonds, gel, règles) restent inactifs ; un administrateur peut le poser une fois pour tous les comptes" \
-                                "without it and without systemd, HyprPerf groups (caps, freeze, rules) stay inactive; an administrator can install it once for every account")"
+                || hd_note "$(t "sans lui et sans systemd, les groupes de KPerf (plafonds, gel, règles) restent inactifs ; un administrateur peut le poser une fois pour tous les comptes" \
+                                "without it and without systemd, KPerf groups (caps, freeze, rules) stay inactive; an administrator can install it once for every account")"
         fi
         rm -f "$HELPER_POLICY_NEW"
     fi

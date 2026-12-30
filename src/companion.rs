@@ -260,7 +260,7 @@ mod tests {
         let declares: Vec<&str> = desktop
             .lines()
             .find_map(|l| l.strip_prefix("MimeType="))
-            .expect("MimeType du .desktop de HyprNote")
+            .expect("MimeType du .desktop de KNotes")
             .split(';')
             .filter(|t| !t.is_empty())
             .collect();

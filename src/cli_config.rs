@@ -822,15 +822,15 @@ pub static KEYS: &[Key] = keys![
         |c| c.general.keys.characters.clone(),
         |s, v, c| { s.key_characters = Some(combo(v)?); Ok(()) },
         |s| s.key_characters = None;
-    "keys.files", "keys", "raccourci | none — ouvrir les fichiers : HyprFiles (kinesis-scout), sinon le gestionnaire choisi dans Réglages → Applications (SUPER + E, hyprdesk files)",
+    "keys.files", "keys", "raccourci | none — ouvrir les fichiers : KFiles (kinesis-scout), sinon le gestionnaire choisi dans Réglages → Applications (SUPER + E, hyprdesk files)",
         |c| c.general.keys.files.clone(),
         |s, v, c| { s.key_files = Some(combo(v)?); Ok(()) },
         |s| s.key_files = None;
-    "keys.terminal", "keys", "raccourci | none — ouvrir un terminal : celui choisi dans Réglages → Applications, HyprTerm compris (SUPER + Return, hyprdesk term)",
+    "keys.terminal", "keys", "raccourci | none — ouvrir un terminal : celui choisi dans Réglages → Applications, KTerm compris (SUPER + Return, hyprdesk term)",
         |c| c.general.keys.terminal.clone(),
         |s, v, c| { s.key_terminal = Some(combo(v)?); Ok(()) },
         |s| s.key_terminal = None;
-    "keys.perfmon", "keys", "raccourci | none — ouvrir HyprPerf, le moniteur système : performances, processus, groupes (SUPER + ALT + Delete, hyprdesk perfmon)",
+    "keys.perfmon", "keys", "raccourci | none — ouvrir KPerf, le moniteur système : performances, processus, groupes (SUPER + ALT + Delete, hyprdesk perfmon)",
         |c| c.general.keys.perfmon.clone(),
         |s, v, c| { s.key_perfmon = Some(combo(v)?); Ok(()) },
         |s| s.key_perfmon = None;

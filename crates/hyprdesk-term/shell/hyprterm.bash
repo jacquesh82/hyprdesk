@@ -1,6 +1,6 @@
-# HyprTerm — intégration du shell pour bash (MLG-574).
+# KTerm — intégration du shell pour bash (MLG-574).
 #
-# HyprTerm lance bash avec `--posix` et `ENV` pointé sur ce fichier : en mode
+# KTerm lance bash avec `--posix` et `ENV` pointé sur ce fichier : en mode
 # posix, un bash interactif ne lit que `$ENV`. Le fichier quitte le mode
 # posix, charge les fichiers de démarrage habituels, puis pose les marques
 # OSC 133 (invite, début de saisie, commande lancée, commande finie) et le
@@ -103,7 +103,7 @@ _ht_preexec() {
         builtin return
     fi
     # « numéro, « * » ou espace, espace, commande » : une espace en tête de
-    # la commande est gardée, HyprTerm ne retient pas ces commandes-là.
+    # la commande est gardée, KTerm ne retient pas ces commandes-là.
     [[ "$c" =~ ^[[:space:]]*[0-9]+[*\ ]\ (.*)$ ]] && c="${BASH_REMATCH[1]}"
     _ht_enc "$c"
     builtin printf '\e]133;C;cmdline_url=%s\a' "$REPLY"

@@ -50,7 +50,7 @@ impl Design {
 
     pub fn theme(&self) -> Theme {
         Theme::custom(
-            "HyprCalc",
+            "KCalc",
             iced::theme::Palette {
                 background: self.fond,
                 text: self.encre,

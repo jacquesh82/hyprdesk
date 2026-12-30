@@ -76,7 +76,7 @@ async fn inhibit(logind: &zbus::Proxy<'_>) -> zbus::Result<OwnedFd> {
             "Inhibit",
             &(
                 "sleep",
-                "HyprTerm",
+                "KTerm",
                 hyprdesk_i18n::tr("Finir le dessin en cours"),
                 "delay",
             ),

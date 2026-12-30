@@ -16,16 +16,16 @@ carries one package for the desktop and one per application, each as `.deb` (amd
 | Package | What it holds | Needs the desktop |
 | --- | --- | --- |
 | `hyprdesk` | The desktop: daemon, lock and login screens, polkit agent, portals, theme engine, file index | — |
-| `hyprfiles` | HyprFiles, the file manager | no |
-| `hyprterm` | HyprTerm, the terminal | no |
-| `hyprperf` | HyprPerf, the system monitor | no |
-| `hyprstore` | HyprStore, the software center (preview) | no |
-| `hyprnote` | HyprNote, the text editor | no |
-| `hyprcalc` | HyprCalc, the calculator | no |
-| `hyprdisk` (after 0.5.2) | HyprDisk, the disk usage analyzer | no |
+| `hyprfiles` | KFiles, the file manager | no |
+| `hyprterm` | KTerm, the terminal | no |
+| `hyprperf` | KPerf, the system monitor | no |
+| `hyprstore` | KStore, the software center (preview) | no |
+| `hyprnote` | KNotes, the text editor | no |
+| `hyprcalc` | KCalc, the calculator | no |
+| `hyprdisk` (after 0.5.2) | KDisk, the disk usage analyzer | no |
 
-Until 0.5.1, the `hyprdesk` package also held HyprFiles, HyprTerm, HyprPerf
-and HyprStore, and `hyprdesk-apps` held HyprNote and HyprCalc. **When you
+Until 0.5.1, the `hyprdesk` package also held KFiles, KTerm, KPerf
+and KStore, and `hyprdesk-apps` held KNotes and KCalc. **When you
 update by hand, install the packages of the applications you use along with
 `hyprdesk`**: updating `hyprdesk` alone removes the four it used to hold.
 `scripts/update.sh` does it for you.
@@ -106,13 +106,13 @@ Arch, `makepkg -si` in [`packaging/hyprfiles/`](../packaging/hyprfiles/) or
 
 ## Public mirrors
 
-HyprFiles, HyprTerm, HyprPerf, HyprNote, HyprCalc and
+KFiles, KTerm, KPerf, KNotes, KCalc and
 HyprIndex (the file index daemon, `crates/hyprdesk-index`) each have their own
-repository ([kinesis-scout](https://github.com/jacquesh82/kinesis-scout),
-[kinesis-term](https://github.com/jacquesh82/kinesis-term),
-[kinesis-perfmon](https://github.com/jacquesh82/kinesis-perfmon),
-[kinesis-note](https://github.com/jacquesh82/kinesis-note),
-[kinesis-calc](https://github.com/jacquesh82/kinesis-calc),
+repository ([kinesis-scout](https://github.com/jacquesh82/kfiles),
+[kinesis-term](https://github.com/jacquesh82/kterm),
+[kinesis-perfmon](https://github.com/jacquesh82/kperf),
+[kinesis-note](https://github.com/jacquesh82/knotes),
+[kinesis-calc](https://github.com/jacquesh82/kcalc),
 [hyprindex](https://github.com/jacquesh82/hyprindex)), with their
 packaging and CI. This repository stays the source of truth: every
 push to `main` touching them is synced by `scripts/miroir.sh`

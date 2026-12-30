@@ -242,7 +242,7 @@ impl App {
     }
 
     pub fn titre(&self) -> String {
-        format!("HyprCalc — {}", self.mode.titre())
+        format!("KCalc — {}", self.mode.titre())
     }
 
     pub fn theme(&self) -> Theme {

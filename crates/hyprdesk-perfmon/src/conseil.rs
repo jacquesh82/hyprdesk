@@ -27,7 +27,7 @@ pub const CONSOMMATEUR: &str = "perfmon";
 const GROUPES_MAX: usize = 6;
 
 /// Consignes données au modèle.
-pub const CONSIGNES: &str = r#"Tu es LYRA, l'assistante du bureau hyprdesk. HyprPerf (le moniteur système) te décrit un poste Linux et ce qui y tourne. Propose des groupes de ressources pertinents : des cgroups v2 de la personne (slices), dans lesquels elle lancera ses programmes par « hyprperf run <groupe> -- <commande> ».
+pub const CONSIGNES: &str = r#"Tu es LYRA, l'assistante du bureau hyprdesk. KPerf (le moniteur système) te décrit un poste Linux et ce qui y tourne. Propose des groupes de ressources pertinents : des cgroups v2 de la personne (slices), dans lesquels elle lancera ses programmes par « hyprperf run <groupe> -- <commande> ».
 
 Règles :
 - Pars de l'usage réel décrit (programmes gourmands, pression, groupes déjà posés) : un groupe doit protéger la fluidité du bureau ou borner un programme qui déborde. Pas de groupe pour un programme léger.
@@ -222,14 +222,14 @@ impl Proposition {
     /// Fichier de la slice, avec l'origine et la raison en commentaire.
     pub fn fichier(&self) -> String {
         let mut c = vec![
-            "Proposé par LYRA dans HyprPerf (kinesis-perfmon).".to_string(),
+            "Proposé par LYRA dans KPerf (kinesis-perfmon).".to_string(),
             self.pourquoi.clone(),
         ];
         for p in &self.programmes {
             c.push(format!("Lancer : hyprperf run {} -- {p}", self.unite));
         }
         cgroup::fichier_slice(
-            &format!("HyprPerf — {} (LYRA)", self.nom),
+            &format!("KPerf — {} (LYRA)", self.nom),
             &c,
             &self.proprietes,
         )
@@ -548,10 +548,7 @@ mod tests {
         assert_eq!(p.avertissements.len(), 2, "{:?}", p.avertissements);
         assert_eq!(p.programmes, vec!["cargo"]);
         let f = p.fichier();
-        assert!(
-            f.contains("Description=HyprPerf — Compilation (LYRA)"),
-            "{f}"
-        );
+        assert!(f.contains("Description=KPerf — Compilation (LYRA)"), "{f}");
         assert!(f.contains("# Lancer : hyprperf run hyprperf_compilation.slice -- cargo"));
         assert!(f.contains("CPUQuota=1900%"));
     }

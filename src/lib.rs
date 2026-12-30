@@ -223,12 +223,12 @@ Commandes :
                     occupation d'un dossier : par catégorie de fichiers et par sous-dossier, gardée en cache (--refresh : recalculer)
   browse [chemin]   ouvre le gestionnaire de fichiers choisi
   reveal <chemin>   Afficher dans le dossier : le gestionnaire de fichiers choisi ouvre le dossier, le fichier sélectionné
-  files             ouvre les fichiers : HyprFiles (kinesis-scout), sinon le gestionnaire choisi
+  files             ouvre les fichiers : KFiles (kinesis-scout), sinon le gestionnaire choisi
                     dans Réglages → Applications (raccourci keys.files, SUPER + E)
   term              ouvre un terminal : celui choisi dans Réglages → Applications
-                    (HyprTerm, kitty… ; raccourci keys.terminal, SUPER + Return)
+                    (KTerm, kitty… ; raccourci keys.terminal, SUPER + Return)
   perfmon [--tab <onglet>]
-                    ouvre HyprPerf, le moniteur système : performances, processus, groupes
+                    ouvre KPerf, le moniteur système : performances, processus, groupes
                     (raccourci keys.perfmon, SUPER + ALT + Delete)
   backup [status]   sauvegarde des données (restic) : état, destination, mot de passe au trousseau, prochaine copie
   backup init [--password-stdin] | run | schedule | snapshots

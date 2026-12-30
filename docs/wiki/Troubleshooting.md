@@ -69,7 +69,7 @@ the reason.
 because `hyprland.lua`, hyprdesk or a systemd service already starts it;
 `hyprdesk config set autostart off` turns XDG autostart off.
 
-**A disk is missing from HyprFiles.** USB and removable drives appear under
+**A disk is missing from KFiles.** USB and removable drives appear under
 *Removable devices*, other disks under *Locations*, mounted or not; mounting
 an internal disk asks for an administrator password. Disks the system itself
 uses (`/`, `/home`, `/boot`…) are reached through *File system*, and a locked

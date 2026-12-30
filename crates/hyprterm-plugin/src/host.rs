@@ -212,7 +212,7 @@ impl Shared {
         self.call(make(Reply(tx)));
         self.budget
             .paused(|| rx.recv_timeout(REPLY_TIME))
-            .map_err(|_| mlua::Error::runtime("HyprTerm n'a pas répondu"))
+            .map_err(|_| mlua::Error::runtime("KTerm n'a pas répondu"))
     }
 }
 

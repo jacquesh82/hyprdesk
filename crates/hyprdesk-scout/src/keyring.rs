@@ -31,7 +31,7 @@ pub async fn lookup(uri: &str) -> Result<Option<Password>, Error> {
 pub async fn store(uri: &str, password: Password) -> Result<(), Error> {
     let keyring = Keyring::open().await?;
     let attributes = attributes(uri);
-    let label = format!("HyprFiles · {uri}");
+    let label = format!("KFiles · {uri}");
     let secret = Secret::new(password.get().to_owned());
     match keyring.store(&label, &attributes, &secret).await {
         Err(Error::Locked) => {

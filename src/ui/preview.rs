@@ -1332,7 +1332,7 @@ impl Preview {
                 app("thunderbird", "Thunderbird", &["mail"]),
                 app(
                     "io.github.jacquesh82.HyprFiles",
-                    "HyprFiles",
+                    "KFiles",
                     &["scout", "fichiers"],
                 ),
             ]);
@@ -1724,7 +1724,7 @@ impl Preview {
             self.app.apps = Arc::new(vec![
                 app(
                     "io.github.jacquesh82.HyprFiles",
-                    "HyprFiles",
+                    "KFiles",
                     "system-file-manager-symbolic",
                     &["scout", "fichiers", "dossiers", "explorateur"],
                     "kinesis-scout",

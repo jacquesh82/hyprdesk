@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
 license = "GPL-3.0-or-later"
-description = "Règles communes aux objets fichiers de HyprFiles et du bureau hyprdesk : sélection, déplacer ou copier, presse-papiers de fichiers (design-plans/objets-fichiers)"
+description = "Règles communes aux objets fichiers de KFiles et du bureau hyprdesk : sélection, déplacer ou copier, presse-papiers de fichiers (design-plans/objets-fichiers)"
 publish = false
 
 [features]

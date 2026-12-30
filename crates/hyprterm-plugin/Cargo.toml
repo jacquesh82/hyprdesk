@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
 license = "GPL-3.0-only"
-description = "Plugins de HyprTerm : registre, hôte Lua bridé, API ht.*, permissions"
+description = "Plugins de KTerm : registre, hôte Lua bridé, API ht.*, permissions"
 publish = false
 
 [dependencies]

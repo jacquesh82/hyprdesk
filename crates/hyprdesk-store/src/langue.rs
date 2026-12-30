@@ -417,7 +417,7 @@ pub(crate) const EN: &[(&str, &str)] = &[
     ("Installation automatique", "Automatic install"),
     ("Télémétrie", "Telemetry"),
     ("Réglages lus dans {}", "Settings read from {}"),
-    ("Préférences de HyprStore.", "HyprStore preferences."),
+    ("Préférences de KStore.", "KStore preferences."),
     ("Diagnostic en cours…", "Running diagnostics…"),
     (
         "Lecture des outils et des caches.",

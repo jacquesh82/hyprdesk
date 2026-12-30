@@ -1,12 +1,12 @@
 [Desktop Entry]
 Type=Application
-Name=HyprCalc
+Name=KCalc
 GenericName=Calculator
 GenericName[fr]=Calculatrice
 Comment=Standard and scientific calculator, with graphs
 Comment[fr]=Calculatrice standard et scientifique, avec graphe
-Keywords=calculator;math;scientific;graph;plot;function;
-Keywords[fr]=calculatrice;calcul;maths;scientifique;graphe;courbe;fonction;
+Keywords=calculator;math;scientific;graph;plot;function;HyprCalc;
+Keywords[fr]=calculatrice;calcul;maths;scientifique;graphe;courbe;fonction;HyprCalc;
 Exec=hyprcalc
 TryExec=kinesis-calc
 Icon=io.github.jacquesh82.HyprCalc

@@ -85,9 +85,9 @@ impl Manifest {
         let api = t.get::<Option<i64>>("api").ok().flatten().unwrap_or(API);
         if api > API {
             return Err(if fr {
-                format!("demande l'API {api}, ce HyprNote a la {API}")
+                format!("demande l'API {api}, ce KNotes a la {API}")
             } else {
-                format!("needs API {api}, this HyprNote has {API}")
+                format!("needs API {api}, this KNotes has {API}")
             });
         }
         let mut permissions = Vec::new();

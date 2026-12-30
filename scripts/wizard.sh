@@ -193,7 +193,16 @@ PLAN_TEXT="$(plan_choices)"
 plan_choice lang
 mapfile -t ITEMS < <(items_of lang)
 wiz "Langue" "Language"
-LANG_CHOICE="$(menu "Langue / Language" "$UI" "${ITEMS[@]}")" || quit
+# whiptail efface le relevé que install.sh vient d'afficher : redit ici en bref,
+# en entier à l'étape 3 (MLG-831).
+LANG_TEXT="Langue / Language"
+if [[ "$TUI" == 1 ]]; then
+    MANQUE="$(hyprdesk_prereqs_missing | paste -sd, - | sed 's/,/, /g')"
+    LANG_TEXT+="
+$(t "Prérequis" "Prerequisites") : ${MANQUE:-$(t "tous présents" "all present")}
+$(t "Dépendances facultatives absentes" "Missing optional dependencies") : $(hyprdesk_optdeps_missing "$(hyprdesk_pm)" | grep -c .)"
+fi
+LANG_CHOICE="$(menu "$LANG_TEXT" "$UI" "${ITEMS[@]}")" || quit
 case "$LANG_CHOICE" in fr) UI=fr ;; en) UI=en ;; esac
 WIZ_NAME="$(t "Langue" "Language")"
 # Libellés du modèle dans la langue choisie.

@@ -225,7 +225,7 @@ impl App {
             head = head.push(
                 self.panorama_feedback(
                     button(
-                        text(crate::i18n::tr("Ouvrir HyprPerf"))
+                        text(crate::i18n::tr("Ouvrir KPerf"))
                             .size(crate::ui::tokens::ts(size))
                             .color(fg),
                     )

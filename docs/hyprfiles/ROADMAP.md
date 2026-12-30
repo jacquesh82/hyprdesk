@@ -1,4 +1,4 @@
-# Roadmap de HyprFiles
+# Roadmap de KFiles
 
 ## Disponible dans le binaire
 

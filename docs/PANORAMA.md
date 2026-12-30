@@ -22,14 +22,14 @@ ajoute ou retire un module) :
 | Module | Widget | Rôle |
 | --- | --- | --- |
 | Notes | `notes` | Lance l'éditeur réglé sur le workspace actif de l'écran choisi |
-| Terminal | `terminal` | Ouvre une fenêtre HyprTerm dans la zone d'accueil du côte à côte |
+| Terminal | `terminal` | Ouvre une fenêtre KTerm dans la zone d'accueil du côte à côte |
 | Lumières | `hue` | Pont Philips Hue local : pièces, lampes, curseurs, « Tout éteindre » |
 | LYRA vocale | `voice` | Micro de LYRA : ouvrir, couper, dernière phrase entendue |
 | Météo | `meteo` | Le temps qu'il fait, les heures à venir et les jours suivants (wttr.in, Open-Meteo en secours) |
 | Musique | `media` | Lecture en cours (MPRIS) |
 | Plateformes vidéo | `playlist` | Services du lecteur |
 | Horloge, Calendrier, Système | `clock`, `calendar`, `system` | Widgets du Panorama |
-| Coup d'œil | `quicklook` | Aperçu des fichiers choisis dans HyprFiles ou sur le bureau |
+| Coup d'œil | `quicklook` | Aperçu des fichiers choisis dans KFiles ou sur le bureau |
 | StreamDeck | `streamdeck` | Pavé de touches carrées : un appui lance la commande de la touche |
 
 Un média en cours (vidéo, radio, musique) se loge sous le sélecteur de
@@ -40,7 +40,7 @@ Plugins → Modules (bouton du pont, puis « Appairer ») ; sa clé reste dans
 `notes.command`, `notes.monitor`, `meteo.city`, `streamdeck.keys`.
 
 La tuile **Terminal** ouvre le côte à côte au besoin, puis place une nouvelle
-fenêtre HyprTerm dans la zone d'accueil. **Rendre la fenêtre** la remet sur le
+fenêtre KTerm dans la zone d'accueil. **Rendre la fenêtre** la remet sur le
 bureau avec la session en cours.
 
 La tuile Météo montre le temps qu'il fait (glyphe du jour ou de la nuit,
@@ -89,7 +89,7 @@ Code : logique dans `src/panorama/modules/`, tuiles dans
 
 ### Coup d'œil
 
-L'aperçu de tous les fichiers choisis dans HyprFiles ou sur le bureau, au
+L'aperçu de tous les fichiers choisis dans KFiles ou sur le bureau, au
 choix le plus récent des deux : un seul fichier est montré en grand, plusieurs
 en mosaïque (60 vignettes au plus, le nombre total est dit). Une vignette
 touchée passe en grand, « Mosaïque » y revient, « Coup d'œil » ouvre la
@@ -97,7 +97,7 @@ fenêtre d'aperçu, qui lit les sons et les vidéos. Les rendus sont ceux du Cou
 d'œil (images, PDF, documents, textes, vidéos, sons, dossiers) ; ils ne sont
 lus que si le module est à l'écran.
 
-HyprFiles dit sa sélection au démon par la socket de commande :
+KFiles dit sa sélection au démon par la socket de commande :
 `files-selection <total> <uri>…` (`hyprdesk_files::bridge`).
 
 ### StreamDeck

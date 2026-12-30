@@ -63,7 +63,7 @@ impl Kind {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Scout => "HyprFiles",
+            Self::Scout => "KFiles",
             Self::Thunar => "Thunar",
             Self::Nautilus => "Nautilus",
             Self::Dolphin => "Dolphin",
@@ -317,10 +317,7 @@ pub fn files_key_line(key: &str, scout: bool, chosen: Option<&str>) -> Option<(b
         return None;
     }
     Some(match files_plan(scout, chosen) {
-        FilesOpen::Scout => (
-            true,
-            crate::tr!("{k} ouvre HyprFiles (kinesis-scout)", k = k),
-        ),
+        FilesOpen::Scout => (true, crate::tr!("{k} ouvre KFiles (kinesis-scout)", k = k)),
         FilesOpen::Chosen(id) => (
             false,
             crate::tr!(
@@ -747,7 +744,7 @@ fn manager_lines(e: &Etat) -> Vec<(bool, String)> {
         out.push(if e.shows {
             (
                 true,
-                tr("Afficher dans le dossier, depuis une autre application : HyprFiles")
+                tr("Afficher dans le dossier, depuis une autre application : KFiles")
                     .to_string(),
             )
         } else {
@@ -757,10 +754,10 @@ fn manager_lines(e: &Etat) -> Vec<(bool, String)> {
                     .to_string(),
             )
         });
-        out.push((true, tr("Coup d'œil : espace dans HyprFiles").to_string()));
+        out.push((true, tr("Coup d'œil : espace dans KFiles").to_string()));
         out.push((
             true,
-            tr("Thème : HyprFiles suit la palette publiée par hyprdesk").to_string(),
+            tr("Thème : KFiles suit la palette publiée par hyprdesk").to_string(),
         ));
         return out;
     }

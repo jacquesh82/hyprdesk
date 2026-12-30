@@ -826,7 +826,7 @@ mod tests {
             &[
                 "[Desktop Entry]",
                 "; note",
-                "Name = HyprNote",
+                "Name = KNotes",
                 "Terminal=false",
                 "n: 12",
                 "Exec=a=b",

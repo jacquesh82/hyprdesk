@@ -46,7 +46,7 @@ async fn clicked(title: String, body: String) -> zbus::Result<bool> {
         .call(
             "Notify",
             &(
-                "HyprTerm",
+                "KTerm",
                 0u32,
                 crate::app::APP_ID,
                 title.as_str(),

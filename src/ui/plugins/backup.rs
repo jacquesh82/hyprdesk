@@ -680,7 +680,7 @@ impl App {
         // Liste effective : le réglage, puis ce qu'ajoute HyprFiles.
         if let Some(e) = &pr.sources_error {
             col = col.push(self.backup_small(
-                crate::tr!("Sélections de HyprFiles illisibles : {e}", e = e),
+                crate::tr!("Sélections de KFiles illisibles : {e}", e = e),
                 warn,
             ));
         } else if pr.sources.is_empty() {

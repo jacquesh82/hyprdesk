@@ -195,7 +195,7 @@ pub const DEPS: &[Dep] = &[
         name: "pkexec",
         probe: Probe::Program(&["pkexec"]),
         package: "polkit",
-        feature: "Mises à jour, assistant d'installation, groupes de HyprPerf sans systemd : autorisation (pkexec)",
+        feature: "Mises à jour, assistant d'installation, groupes de KPerf sans systemd : autorisation (pkexec)",
         essential: false,
     },
     Dep {
@@ -559,14 +559,14 @@ pub const DEPS: &[Dep] = &[
         name: "bsdtar",
         probe: Probe::Program(&["bsdtar"]),
         package: "libarchive",
-        feature: "Import de packs d'icônes ; HyprFiles : ouvrir et créer des archives",
+        feature: "Import de packs d'icônes ; KFiles : ouvrir et créer des archives",
         essential: false,
     },
     Dep {
         name: "7z",
         probe: Probe::Program(&["7z", "7za", "7zz"]),
         package: "7zip",
-        feature: "HyprFiles : archives 7z et RAR",
+        feature: "KFiles : archives 7z et RAR",
         essential: false,
     },
     Dep {
@@ -1087,7 +1087,7 @@ mod tests {
     /// Une ligne qui n'appartient qu'à une application autonome : son paquet
     /// la suggère, pas celui de hyprdesk (MLG-700).
     fn d_une_application(l: &Ligne) -> bool {
-        ["HyprFiles : ", "HyprTerm : "]
+        ["KFiles : ", "KTerm : "]
             .iter()
             .any(|a| l.fonction.starts_with(a))
     }
@@ -1218,7 +1218,7 @@ mod tests {
             (
                 "packaging/arch/PKGBUILD",
                 commun.as_str(),
-                &["Coup d'œil :", "HyprFiles :"][..],
+                &["Coup d'œil :", "KFiles :"][..],
             ),
         ] {
             let proposés = noms(&tableau_pkgbuild(pkgbuild, "optdepends"));

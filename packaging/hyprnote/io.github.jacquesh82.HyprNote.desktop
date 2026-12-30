@@ -1,12 +1,12 @@
 [Desktop Entry]
 Type=Application
-Name=HyprNote
+Name=KNotes
 GenericName=Notepad
 GenericName[fr]=Bloc-notes
 Comment=Notes in plain text and Markdown, kept as ordinary files
 Comment[fr]=Notes en texte brut et en Markdown, gardées en fichiers ordinaires
-Keywords=note;notepad;text;markdown;editor;write;
-Keywords[fr]=note;bloc-notes;texte;markdown;éditeur;écrire;
+Keywords=note;notepad;text;markdown;editor;write;HyprNote;
+Keywords[fr]=note;bloc-notes;texte;markdown;éditeur;écrire;HyprNote;
 Exec=hyprnote %f
 TryExec=kinesis-note
 Icon=io.github.jacquesh82.HyprNote

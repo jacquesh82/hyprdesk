@@ -10,6 +10,16 @@ and this project adheres to
 
 ### Added
 
+- **The applications take Kinesis names** — HyprFiles, HyprTerm, HyprPerf,
+  HyprStore, HyprNote, HyprCalc and HyprDisk are now shown as KFiles, KTerm,
+  KPerf, KStore, KNotes, KCalc and KDisk: windows, menus, Settings, installer and
+  documentation. Searching the old name in the launcher still finds them. The
+  commands (`hyprfiles`, `hyprterm`…), packages, settings folders and application
+  identifiers do not change. The public repositories follow: `kfiles`, `kterm`,
+  `kperf`, `knotes`, `kcalc`, with the old addresses redirected (MLG-830).
+- **The installer lists missing dependencies as soon as it starts** — in the
+  terminal, before either assistant opens. The window may come from an older
+  Kinesis already installed, whose pages did not show them first (MLG-831).
 - **The installer brings Kinesis** — the setup assistant now asks for the
   compositor first, in its window and in the terminal (`--compositor
   kinesis|hyprland`). Kinesis is the default: the `kinesis_desktop` package holds

@@ -1,6 +1,6 @@
 **A complete desktop environment for [Hyprland](https://hyprland.org), built on the freedesktop.org standards, that stays out of your way until you call it.**
 
-![hyprdesk desktop: HyprFiles showing a Pictures folder as thumbnails, HyprTerm with a colored git log, over the top bar, desktop icons, clock, calendar, and the dock](https://raw.githubusercontent.com/jacquesh82/hyprdesk/main/assets/screenshots/desktop.png)
+![hyprdesk desktop: KFiles showing a Pictures folder as thumbnails, KTerm with a colored git log, over the top bar, desktop icons, clock, calendar, and the dock](https://raw.githubusercontent.com/jacquesh82/hyprdesk/main/assets/screenshots/desktop.png)
 
 hyprdesk turns Hyprland into a full desktop without giving up tiling: a bar,
 a dock, a launcher, desktop icons and widgets, notifications, login and lock
@@ -28,7 +28,7 @@ expect from GNOME or KDE, drawn in hyprdesk's theme:
 - **XDG files**: desktop entries, icon themes, base and user directories,
   default apps in `hyprdesk-mimeapps.list`, and `~/.config/autostart`;
 - media players driven through **MPRIS**, recent files from
-  `recently-used.xbel` in the file dialog; HyprFiles follows the **Trash**
+  `recently-used.xbel` in the file dialog; KFiles follows the **Trash**
   specification and answers `org.freedesktop.FileManager1`, so *Show in
   folder* from any app opens it.
 
@@ -39,15 +39,15 @@ GTK, Qt, Electron and Flatpak apps find their dialogs and services in place.
 ## Current release: @VERSION@
 
 Every application now has a package of its own and installs without the
-desktop. HyprNote grows into a text editor: tabs, a file explorer and search,
+desktop. KNotes grows into a text editor: tabs, a file explorer and search,
 syntax colors, files of any size, column selection, LYRA and Lua plugins.
-HyprFiles gets a Get Info window in tabs and zoom, and Gentoo and NixOS get
+KFiles gets a Get Info window in tabs and zoom, and Gentoo and NixOS get
 recipes.
 
 Since 0.5, hyprdesk runs without systemd, on OpenRC with elogind. In full
 desktop, windows can behave the Windows 11 or the macOS way, with matching
-title bars and snapping. HyprTerm gains profiles, plugins and images,
-HyprFiles behavior profiles and video thumbnails, and the Panorama a YouTube
+title bars and snapping. KTerm gains profiles, plugins and images,
+KFiles behavior profiles and video thumbnails, and the Panorama a YouTube
 module.
 
 [What's new in @VERSION@](Release-Notes-@VERSION@) ·
@@ -79,11 +79,11 @@ module.
 
 | Program | What it is | Repository |
 | --- | --- | --- |
-| **HyprFiles** (`hyprfiles`) | The file manager, native Rust and iced | [jacquesh82/kinesis-scout](https://github.com/jacquesh82/kinesis-scout) |
-| **HyprTerm** (`hyprterm`) | The terminal, with an engine ported from kitty | [jacquesh82/kinesis-term](https://github.com/jacquesh82/kinesis-term) |
-| **HyprPerf** (`hyprperf`) | The system monitor, with groups per application | [jacquesh82/kinesis-perfmon](https://github.com/jacquesh82/kinesis-perfmon) |
-| **HyprNote** (`hyprnote`) | The text editor, for notes, Markdown and configuration files | [jacquesh82/kinesis-note](https://github.com/jacquesh82/kinesis-note) |
-| **HyprCalc** (`hyprcalc`) | The calculator, scientific and graphing | [jacquesh82/kinesis-calc](https://github.com/jacquesh82/kinesis-calc) |
+| **KFiles** (`hyprfiles`) | The file manager, native Rust and iced | [jacquesh82/kfiles](https://github.com/jacquesh82/kfiles) |
+| **KTerm** (`hyprterm`) | The terminal, with an engine ported from kitty | [jacquesh82/kterm](https://github.com/jacquesh82/kterm) |
+| **KPerf** (`hyprperf`) | The system monitor, with groups per application | [jacquesh82/kperf](https://github.com/jacquesh82/kperf) |
+| **KNotes** (`hyprnote`) | The text editor, for notes, Markdown and configuration files | [jacquesh82/knotes](https://github.com/jacquesh82/knotes) |
+| **KCalc** (`hyprcalc`) | The calculator, scientific and graphing | [jacquesh82/kcalc](https://github.com/jacquesh82/kcalc) |
 | **HyprIndex** (`hyprdesk-index`) | The file index behind the `:f` search | [jacquesh82/hyprindex](https://github.com/jacquesh82/hyprindex) |
 
 These repositories are mirrors: [hyprdesk](https://github.com/jacquesh82/hyprdesk)

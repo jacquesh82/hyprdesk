@@ -182,7 +182,7 @@ fn run(
         }
         // Un dépôt va à une fenêtre ouverte : sans HyprFiles lancé, rien à faire.
         Ok(_) if dropping => {
-            eprintln!("kinesis-scout: no HyprFiles window to drop into");
+            eprintln!("kinesis-scout: no KFiles window to drop into");
             return std::process::ExitCode::FAILURE;
         }
         Ok(ipc::Endpoint::Server(server)) => Some(server),

@@ -186,12 +186,9 @@ impl Veille {
         }
         self.essais += 1;
         match natif::activer(false) {
-            Ok(()) => tracing::info!("{}", crate::i18n::tr("groupes de HyprPerf activés")),
+            Ok(()) => tracing::info!("{}", crate::i18n::tr("groupes de KPerf activés")),
             Err(e) => {
-                tracing::info!(
-                    "{}",
-                    crate::tr!("groupes de HyprPerf inactifs : {e}", e = e)
-                )
+                tracing::info!("{}", crate::tr!("groupes de KPerf inactifs : {e}", e = e))
             }
         }
     }
@@ -449,7 +446,7 @@ async fn annoncer(a: Alerte) {
         "desktop-entry",
         zbus::zvariant::Value::from("io.github.jacquesh82.HyprPerf"),
     );
-    let titre = crate::i18n::tr("HyprPerf").to_string();
+    let titre = crate::i18n::tr("KPerf").to_string();
     let r: zbus::Result<u32> = proxy
         .call(
             "Notify",

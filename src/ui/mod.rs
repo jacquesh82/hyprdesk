@@ -3056,7 +3056,7 @@ impl App {
             async move {
                 tokio::task::spawn_blocking(move || {
                     if let Err(e) = crate::hypr::exec(&cmd) {
-                        tracing::warn!("HyprPerf : {e}");
+                        tracing::warn!("KPerf : {e}");
                     }
                 })
                 .await

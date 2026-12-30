@@ -10,7 +10,7 @@ mod ui;
 use app::{Demande, Onglet, Tri};
 
 const AIDE: &str = "\
-kinesis-perfmon (HyprPerf) — moniteur système : performances, processus, groupes (cgroups)
+kinesis-perfmon (KPerf) — moniteur système : performances, processus, groupes (cgroups)
 
 Usage : kinesis-perfmon [--tab performances|processus|groupes|regles] [--sort cpu|ram|disk|gpu]
                          [--pressure]

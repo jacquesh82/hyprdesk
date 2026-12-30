@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
 license = "GPL-3.0-or-later"
-description = "Plugins de HyprNote : registre, hôte Lua bridé, API hn.*, permissions, panneaux"
+description = "Plugins de KNotes : registre, hôte Lua bridé, API hn.*, permissions, panneaux"
 publish = false
 
 # Sans iced : l'application (hyprdesk-note) dessine les panneaux que les

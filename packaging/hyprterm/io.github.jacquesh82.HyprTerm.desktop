@@ -1,12 +1,12 @@
 [Desktop Entry]
 Type=Application
-Name=HyprTerm
+Name=KTerm
 GenericName=Terminal
 GenericName[fr]=Terminal
 Comment=Terminal emulator with kitty's engine, integrated with hyprdesk
 Comment[fr]=Émulateur de terminal au moteur de kitty, intégré à hyprdesk
-Keywords=shell;console;command;prompt;cli;
-Keywords[fr]=shell;console;commande;invite;ligne de commande;
+Keywords=shell;console;command;prompt;cli;HyprTerm;
+Keywords[fr]=shell;console;commande;invite;ligne de commande;HyprTerm;
 Exec=hyprterm
 TryExec=kinesis-term
 Icon=io.github.jacquesh82.HyprTerm

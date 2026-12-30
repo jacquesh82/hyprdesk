@@ -115,7 +115,7 @@ impl Manifest {
         let api = t.get::<Option<i64>>("api").ok().flatten().unwrap_or(API);
         if api > API {
             return Err(hyprdesk_i18n::tr!(
-                "demande l'API {a}, ce HyprTerm a la {b}",
+                "demande l'API {a}, ce KTerm a la {b}",
                 a = api,
                 b = API
             ));

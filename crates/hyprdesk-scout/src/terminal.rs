@@ -33,7 +33,7 @@ enum Dir {
 pub const KNOWN: [Known; 11] = [
     Known {
         program: "hyprterm",
-        name: "HyprTerm",
+        name: "KTerm",
         start: &[],
         dir: Dir::Separate("--working-directory"),
         exec: &["-e"],

@@ -223,10 +223,10 @@ const EN: &[(&str, &str)] = &[
     ("Appliquer", "Apply"),
     ("Écarter", "Discard"),
     (
-        "Les plugins ajoutent des fonctions à HyprNote. Les vôtres vont dans ~/.config/hyprnote/plugins ; ils n'agissent qu'avec les permissions affichées, et une modification vous est toujours proposée avant d'être appliquée.",
-        "Plugins add features to HyprNote. Yours go in ~/.config/hyprnote/plugins; they only act with the permissions shown, and a change is always shown to you before it is applied.",
+        "Les plugins ajoutent des fonctions à KNotes. Les vôtres vont dans ~/.config/hyprnote/plugins ; ils n'agissent qu'avec les permissions affichées, et une modification vous est toujours proposée avant d'être appliquée.",
+        "Plugins add features to KNotes. Yours go in ~/.config/hyprnote/plugins; they only act with the permissions shown, and a change is always shown to you before it is applied.",
     ),
-    ("livré avec HyprNote", "bundled with HyprNote"),
+    ("livré avec KNotes", "bundled with KNotes"),
     ("Couper", "Turn off"),
     ("Activer", "Turn on"),
     (
@@ -255,14 +255,14 @@ const EN: &[(&str, &str)] = &[
     ("Renommer", "Rename"),
     ("Prendre comme racine", "Use as root"),
     ("Copier le chemin", "Copy path"),
-    ("Montrer dans HyprFiles", "Show in HyprFiles"),
+    ("Montrer dans KFiles", "Show in KFiles"),
     ("Montrer dans les fichiers", "Show in file manager"),
     ("Mettre à la corbeille", "Move to trash"),
     ("« {} » mis à la corbeille", "“{}” moved to the trash"),
     ("Explorateur de fichiers", "File explorer"),
     (
-        "intégré à HyprNote, avec les composants de HyprFiles",
-        "built into HyprNote, with HyprFiles components",
+        "intégré à KNotes, avec les composants de KFiles",
+        "built into KNotes, with KFiles components",
     ),
     (
         "Parcourt les dossiers dans le volet de gauche (onglet Fichiers) : ouvrir dans un onglet, créer, renommer, mettre à la corbeille, glisser vers d'autres applications.",

@@ -373,7 +373,7 @@ mod tests {
         assert!(d.entry_icon(&dir).is_some());
         assert!(
             d.entry_icon(&file).is_none(),
-            "absent du thème : image de HyprFiles"
+            "absent du thème : image de KFiles"
         );
         assert!(
             d.want(d.entry_names(&file)).is_none(),

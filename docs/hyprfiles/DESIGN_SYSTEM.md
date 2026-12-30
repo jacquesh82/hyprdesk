@@ -1,4 +1,4 @@
-# Système de design de HyprFiles
+# Système de design de KFiles
 
 La fenêtre affiche les emplacements à gauche, les commandes et les onglets en haut, les fichiers au centre et le chemin en bas. Le panneau d’informations s’ajoute à droite selon la largeur. Les fenêtres utilisent les décorations et le placement du compositeur.
 

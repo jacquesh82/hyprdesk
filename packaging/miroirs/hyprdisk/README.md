@@ -1,4 +1,4 @@
-# HyprDisk
+# KDisk
 
 A disk usage analyzer for Linux, written in Rust with iced: see what takes up
 space, go into it, and send it to the trash.
@@ -22,11 +22,11 @@ space, go into it, and send it to the trash.
 
 ![The same folder as a map, next to its largest files](screenshots/map.png)
 
-HyprDisk is part of **[hyprdesk](https://github.com/jacquesh82/hyprdesk)**, a
+KDisk is part of **[hyprdesk](https://github.com/jacquesh82/hyprdesk)**, a
 desktop for Hyprland, and takes its colors when hyprdesk is there. It also runs
 on its own, in any Linux Wayland or X11 session.
 
-> **This repository is a mirror.** HyprDisk is developed in the hyprdesk
+> **This repository is a mirror.** KDisk is developed in the hyprdesk
 > repository (`crates/hyprdesk-disk`), which is the source of truth, and synced here
 > by `scripts/miroir.sh`; the synced commit is in [`HYPRDESK_SYNC`](HYPRDESK_SYNC).
 > Please open issues and pull requests on

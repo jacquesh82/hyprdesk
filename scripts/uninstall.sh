@@ -655,7 +655,7 @@ done
 # HyprNote, éditeur par défaut des fichiers texte (MLG-706) : ses lignes
 # partent avec lui, les autres choix restent.
 if ((!AUTRE)) && grep -qF "=$HYPRNOTE_DESKTOP" "$CFG/mimeapps.list" 2>/dev/null; then
-    do_ "$(t "HyprNote n'est plus l'éditeur par défaut des fichiers texte" "HyprNote is no longer the default text editor")" \
+    do_ "$(t "KNotes n'est plus l'éditeur par défaut des fichiers texte" "KNotes is no longer the default text editor")" \
         hyprdesk_hyprnote_defaults_remove "$CFG/mimeapps.list" || true
 fi
 if ((!KINESIS)); then
