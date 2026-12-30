@@ -8,6 +8,14 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- **Installing Kinesis from source no longer closes `/usr`** — extracting the
+  archive as root set `/usr` and its folders to mode 700 for a moment. If the
+  install stopped right then, no program could start for ordinary users, `sudo`
+  included. The archive now holds files only, and a failing progress animation no
+  longer stops the command it was waiting for (MLG-832).
+
 ### Added
 
 - **The applications take Kinesis names** — HyprFiles, HyprTerm, HyprPerf,
