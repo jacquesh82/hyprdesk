@@ -85,7 +85,12 @@ kinesis_archive() {
         find . \( -type f -o -type l \) | sed 's/^\.//' | LC_ALL=C sort > "$racine/liste"
         mv -- "$racine/liste" ".$KINESIS_LISTE"
         chmod 644 ".$KINESIS_LISTE"
-        tar --owner=0 --group=0 --numeric-owner -cf "$archive" -- *
+        # Les fichiers seuls, sans les dossiers : pour un dossier de l'archive
+        # déjà là, tar en root met ses droits à 700 le temps de l'extraction,
+        # même avec --no-overwrite-dir. /usr serait fermé à tout le monde, et
+        # le resterait si l'extraction s'arrêtait.
+        sed 's,^/,,' ".$KINESIS_LISTE" \
+            | tar --owner=0 --group=0 --numeric-owner --no-recursion -cf "$archive" -T -
     ) || rc=1
     rm -rf -- "$racine"
     return "$rc"
@@ -109,10 +114,12 @@ kinesis_pose() {
         [[ "$f" == /etc/* ]] || perimes+=("${racine%/}$f")
     done < <(LC_ALL=C comm -23 <(kinesis_fichiers "${racine%/}$KINESIS_LISTE") <(kinesis_fichiers "$nouvelle"))
     rm -f -- "$nouvelle"
-    # --no-overwrite-dir : /usr et ses dossiers gardent leurs droits. Un
-    # programme qui tourne est remplacé, pas réécrit.
+    # L'archive n'a aucun dossier (kinesis_archive) : /usr et les siens gardent
+    # leurs droits, même si l'extraction s'arrête ; ceux qui manquent sont créés
+    # lisibles par tous. Un programme qui tourne est remplacé, pas réécrit.
     # shellcheck disable=SC2016 # développé par le sh lancé en root
     hyprdesk_root /bin/sh -c '
+        umask 022
         tar -C "$1" --no-overwrite-dir -xpf "$2" || exit 1
         shift 2
         [ $# -eq 0 ] || rm -f -- "$@"

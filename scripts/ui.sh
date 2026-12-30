@@ -263,7 +263,9 @@ hd_run() {
             printf '\r\e[K  %s%s%s %s %s%s%s %s%s%s' "$C_ACCENT" "${HD_SPIN[i % n]}" "$C_RESET" "$label" \
                 "$C_GREY" "$(hd_duration $((SECONDS - start)))" "$C_RESET" "$C_DIM" "$last" "$C_RESET"
             i=$((i + 1))
-            sleep 0.2
+            # L'attente n'est que de l'affichage : son échec n'arrête pas la
+            # commande en cours, qui peut être un geste root à moitié fait.
+            sleep 0.2 || true
         done
         wait "$pid" || rc=$?
         printf '\r\e[K\e[?25h'
