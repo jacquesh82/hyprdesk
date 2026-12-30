@@ -180,10 +180,21 @@ impl App {
                 border: Border::default().rounded(3),
                 ..Default::default()
             });
-        let label = if o.muted {
-            crate::i18n::tr("muet").to_string()
+        let size = crate::ui::tokens::ts(13.0);
+        // Touche répétée : les chiffres roulent d'une valeur à l'autre.
+        let label: Element<'_, Msg> = if o.muted {
+            text(crate::i18n::tr("muet").to_string())
+                .font(self.font)
+                .size(size)
+                .color(fg)
+                .into()
         } else {
-            format!("{:.0} %", o.value * 100.0)
+            let percent = f64::from(o.value) * 100.0;
+            wonderful_iced::number(percent, format!("{percent:.0} %"))
+                .font(self.font)
+                .size(size)
+                .color(fg)
+                .into()
         };
         let content = match &o.note {
             // Une annonce : l'icône et le texte, sans jauge.
@@ -195,15 +206,7 @@ impl App {
                     .color(fg)
                     .width(Length::Fill),
             ],
-            None => row![
-                icon,
-                gauge,
-                text(label)
-                    .font(self.font)
-                    .size(crate::ui::tokens::ts(13.0))
-                    .color(fg)
-                    .width(52),
-            ],
+            None => row![icon, gauge, container(label).width(52)],
         };
         let card = container(content.spacing(14).align_y(Alignment::Center))
             .padding([0, 18])

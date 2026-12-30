@@ -73,6 +73,13 @@ pub fn set(d: Design) {
     if let Ok(mut w) = DESIGN.write() {
         *w = Some(Arc::new(d));
     }
+    pass_reduced_motion();
+}
+
+/// Mouvement réduit (utilisateur ou pack) transmis aux widgets animés de
+/// `wonderful_iced`.
+fn pass_reduced_motion() {
+    wonderful_iced::motion::set_reduced(motion().reduced);
 }
 
 /// Avancement mis en courbe du thème (MLG-271) ; linéaire en mouvement
@@ -127,6 +134,7 @@ pub fn set_user(
 ) -> bool {
     USER_REDUCED_TRANSPARENCY.store(reduced_transparency, Ordering::Relaxed);
     USER_REDUCED_MOTION.store(reduced_motion, Ordering::Relaxed);
+    pass_reduced_motion();
     USER_TEXT_SCALE.store(text_scale.clamp(0.75, 2.0).to_bits(), Ordering::Relaxed);
     let changed =
         USER_INCREASE_CONTRAST.swap(increase_contrast, Ordering::Relaxed) != increase_contrast;
