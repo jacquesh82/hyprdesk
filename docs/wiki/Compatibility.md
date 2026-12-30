@@ -48,7 +48,7 @@ notifications (`org.freedesktop.Notifications`, with the `Inhibit` /
 (`org.kde.StatusNotifierWatcher`), the polkit agent, the Secret Service
 (`org.freedesktop.secrets`, through myMFA), accessibility (`org.a11y.Bus`),
 the portals, default apps (`hyprdesk-mimeapps.list`) and XDG autostart.
-HyprFiles answers `org.freedesktop.FileManager1`. A service another program
+KFiles answers `org.freedesktop.FileManager1`. A service another program
 already holds is left in place until you hand it over from Settings, and an
 explicit choice is never touched. `hyprdesk doctor`, in its *freedesktop
 services* section, lists who holds each one.

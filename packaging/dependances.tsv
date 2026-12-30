@@ -50,7 +50,7 @@ brightnessctl	facultatif	prog:brightnessctl	brightnessctl	brightnessctl	brightne
 wayvnc	facultatif	prog:wayvnc	wayvnc	wayvnc	wayvnc	wayvnc	Bureau à distance par VNC (Réglages → Bureau à distance)	Remote desktop by VNC (Settings → Remote desktop)	tous
 rustdesk	facultatif	prog:rustdesk	rustdesk	-	-	-	Bureau à distance par RustDesk (Réglages → Bureau à distance)	Remote desktop by RustDesk (Settings → Remote desktop)	tous
 polkit-agent-helper-1	facultatif	fichier:/usr/lib/polkit-1/polkit-agent-helper-1,/usr/libexec/polkit-agent-helper-1,/usr/lib/polkit-agent-helper-1	polkit	polkitd	polkit	polkit	Authentification administrateur (agent polkit)	Administrator authentication (polkit agent)	tous
-pkexec	facultatif	prog:pkexec	polkit	pkexec	polkit	polkit	Mises à jour, assistant d'installation, groupes de HyprPerf sans systemd : autorisation (pkexec)	Updates, install assistant, HyprPerf groups without systemd: authorization (pkexec)	tous
+pkexec	facultatif	prog:pkexec	polkit	pkexec	polkit	polkit	Mises à jour, assistant d'installation, groupes de KPerf sans systemd : autorisation (pkexec)	Updates, install assistant, KPerf groups without systemd: authorization (pkexec)	tous
 xdg-mime	facultatif	prog:xdg-mime	xdg-utils	xdg-utils	xdg-utils	xdg-utils	Ouverture des fichiers hors de hyprdesk (xdg-open)	Opening files outside hyprdesk (xdg-open)	tous
 xdg-desktop-portal-hyprland	facultatif	fichier:/usr/share/xdg-desktop-portal/portals/hyprland.portal	xdg-desktop-portal-hyprland	xdg-desktop-portal-hyprland	xdg-desktop-portal-hyprland	xdg-desktop-portal-hyprland	Partage d'écran par les applications	Screen sharing by applications	hyprdesk
 xdg-desktop-portal-wlr	facultatif	fichier:/usr/share/xdg-desktop-portal/portals/wlr.portal	xdg-desktop-portal-wlr	xdg-desktop-portal-wlr	xdg-desktop-portal-wlr	xdg-desktop-portal-wlr	Partage d'écran par les applications, sur Kinesis	Screen sharing by applications, on Kinesis	kinesis_desktop
@@ -102,8 +102,8 @@ scanimage	facultatif	prog:scanimage	sane	sane-utils	sane-backends	sane-backends	
 sane-airscan	suggéré	-	sane-airscan	sane-airscan	sane-airscan	sane-airscan	Scanners réseau sans pilote (eSCL, WSD)	Driverless network scanners (eSCL, WSD)	tous
 pacman	facultatif	prog:pacman	pacman	-	-	-	Menu de l'application : version et paquet de l'application active	Application menu: version and package of the active application	tous
 rfkill	facultatif	prog:rfkill	util-linux	rfkill	util-linux	util-linux	Mode avion	Airplane mode	tous
-bsdtar	facultatif	prog:bsdtar	libarchive	libarchive-tools	bsdtar	bsdtar	Import de packs d'icônes ; HyprFiles : ouvrir et créer des archives	Icon pack import; HyprFiles: open and create archives	tous
-7z	facultatif	prog:7z,7za,7zz	7zip	7zip	7zip	7zip	HyprFiles : archives 7z et RAR	HyprFiles: 7z and RAR archives	tous
+bsdtar	facultatif	prog:bsdtar	libarchive	libarchive-tools	bsdtar	bsdtar	Import de packs d'icônes ; KFiles : ouvrir et créer des archives	Icon pack import; KFiles: open and create archives	tous
+7z	facultatif	prog:7z,7za,7zz	7zip	7zip	7zip	7zip	KFiles : archives 7z et RAR	KFiles: 7z and RAR archives	tous
 lspci	facultatif	prog:lspci	pciutils	pciutils	pciutils	pciutils	Cartes graphiques : nom du modèle	Graphics cards: model name	tous
 openssl	facultatif	prog:openssl	openssl	openssl	openssl	openssl	Bureau à distance par VNC : connexion chiffrée	Remote desktop over VNC: encrypted connection	tous
 pactl	facultatif	prog:pactl	libpulse	pulseaudio-utils	pulseaudio-utils	pulseaudio-utils	Son : volume suivi en direct (sinon relu toutes les 2 s)	Sound: volume followed live (otherwise read every 2 s)	tous
@@ -116,10 +116,10 @@ flatpak	suggéré	-	flatpak	flatpak	flatpak	flatpak	Mises à jour des applicatio
 unzip	suggéré	-	unzip	unzip	unzip	unzip	Thèmes au format .zip	.zip themes	tous
 git	suggéré	-	git	git	git	git	Plugins depuis un dépôt git	Plugins from a git repository	tous
 kitty	suggéré	-	kitty	kitty	kitty	kitty	Thème des applications (terminal)	Application theme (terminal)	tous
-kitty-terminfo	suggéré	-	kitty-terminfo	kitty-terminfo	kitty-terminfo	kitty-terminfo	HyprTerm : protocoles de kitty (TERM=xterm-kitty)	HyprTerm: kitty protocols (TERM=xterm-kitty)	tous
-gvfs-smb	suggéré	-	gvfs-smb	gvfs-backends	gvfs-smb	gvfs-backends	HyprFiles : greffon SMB (partages Windows)	HyprFiles SMB plugin (Windows shares)	tous
-gvfs-nfs	suggéré	-	gvfs-nfs	gvfs-backends	gvfs-nfs	gvfs-backends	HyprFiles : greffon NFS	HyprFiles NFS plugin	tous
-gvfs-dnssd	suggéré	-	gvfs-dnssd	gvfs-backends	gvfs	gvfs-backends	HyprFiles : greffon WebDAV (découverte DNS-SD)	HyprFiles WebDAV plugin (DNS-SD discovery)	tous
-sshfs	suggéré	-	sshfs	sshfs	fuse-sshfs	sshfs	HyprFiles : greffon SSHFS	HyprFiles SSHFS plugin	tous
+kitty-terminfo	suggéré	-	kitty-terminfo	kitty-terminfo	kitty-terminfo	kitty-terminfo	KTerm : protocoles de kitty (TERM=xterm-kitty)	KTerm: kitty protocols (TERM=xterm-kitty)	tous
+gvfs-smb	suggéré	-	gvfs-smb	gvfs-backends	gvfs-smb	gvfs-backends	KFiles : greffon SMB (partages Windows)	KFiles SMB plugin (Windows shares)	tous
+gvfs-nfs	suggéré	-	gvfs-nfs	gvfs-backends	gvfs-nfs	gvfs-backends	KFiles : greffon NFS	KFiles NFS plugin	tous
+gvfs-dnssd	suggéré	-	gvfs-dnssd	gvfs-backends	gvfs	gvfs-backends	KFiles : greffon WebDAV (découverte DNS-SD)	KFiles WebDAV plugin (DNS-SD discovery)	tous
+sshfs	suggéré	-	sshfs	sshfs	fuse-sshfs	sshfs	KFiles : greffon SSHFS	KFiles SSHFS plugin	tous
 mesa-vulkan-drivers	suggéré	-	-	mesa-vulkan-drivers	mesa-vulkan-drivers	-	Pilote Vulkan de Mesa (rendu de l'interface)	Mesa Vulkan driver (interface rendering)	tous
-elogind	suggéré	-	elogind	default-logind|logind	-	-	Session, veille et groupes de HyprPerf sans systemd (elogind)	Session, power and HyprPerf groups without systemd (elogind)	tous
+elogind	suggéré	-	elogind	default-logind|logind	-	-	Session, veille et groupes de KPerf sans systemd (elogind)	Session, power and KPerf groups without systemd (elogind)	tous

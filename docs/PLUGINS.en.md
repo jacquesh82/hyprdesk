@@ -35,7 +35,7 @@ a core component in `src/ui/desktop/`:
   background, glass-mode veil, icons and widgets, beside the Settings
   drawer), `view.rs` (drawing the icons), `grid.rs` (cells, keyboard),
   `selection.rs` (selection, lasso), `drop.rs` (drops), `bridge.rs` (drags
-  from and to HyprFiles), `ghost.rs` (what is being dragged, above the
+  from and to KFiles), `ghost.rs` (what is being dragged, above the
   windows), `layout.rs` (widgets laid out without overlapping). The plugin
   itself holds the Settings page, `snap_preview.rs` (where a dragged window
   will land) and `corners.rs` (hot corners: a 2 px square on
@@ -69,7 +69,7 @@ a core component in `src/ui/desktop/`:
   component — state, messages, keys, view, subscriptions — that the daemon
   mounts through `src/ui/quicklook_demon.rs`, lending it its look; its
   renderers without any UI in the shared `crates/hyprdesk-preview` crate,
-  used by the portal and HyprFiles too, MLG-462;
+  used by the portal and KFiles too, MLG-462;
   Space in `:f`, on a desktop icon or in the file dialog, `hyprdesk quicklook
   <path>`): a video or a sound plays (MLG-437) in a separate process
   (`hyprdesk media-player`, `crates/hyprdesk-preview/src/media_player.rs`: libmpv loaded at run time,
@@ -98,7 +98,7 @@ a core component in `src/ui/desktop/`:
   when the folder changes: recomputed by itself, the old figure shown
   meanwhile), and the walk is dropped on the next file or on close. The file
   dialog's preview pane shows a compact view; Thunar gets it through its
-  "Quick Look" action, which also applies to folders; HyprFiles shows it in
+  "Quick Look" action, which also applies to folders; KFiles shows it in
   the inspector and in Quick Look on a folder, through `hyprdesk dirstats
   <folder> --json` (same cache; without hyprdesk, it says so). The text
   equivalent is read by the screen reader and printed by `hyprdesk dirstats
@@ -688,7 +688,7 @@ each CLI key points to an existing package.
 | `workspaces` | Workspaces | persistent workspaces, application assignment, bar selector style, the “Workspaces” organising screen | `hypr.rs` (Hyprland rules), `ui/overview.rs` |
 | `layouts` | Layouts | default and per-workspace layout, Dwindle, Master, Scrolling options, custom layouts (`lua:<name>`), each layout's shortcuts | `tiling.rs` |
 | `apps` | Applications | default applications (browser, terminal, files, editor, images, video, audio, PDF, mail, AI), applied to the system (`xdg-mime`); only installed applications are offered (`TryExec` / `Exec` program present), recognized by the role's file type or by their freedesktop category (`WebBrowser`, `TextEditor`, `FileManager`, `Email`, `TerminalEmulator`); a choice that has gone missing is flagged “not installed” | `apps.rs` |
-| `terminal` | Terminal | HyprTerm's main options (behavior, starting profile, plugins), read and written through `hyprterm config`; button to its Preferences | `companion.rs` (`term_command`) → `kinesis-term` |
+| `terminal` | Terminal | KTerm's main options (behavior, starting profile, plugins), read and written through `hyprterm config`; button to its Preferences | `companion.rs` (`term_command`) → `kinesis-term` |
 | `assistant` | AI | tabs Assistant (LYRA, mindlog.hyprland_tools, with Claude Code, Codex or Zcode, and hyprdesk's context), Other AI services (providers, the provider of each feature, keys in the keyring) and SmartUI design (icons redrawn by AI, `hyprdesk-smartui` theme, automatic generation) | `assistant.rs`, `ai_services.rs`, `smartui.rs` |
 | `share` | Sharing | export / import of a setup or of the theme alone (archive) | `share.rs` |
 | `remote` | Remote desktop | control of the desktop from the local network, by wayvnc (VNC, run by `hyprdesk start`, TLS or RSA-AES, account or VNC password, view only, screen, clients) or RustDesk (through the RemoteDesktop portal: approval card and Bar module; local network only, approval, permanent password, through `hyprdesk-helper remote`); one server at a time | `wayvnc.rs`, `rustdesk.rs` |

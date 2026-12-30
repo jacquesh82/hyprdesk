@@ -1,4 +1,4 @@
-# HyprNote
+# KNotes
 
 A notepad for Linux, in plain text and Markdown, written in Rust with iced.
 Your notes are ordinary `.md` and `.txt` files in an ordinary folder: no
@@ -20,7 +20,7 @@ database, no account, no format of its own.
 - **Find anything**: search every note at once, without caring about case or
   accents (`ete` finds `Été`), or inside the open note.
 - **Nothing lost**: files are replaced atomically. If a note changed on disk
-  while you were editing it (a sync tool, another editor), HyprNote asks
+  while you were editing it (a sync tool, another editor), KNotes asks
   instead of overwriting. Deleting a note moves it to the trash.
 - **Any text file**: open one from your file manager or the terminal. Outside
   the notes folder, nothing is written until you press `Ctrl + S`. JSON, YAML,
@@ -39,11 +39,11 @@ database, no account, no format of its own.
 
 ![Search across notes: each result shows the line that matches](screenshots/search.png)
 
-HyprNote is part of **[hyprdesk](https://github.com/jacquesh82/hyprdesk)**, a
+KNotes is part of **[hyprdesk](https://github.com/jacquesh82/hyprdesk)**, a
 desktop for Hyprland, and takes its colors when hyprdesk is there. It also runs
 on its own, in any Linux Wayland or X11 session.
 
-> **This repository is a mirror.** HyprNote is developed in the hyprdesk
+> **This repository is a mirror.** KNotes is developed in the hyprdesk
 > repository (`crates/hyprdesk-note`), which is the source of truth, and synced here
 > by `scripts/miroir.sh`; the synced commit is in [`HYPRDESK_SYNC`](HYPRDESK_SYNC).
 > Please open issues and pull requests on
@@ -79,18 +79,18 @@ copying a block, a section or the document gives the Markdown source, and a
 code block gives its code alone. The same choices are in the right-click menu,
 in the editor too.
 
-The notes pane has a **Files** tab: a folder tree with HyprFiles' icons.
+The notes pane has a **Files** tab: a folder tree with KFiles' icons.
 Click a file to open it in a tab; right-click to create, rename, move to the
-trash or show it in HyprFiles. Drag files out to other applications, or drop
-them on HyprNote to open them. ←, →, ↑, ⌂ and ⟳ go back, forward, up, home
+trash or show it in KFiles. Drag files out to other applications, or drop
+them on KNotes to open them. ←, →, ↑, ⌂ and ⟳ go back, forward, up, home
 and reload.
 
 The **Search** tab searches the files under the explorer's root with
-HyprFiles' query language: `rapport ext:md`, `content:"to do" NOT path:old`,
+KFiles' query language: `rapport ext:md`, `content:"to do" NOT path:old`,
 `type:image size:>1mb`, `modified:last-week`… A `content:` search lists the
 matching lines; click one to open the file there.
 
-A file opened while a HyprNote window is on the current workspace becomes a
+A file opened while a KNotes window is on the current workspace becomes a
 tab in that window; on another workspace it gets its own window. Opening a
 file that is already open brings its window and tab forward instead of
 editing it twice.
@@ -118,7 +118,7 @@ Notes are in `Notes`, inside your Documents folder. To use another one, set
 follows `HYPRDESK_LANG` (`fr` or `en`), or the system language.
 
 Files up to 4 MiB open in the editor, in UTF-8. Larger ones, even larger than
-your memory, open in a reader: HyprNote reads only the part on screen and
+your memory, open in a reader: KNotes reads only the part on screen and
 indexes lines in the background, so the start shows at once. Syntax colors,
 line numbers and wrapping still apply; very long lines are shown in pieces.
 `Ctrl + F` searches the whole file, `Ctrl + G` goes to a line, `Page Up/Down`

@@ -306,7 +306,7 @@ mod tests {
             "",
             "file:///tmp/a%20b.png",
             "image/png",
-            ("HyprFiles", "hyprfiles %u"),
+            ("KFiles", "hyprfiles %u"),
             "2026-01-01T00:00:00Z",
         );
         let b = with_bookmark(
@@ -321,7 +321,7 @@ mod tests {
             &b,
             "file:///tmp/a%20b.png",
             "image/png",
-            ("HyprFiles", "hyprfiles %u"),
+            ("KFiles", "hyprfiles %u"),
             "2026-01-03T00:00:00Z",
         );
         assert_eq!(c.matches("<bookmark href=").count(), 2);

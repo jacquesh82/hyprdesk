@@ -1,4 +1,4 @@
-# HyprPerf
+# KPerf
 
 A system monitor and task manager for Linux, written in Rust with iced, that
 also manages **cgroups**, with or without systemd.
@@ -23,12 +23,12 @@ also manages **cgroups**, with or without systemd.
   the next login.
 - **Rules**: run a program in a group (`hyprperf run <group> -- <command>`),
   and program → group rules applied by hyprdesk's launcher.
-- **Without systemd** (OpenRC…): HyprPerf manages cgroups v2 itself. It needs
+- **Without systemd** (OpenRC…): KPerf manages cgroups v2 itself. It needs
   elogind, polkit and `hyprdesk-helper` (hyprdesk package), which gives your
   session its own cgroup; without them, Groups and Rules say what is missing.
 - **Suggestions**: groups proposed from what is running (builds, browsers,
   virtual machines…), checked before anything is created.
-- **One window**: opening HyprPerf again raises the open window on the tab
+- **One window**: opening KPerf again raises the open window on the tab
   asked for.
 
 ![Processes: list sorted by CPU, with user, memory, disk, priority and systemd group of each process](screenshots/processes.png)
@@ -37,14 +37,14 @@ also manages **cgroups**, with or without systemd.
 
 ![Rules: one scope per application, program → group rules, and what the hyprdesk daemon does on its own](screenshots/rules.png)
 
-HyprPerf is part of **[hyprdesk](https://github.com/jacquesh82/hyprdesk)**, a
+KPerf is part of **[hyprdesk](https://github.com/jacquesh82/hyprdesk)**, a
 desktop for Hyprland, where `SUPER + ALT + Delete` opens it and its daemon
 adds a foreground boost, runaway warnings, a memory guard for the desktop and
 the 24-hour history. It also runs on its own, in any Linux session.
 
-> **This repository is a mirror.** HyprPerf is developed in the hyprdesk
+> **This repository is a mirror.** KPerf is developed in the hyprdesk
 > repository (`crates/hyprdesk-perfmon`), which is the source of truth. Every
-> push to hyprdesk's `main` that touches HyprPerf is synced here by
+> push to hyprdesk's `main` that touches KPerf is synced here by
 > `scripts/miroir.sh`; the synced commit is in [`HYPRDESK_SYNC`](HYPRDESK_SYNC).
 > Please open issues and pull requests on
 > [hyprdesk](https://github.com/jacquesh82/hyprdesk/issues).

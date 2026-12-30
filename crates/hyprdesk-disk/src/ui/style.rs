@@ -54,7 +54,7 @@ impl Design {
 
     pub fn theme(&self) -> Theme {
         Theme::custom(
-            "HyprDisk",
+            "KDisk",
             iced::theme::Palette {
                 background: self.fond,
                 text: self.encre,

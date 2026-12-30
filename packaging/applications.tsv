@@ -18,10 +18,10 @@
 #   crate     celle qui le construit (cargo build -p). C'est aussi le nom du
 #             programme jusqu'à la 0.5.2, gardé en lien : raccourcis, scripts et
 #             bureau pas encore à jour l'appellent (MLG-822)
-hyprfiles	kinesis-scout	HyprFiles, le gestionnaire de fichiers	HyprFiles, the file manager	xdg-utils	hyprdesk-scout
-hyprterm	kinesis-term	HyprTerm, le terminal	HyprTerm, the terminal	-	hyprdesk-term
-hyprperf	kinesis-perfmon	HyprPerf, le moniteur système	HyprPerf, the system monitor	-	hyprdesk-perfmon
-hyprstore	kinesis-store	HyprStore, le centre logiciel	HyprStore, the software center	-	hyprdesk-store
-hyprnote	kinesis-note	HyprNote, le bloc-notes	HyprNote, the notepad	-	hyprdesk-note
-hyprcalc	kinesis-calc	HyprCalc, la calculatrice	HyprCalc, the calculator	-	hyprdesk-calc
-hyprdisk	kinesis-disk	HyprDisk, l'analyseur de disques	HyprDisk, the disk usage analyzer	xdg-utils	hyprdesk-disk
+hyprfiles	kinesis-scout	KFiles, le gestionnaire de fichiers	KFiles, the file manager	xdg-utils	hyprdesk-scout
+hyprterm	kinesis-term	KTerm, le terminal	KTerm, the terminal	-	hyprdesk-term
+hyprperf	kinesis-perfmon	KPerf, le moniteur système	KPerf, the system monitor	-	hyprdesk-perfmon
+hyprstore	kinesis-store	KStore, le centre logiciel	KStore, the software center	-	hyprdesk-store
+hyprnote	kinesis-note	KNotes, le bloc-notes	KNotes, the notepad	-	hyprdesk-note
+hyprcalc	kinesis-calc	KCalc, la calculatrice	KCalc, the calculator	-	hyprdesk-calc
+hyprdisk	kinesis-disk	KDisk, l'analyseur de disques	KDisk, the disk usage analyzer	xdg-utils	hyprdesk-disk

@@ -46,8 +46,8 @@ const EN: &[(&str, &str)] = &[
         "cgroups v2 must be mounted on /sys/fs/cgroup. With OpenRC: rc_cgroup_mode=\"unified\" in /etc/rc.conf, then restart.",
     ),
     (
-        "HyprPerf ne tourne dans aucune session d'elogind : installer et démarrer elogind, puis rouvrir la session.",
-        "HyprPerf is not running in an elogind session: install and start elogind, then log in again.",
+        "KPerf ne tourne dans aucune session d'elogind : installer et démarrer elogind, puis rouvrir la session.",
+        "KPerf is not running in an elogind session: install and start elogind, then log in again.",
     ),
     (
         "hyprdesk-helper manque : c'est lui qui donne à la session ses propres groupes. Il vient avec le paquet hyprdesk.",
@@ -154,7 +154,7 @@ const EN: &[(&str, &str)] = &[
         "Aujourd'hui, Hyprland lance les applications dans la scope de la session : elles ne peuvent pas en être sorties sans droits. Pour placer un programme dans un groupe, lancez-le ainsi :",
         "Today, Hyprland launches applications in the session scope: they cannot be moved out of it without privileges. To place a program in a group, launch it like this:",
     ),
-    ("Groupes de HyprPerf", "HyprPerf groups"),
+    ("Groupes de KPerf", "KPerf groups"),
     ("Proposer des groupes avec LYRA", "Suggest groups with LYRA"),
     ("Groupes proposés par LYRA", "Groups suggested by LYRA"),
     (

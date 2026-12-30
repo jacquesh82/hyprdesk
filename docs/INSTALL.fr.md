@@ -16,16 +16,16 @@ porte un paquet pour le bureau et un par application, chacun en `.deb` (amd64), 
 | Paquet | Ce qu'il contient | Demande le bureau |
 | --- | --- | --- |
 | `hyprdesk` | Le bureau : démon, écrans de verrouillage et de connexion, agent polkit, portails, moteur de thème, index de fichiers | — |
-| `hyprfiles` | HyprFiles, le gestionnaire de fichiers | non |
-| `hyprterm` | HyprTerm, le terminal | non |
-| `hyprperf` | HyprPerf, le moniteur système | non |
-| `hyprstore` | HyprStore, le centre logiciel (avant-première) | non |
-| `hyprnote` | HyprNote, l'éditeur de texte | non |
-| `hyprcalc` | HyprCalc, la calculatrice | non |
-| `hyprdisk` (après la 0.5.2) | HyprDisk, l'analyseur d'occupation des disques | non |
+| `hyprfiles` | KFiles, le gestionnaire de fichiers | non |
+| `hyprterm` | KTerm, le terminal | non |
+| `hyprperf` | KPerf, le moniteur système | non |
+| `hyprstore` | KStore, le centre logiciel (avant-première) | non |
+| `hyprnote` | KNotes, l'éditeur de texte | non |
+| `hyprcalc` | KCalc, la calculatrice | non |
+| `hyprdisk` (après la 0.5.2) | KDisk, l'analyseur d'occupation des disques | non |
 
-Jusqu'à la 0.5.1, le paquet `hyprdesk` contenait aussi HyprFiles, HyprTerm,
-HyprPerf et HyprStore, et `hyprdesk-apps` HyprNote et HyprCalc. **Pour une
+Jusqu'à la 0.5.1, le paquet `hyprdesk` contenait aussi KFiles, KTerm,
+KPerf et KStore, et `hyprdesk-apps` KNotes et KCalc. **Pour une
 mise à jour à la main, installez avec `hyprdesk` les paquets des
 applications dont vous vous servez** : mettre à jour `hyprdesk` seul retire
 les quatre qu'il contenait. `scripts/update.sh` s'en charge pour vous.
@@ -106,13 +106,13 @@ Sur Arch, `makepkg -si` dans [`packaging/hyprfiles/`](../packaging/hyprfiles/) o
 
 ## Miroirs publics
 
-HyprFiles, HyprTerm, HyprPerf, HyprNote, HyprCalc et
+KFiles, KTerm, KPerf, KNotes, KCalc et
 HyprIndex (le démon d'index de fichiers, `crates/hyprdesk-index`) ont chacun
-leur dépôt ([kinesis-scout](https://github.com/jacquesh82/kinesis-scout),
-[kinesis-term](https://github.com/jacquesh82/kinesis-term),
-[kinesis-perfmon](https://github.com/jacquesh82/kinesis-perfmon),
-[kinesis-note](https://github.com/jacquesh82/kinesis-note),
-[kinesis-calc](https://github.com/jacquesh82/kinesis-calc),
+leur dépôt ([kinesis-scout](https://github.com/jacquesh82/kfiles),
+[kinesis-term](https://github.com/jacquesh82/kterm),
+[kinesis-perfmon](https://github.com/jacquesh82/kperf),
+[kinesis-note](https://github.com/jacquesh82/knotes),
+[kinesis-calc](https://github.com/jacquesh82/kcalc),
 [hyprindex](https://github.com/jacquesh82/hyprindex)), avec leur paquet et
 leur CI. Ce dépôt-ci fait foi : chaque push sur
 `main` qui les touche est synchronisé par `scripts/miroir.sh`

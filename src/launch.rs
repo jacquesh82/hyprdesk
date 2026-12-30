@@ -1301,7 +1301,7 @@ mod tests {
 
     #[test]
     fn nom_generique_et_mots_cles() {
-        let src = "[Desktop Entry]\nType=Application\nName=HyprFiles\n\
+        let src = "[Desktop Entry]\nType=Application\nName=KFiles\n\
                    GenericName=File Manager\nGenericName[fr]=Gestionnaire de fichiers\n\
                    Comment=Browse files\n\
                    Keywords=scout;kinesis-scout;files;folders;\n\

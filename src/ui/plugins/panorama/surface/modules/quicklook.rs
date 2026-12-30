@@ -306,7 +306,7 @@ impl App {
                         .font(semibold)
                         .color(fg),
                     text(crate::i18n::tr(
-                        "Choisissez des fichiers dans HyprFiles ou sur le bureau."
+                        "Choisissez des fichiers dans KFiles ou sur le bureau."
                     ))
                     .size(ts(12.0))
                     .font(font)

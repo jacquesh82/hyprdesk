@@ -242,7 +242,7 @@ impl App {
             let magasin = crate::companion::store_command(&[]).is_some();
             col = col.push(warn(if magasin {
                 crate::tr!(
-                    "{p} n'est pas installé : installez-le avec HyprStore, puis revenez ici.",
+                    "{p} n'est pas installé : installez-le avec KStore, puis revenez ici.",
                     p = paquet
                 )
             } else {
@@ -255,7 +255,7 @@ impl App {
                 col = col.push(
                     row![
                         btn(
-                            "Installer avec HyprStore…",
+                            "Installer avec KStore…",
                             idle.then(|| wrap(Msg::Installer(paquet))),
                             button::primary,
                         ),

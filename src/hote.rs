@@ -93,11 +93,11 @@ pub fn rapport(c: &Constat) -> String {
         )
     };
     let groupes = if c.groupes {
-        ('✓', tr("groupes de HyprPerf : plafonds, gel et règles"))
+        ('✓', tr("groupes de KPerf : plafonds, gel et règles"))
     } else {
         (
             '·',
-            tr("groupes de HyprPerf inactifs : HyprPerf, onglet Groupes, dit pourquoi"),
+            tr("groupes de KPerf inactifs : KPerf, onglet Groupes, dit pourquoi"),
         )
     };
     let mut s = tr("Système hôte :").to_string();

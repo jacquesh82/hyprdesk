@@ -769,19 +769,19 @@ impl App {
             .unwrap_or_else(|| notes::commande_reglee(&self.cfg));
         let explication = if notes::lance_hyprnote(&command) {
             crate::i18n::tr(
-                "La tuile Notes ouvre une nouvelle note dans HyprNote, sur le workspace actif de \
-                 l'écran choisi (en onglet si HyprNote y est déjà). Une autre commande peut la \
+                "La tuile Notes ouvre une nouvelle note dans KNotes, sur le workspace actif de \
+                 l'écran choisi (en onglet si KNotes y est déjà). Une autre commande peut la \
                  remplacer : réglage avancé.",
             )
         } else if command.is_empty() {
             crate::i18n::tr(
-                "HyprNote n'est pas installé : la tuile Notes lance la commande réglée (avancé), \
+                "KNotes n'est pas installé : la tuile Notes lance la commande réglée (avancé), \
                  un éditeur de texte ou un script, sur le workspace actif de l'écran choisi.",
             )
         } else {
             crate::i18n::tr(
                 "La tuile Notes lance la commande réglée, sur le workspace actif de l'écran \
-                 choisi. Videz-la pour revenir à HyprNote.",
+                 choisi. Videz-la pour revenir à KNotes.",
             )
         };
         col = col.push(self.section("Notes")).push(
@@ -860,7 +860,7 @@ impl App {
         // Coup d'œil : rien à régler, ce qu'il montre.
         col = col.push(self.section("Coup d'œil")).push(
             text(
-                "L'aperçu des fichiers choisis dans HyprFiles ou sur le bureau : un seul en \
+                "L'aperçu des fichiers choisis dans KFiles ou sur le bureau : un seul en \
                  grand, plusieurs en mosaïque. Une vignette touchée passe en grand ; « Coup \
                  d'œil » ouvre la fenêtre d'aperçu, qui lit les sons et les vidéos. Rien à \
                  régler.",

@@ -335,7 +335,7 @@ mod tests {
         let apps = [
             // 0 : trouvée par un mot-clé et son programme.
             app(
-                "HyprFiles",
+                "KFiles",
                 Some("Gestionnaire de fichiers"),
                 &kw_files,
                 Some("kinesis-scout"),
@@ -383,7 +383,7 @@ mod tests {
             Some(Field::Generic)
         );
         // Le nom l'emporte sur ses autres champs quand il trouve aussi.
-        assert_eq!(best_field("hypr", &apps[0]).map(|b| b.0), Some(Field::Name));
+        assert_eq!(best_field("kfi", &apps[0]).map(|b| b.0), Some(Field::Name));
         // Un autre champ ne trouve qu'en début de mot : pas de lettres éparses.
         assert!(word_score("cot", "kinesis-scout").is_none());
         assert!(word_score("sco", "kinesis-scout").is_some());

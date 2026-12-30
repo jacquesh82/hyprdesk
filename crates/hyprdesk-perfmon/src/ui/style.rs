@@ -48,7 +48,7 @@ impl Design {
 
     pub fn theme(&self) -> Theme {
         Theme::custom(
-            "HyprPerf",
+            "KPerf",
             iced::theme::Palette {
                 background: self.fond,
                 text: self.encre,

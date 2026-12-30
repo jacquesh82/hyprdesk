@@ -56,7 +56,7 @@ pub const LIEN: &str = "hyprstore";
 pub const APP_ID: &str = "io.github.jacquesh82.HyprStore";
 
 /// Nom affiché.
-pub const NOM: &str = "HyprStore";
+pub const NOM: &str = "KStore";
 
 /// Version de la crate.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

@@ -193,8 +193,8 @@ SEPARATION=0.5.2
 suggestions() {
     local motif
     case "$1" in
-        hyprfiles) motif="HyprFiles :|Coup d'œil :" ;;
-        hyprterm) motif="HyprTerm :" ;;
+        hyprfiles) motif="KFiles :|Coup d'œil :" ;;
+        hyprterm) motif="KTerm :" ;;
         *) return 0 ;;
     esac
     grep -v '^#' packaging/dependances.tsv | awk -F '\t' -v m="$motif" -v c="$2" -v r="${3:-}" '

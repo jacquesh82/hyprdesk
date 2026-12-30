@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
 license = "GPL-3.0-or-later"
-description = "Glisser-déposer et presse-papiers de fichiers sous Wayland pour les applications iced (HyprFiles, HyprTerm) : glissé vers les autres applications, fichiers reçus"
+description = "Glisser-déposer et presse-papiers de fichiers sous Wayland pour les applications iced (KFiles, KTerm) : glissé vers les autres applications, fichiers reçus"
 publish = false
 
 [dependencies]

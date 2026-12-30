@@ -1,6 +1,6 @@
-# Plugins de HyprTerm
+# Plugins de KTerm
 
-Un plugin est un fichier Lua qui rend une table. Ceux livrés avec HyprTerm
+Un plugin est un fichier Lua qui rend une table. Ceux livrés avec KTerm
 (`crates/hyprterm-plugin/plugins/`) passent par la même API que les vôtres :
 ils servent d'exemples.
 
@@ -81,7 +81,7 @@ Sans permission, une fonction échoue avec un message qui dit laquelle manque.
 
 ### API `ht`
 
-`hyprterm.meta.lua`, que HyprTerm pose dans `~/.config/hyprterm/plugins`,
+`hyprterm.meta.lua`, que KTerm pose dans `~/.config/hyprterm/plugins`,
 décrit chaque fonction pour l'éditeur (LuaLS) :
 `ht.new_tab`, `ht.new_window`, `ht.split`, `ht.focus`, `ht.send_text`,
 `ht.notify`, `ht.clipboard`, `ht.search`, `ht.pick_profile`,

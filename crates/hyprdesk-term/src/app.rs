@@ -821,7 +821,7 @@ impl App {
 
     pub fn title(&self, id: window::Id) -> String {
         if self.prefs.as_ref().is_some_and(|p| p.window == id) {
-            return hyprdesk_i18n::tr("Préférences de HyprTerm").into();
+            return hyprdesk_i18n::tr("Préférences de KTerm").into();
         }
         let Some(t) = self
             .windows
@@ -830,7 +830,7 @@ impl App {
             .and_then(Tab::focused_term)
             .and_then(|t| self.terms.get(&t))
         else {
-            return "HyprTerm".into();
+            return "KTerm".into();
         };
         if t.exited {
             hyprdesk_i18n::tr!("{t} — terminé", t = t.label())

@@ -53,7 +53,7 @@ impl Design {
 
     pub fn theme(&self) -> Theme {
         Theme::custom(
-            "HyprNote",
+            "KNotes",
             iced::theme::Palette {
                 background: self.fond,
                 text: self.encre,

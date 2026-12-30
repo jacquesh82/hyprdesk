@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
 license = "GPL-3.0-or-later"
-description = "HyprNote, the notepad of hyprdesk: plain text and Markdown notes kept as ordinary files, for Linux"
+description = "KNotes, the notepad of hyprdesk: plain text and Markdown notes kept as ordinary files, for Linux"
 publish = false
 
 # Crate autonome : sans hyprdesk. La bibliothèque (dossier de notes,

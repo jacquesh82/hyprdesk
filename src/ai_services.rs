@@ -246,13 +246,13 @@ pub const CONSUMERS: &[Consumer] = &[
     // HyprPerf (crates/hyprdesk-perfmon) par `hyprdesk ai-ask perfmon`.
     Consumer {
         id: "perfmon",
-        label: "Groupes HyprPerf",
+        label: "Groupes KPerf",
         summary: "Groupes de ressources (cgroups) proposés d'après la machine et son usage",
     },
     // HyprNote (crates/hyprnote-plugin, hn.ai) par `hyprdesk ai-ask note`.
     Consumer {
         id: "note",
-        label: "HyprNote",
+        label: "KNotes",
         summary: "Questions sur le document ouvert : résumé, relecture, traduction (plugin Demander à LYRA)",
     },
 ];

@@ -146,7 +146,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             version: 1,
-            name: "HyprFiles".into(),
+            name: "KFiles".into(),
             appearance: Appearance::Hyprdesk,
             accent: None,
             language: None,
@@ -186,6 +186,10 @@ impl Settings {
         };
         if settings.version != 1 || settings.name.trim().is_empty() {
             return Err("Unsupported settings version or empty application name".into());
+        }
+        // Le nom d'avant, écrit tel quel dans les réglages : pas un choix (MLG-830).
+        if settings.name == "HyprFiles" {
+            settings.name = Self::default().name;
         }
         settings.sidebar_width = settings.sidebar_width.clamp(140., 420.);
         settings.inspector_width = settings.inspector_width.clamp(180., 440.);

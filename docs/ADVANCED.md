@@ -90,9 +90,9 @@ depends on iced or Lua.
   Setting the time zone needs `timedate1` (`openrc-settingsd` on OpenRC). `hyprdesk doctor`
   shows all this under “Host system”; without a session bus, start Hyprland
   with `dbus-run-session start-hyprland`.
-- **HyprPerf's groups have two engines.** The kernel wants a single writer per
+- **KPerf's groups have two engines.** The kernel wants a single writer per
   cgroup, so where systemd runs, limits go through its user manager. Elsewhere
-  HyprPerf writes to `/sys/fs/cgroup` itself
+  KPerf writes to `/sys/fs/cgroup` itself
   (`crates/hyprdesk-perfmon/src/natif.rs`). elogind keeps a whole session in
   one cgroup owned by root: `hyprdesk-helper cgroup delegate` gives it to its
   user (the directory, `cgroup.procs`, `cgroup.threads` and
@@ -548,7 +548,7 @@ carries its name, type (file, folder, link), path and size.
   profile in Settings restarts the daemon; `hyprdesk index status` shows the
   active one. The kernel holds the profile too, through the daemon's own cgroup
   (`crates/hyprdesk-index/src/cgroup.rs`): a systemd scope, or, with elogind, a
-  group of the session once HyprPerf has set them up.
+  group of the session once KPerf has set them up.
 - **Daemon**: the indexer is its own binary, `hyprdesk-index` (no iced, no
   Lua); `hyprdesk index daemon` hands over to it. The launcher starts it on
   the first `:f` query with the resolved settings; or enable `hyprdesk-index.service`

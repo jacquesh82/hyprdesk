@@ -1,5 +1,5 @@
 # Miroir public de HyprTerm (scripts/miroir.sh) : ce qui part de hyprdesk
-# vers github.com/jacquesh82/kinesis-term, aux mêmes chemins.
+# vers github.com/jacquesh82/kterm, aux mêmes chemins.
 #
 #   depot    dépôt GitHub du miroir
 #   paquet   crate du binaire (default-members, PKGBUILD)
@@ -8,7 +8,7 @@ membre  crates/hyprdesk-compositeur
 #   patch    correctif [patch.crates-io] repris de hyprdesk (vendor/<nom>)
 #   chemin   fichier ou dossier copié tel quel
 #   modele   dossier de packaging/miroirs/ posé à la racine (README, CI)
-depot   jacquesh82/kinesis-term
+depot   jacquesh82/kterm
 paquet  hyprdesk-term
 membre  crates/hyprdesk-term
 membre  crates/hyprterm-vt

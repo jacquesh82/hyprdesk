@@ -774,7 +774,7 @@ fn menu<'a>(app: &'a App, id: window::Id, win: &'a Win, m: &Menu) -> Element<'a,
             if let Some(path) = path {
                 v.push(Item::Sep);
                 v.push(Item::Entry(
-                    "Afficher dans HyprFiles",
+                    "Afficher dans KFiles",
                     Some("Ctrl+clic"),
                     Some(Message::ShowPath(path.clone())),
                 ));

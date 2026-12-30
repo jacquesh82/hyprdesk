@@ -83,7 +83,7 @@ pub fn confier(
             .as_mut()
             .map(|m| m.remove(&id));
         if !pris {
-            tracing::info!("dialogue de fichiers : HyprFiles absent ou muet, carte du socle");
+            tracing::info!("dialogue de fichiers : KFiles absent ou muet, carte du socle");
             repli(Event::Ask { id, req, reply });
         }
     });

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
   <id>io.github.jacquesh82.HyprTerm</id>
-  <name>HyprTerm</name>
+  <name>KTerm</name>
   <summary>Terminal emulator with kitty's engine</summary>
   <summary xml:lang="fr">Émulateur de terminal au moteur de kitty</summary>
   <metadata_license>CC0-1.0</metadata_license>

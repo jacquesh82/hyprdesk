@@ -14,7 +14,7 @@ use hyprdesk_disk::analyse::Mesure;
 use hyprdesk_i18n::tr_lines;
 
 const AIDE: &str = "\
-kinesis-disk (HyprDisk) : ce qui prend la place sur un disque
+kinesis-disk (KDisk) : ce qui prend la place sur un disque
 Usage : hyprdisk [dossier]                       ouvre la fenêtre (dossier personnel par défaut)
         hyprdisk --print|--json [--apparent] [dossier]
   --print      écrit le résultat dans le terminal, sans fenêtre

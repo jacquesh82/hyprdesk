@@ -310,7 +310,7 @@ impl App {
                 },
                 |r| {
                     if let Err(e) = r {
-                        tracing::warn!("{}", crate::tr!("dépôt dans HyprFiles : {e}", e = e));
+                        tracing::warn!("{}", crate::tr!("dépôt dans KFiles : {e}", e = e));
                     }
                     Msg::Noop
                 },
@@ -398,7 +398,7 @@ mod tests {
         let clients = json!([
             { "class": "kitty", "title": "a", "at": [0, 0], "size": [800, 600],
               "workspace": { "name": "1" }, "mapped": true, "hidden": false, "focusHistoryID": 2 },
-            { "class": "io.github.jacquesh82.HyprFiles", "title": "Documents · HyprFiles",
+            { "class": "io.github.jacquesh82.HyprFiles", "title": "Documents · KFiles",
               "at": [100, 100], "size": [400, 300], "workspace": { "name": "1" },
               "mapped": true, "hidden": false, "focusHistoryID": 0 },
             { "class": "firefox", "title": "f", "at": [0, 0], "size": [2000, 2000],
@@ -410,7 +410,7 @@ mod tests {
             window_at(&clients, 150.0, 150.0, &ws("1")),
             Some((
                 "io.github.jacquesh82.HyprFiles".into(),
-                "Documents · HyprFiles".into()
+                "Documents · KFiles".into()
             ))
         );
         assert_eq!(

@@ -1,12 +1,12 @@
 [Desktop Entry]
 Type=Application
-Name=HyprFiles
+Name=KFiles
 GenericName=File Manager
 GenericName[fr]=Gestionnaire de fichiers
 Comment=Browse files, search folders and preview documents
 Comment[fr]=Parcourir les fichiers, rechercher et prévisualiser les documents
-Keywords=scout;kinesis-scout;files;folders;
-Keywords[fr]=scout;fichiers;dossiers;explorateur;
+Keywords=scout;kinesis-scout;files;folders;HyprFiles;
+Keywords[fr]=scout;fichiers;dossiers;explorateur;HyprFiles;
 Exec=kinesis-scout %F
 TryExec=kinesis-scout
 Icon=io.github.jacquesh82.HyprFiles

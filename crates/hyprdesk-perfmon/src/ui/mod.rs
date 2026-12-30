@@ -39,7 +39,7 @@ fn activation(app: &App) -> Element<'_, Message> {
             "Le noyau doit monter les cgroups v2 sur /sys/fs/cgroup. Avec OpenRC : rc_cgroup_mode=\"unified\" dans /etc/rc.conf, puis redémarrer."
         }
         Some(Manque::Session) => {
-            "HyprPerf ne tourne dans aucune session d'elogind : installer et démarrer elogind, puis rouvrir la session."
+            "KPerf ne tourne dans aucune session d'elogind : installer et démarrer elogind, puis rouvrir la session."
         }
         Some(Manque::Helper) => {
             "hyprdesk-helper manque : c'est lui qui donne à la session ses propres groupes. Il vient avec le paquet hyprdesk."

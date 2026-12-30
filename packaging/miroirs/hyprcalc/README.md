@@ -1,4 +1,4 @@
-# HyprCalc
+# KCalc
 
 A calculator for Linux, written in Rust with iced: standard, or scientific
 with graphs.
@@ -24,11 +24,11 @@ with graphs.
 
 ![Standard mode](screenshots/standard.png)
 
-HyprCalc is part of **[hyprdesk](https://github.com/jacquesh82/hyprdesk)**, a
+KCalc is part of **[hyprdesk](https://github.com/jacquesh82/hyprdesk)**, a
 desktop for Hyprland, and takes its colors when hyprdesk is there. It also runs
 on its own, in any Linux Wayland or X11 session.
 
-> **This repository is a mirror.** HyprCalc is developed in the hyprdesk
+> **This repository is a mirror.** KCalc is developed in the hyprdesk
 > repository (`crates/hyprdesk-calc`), which is the source of truth, and synced here
 > by `scripts/miroir.sh`; the synced commit is in [`HYPRDESK_SYNC`](HYPRDESK_SYNC).
 > Please open issues and pull requests on

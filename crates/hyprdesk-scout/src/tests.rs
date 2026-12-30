@@ -1228,7 +1228,7 @@ fn drop_command_from_the_desktop() {
             ctrl: true,
             shift: false,
         },
-        Some("Documents · HyprFiles"),
+        Some("Documents · KFiles"),
     );
     let Ok(crate::cli::Cli::Run(crate::cli::Request::Drop {
         paths,
@@ -1239,7 +1239,7 @@ fn drop_command_from_the_desktop() {
         panic!("drop");
     };
     assert_eq!(paths, vec![PathBuf::from("/home/u/Bureau/a b.txt")]);
-    assert_eq!(window.as_deref(), Some("Documents · HyprFiles"));
+    assert_eq!(window.as_deref(), Some("Documents · KFiles"));
     assert!(keys.ctrl && !keys.shift);
     assert!(crate::cli::parse(vec!["drop".into()], &roots).is_err());
     assert!(crate::cli::parse(vec!["drop".into(), "--jump".into(), "/a".into()], &roots).is_err());
@@ -1256,14 +1256,14 @@ fn windows_on_the_shown_workspace() {
           "specialWorkspace": { "id": -98, "name": "special:magic" } }
     ]);
     let clients = serde_json::json!([
-        { "pid": 10, "title": "Home · HyprFiles", "workspace": { "id": 4, "name": "4" } },
-        { "pid": 10, "title": "Docs · HyprFiles", "workspace": { "id": 7, "name": "7" } },
-        { "pid": 10, "title": "Magic · HyprFiles", "workspace": { "name": "special:magic" } },
+        { "pid": 10, "title": "Home · KFiles", "workspace": { "id": 4, "name": "4" } },
+        { "pid": 10, "title": "Docs · KFiles", "workspace": { "id": 7, "name": "7" } },
+        { "pid": 10, "title": "Magic · KFiles", "workspace": { "name": "special:magic" } },
         { "pid": 11, "title": "Autre", "workspace": { "id": 7, "name": "7" } }
     ]);
     assert_eq!(
         crate::hyprland::titles_shown(&monitors, &clients, 10),
-        ["Docs · HyprFiles", "Magic · HyprFiles"]
+        ["Docs · KFiles", "Magic · KFiles"]
     );
     assert!(crate::hyprland::titles_shown(&monitors, &clients, 12).is_empty());
     assert!(crate::hyprland::titles_shown(&serde_json::json!([]), &clients, 10).is_empty());
@@ -1274,16 +1274,16 @@ fn windows_on_the_shown_workspace() {
 #[test]
 fn window_brought_to_front() {
     let clients = serde_json::json!([
-        { "address": "0xa", "pid": 10, "title": "Home · HyprFiles", "focusHistoryID": 5,
+        { "address": "0xa", "pid": 10, "title": "Home · KFiles", "focusHistoryID": 5,
           "at": [0, 0], "size": [800, 600] },
-        { "address": "0xb", "pid": 10, "title": "Home · HyprFiles", "focusHistoryID": 2,
+        { "address": "0xb", "pid": 10, "title": "Home · KFiles", "focusHistoryID": 2,
           "at": [1000, 100], "size": [800, 600] },
-        { "address": "0xc", "pid": 11, "title": "Home · HyprFiles", "focusHistoryID": 0,
+        { "address": "0xc", "pid": 11, "title": "Home · KFiles", "focusHistoryID": 0,
           "at": [0, 0], "size": [800, 600] }
     ]);
     let find = |title, pid| crate::hyprland::address_in(&clients, title, pid);
-    assert_eq!(find("Home · HyprFiles", 10).as_deref(), Some("0xb"));
-    assert_eq!(find("Docs · HyprFiles", 10), None);
+    assert_eq!(find("Home · KFiles", 10).as_deref(), Some("0xb"));
+    assert_eq!(find("Docs · KFiles", 10), None);
     let warp = |x: i32, y: i32, address| {
         crate::hyprland::warp_target(&clients, &serde_json::json!({ "x": x, "y": y }), address)
     };
@@ -1479,7 +1479,7 @@ fn double_click_opens_the_default_app_of_the_name_not_the_content() {
             desktop_app("archives", "Archives", "archives %U", &["application/zstd"]),
             desktop_app(
                 crate::desktop::APP_ID,
-                "HyprFiles",
+                "KFiles",
                 "hyprfiles %U",
                 &["text/plain"],
             ),
@@ -1972,7 +1972,7 @@ fn the_default_app_is_shared_by_every_selected_type() {
         vec![
             desktop_app("vlc", "VLC", "vlc %U", &["video/mp4", "audio/flac"]),
             desktop_app("mpv", "mpv", "mpv %U", &["video/mp4", "audio/flac"]),
-            desktop_app(crate::desktop::APP_ID, "HyprFiles", "f %U", &["video/mp4"]),
+            desktop_app(crate::desktop::APP_ID, "KFiles", "f %U", &["video/mp4"]),
         ],
         &[
             "[Default Applications]\nvideo/mp4=io.github.jacquesh82.HyprFiles.desktop;mpv.desktop\naudio/flac=vlc.desktop\n",
@@ -2155,4 +2155,25 @@ fn live_search_bench() {
         listing.entries.len(),
         listing.partial
     );
+}
+
+/// Les réglages d'avant le nom KFiles le portent écrit : repris ; un nom
+/// choisi reste (MLG-830).
+#[test]
+fn saved_former_name_becomes_kfiles() {
+    let dir = tempfile::tempdir().unwrap();
+    let roots = crate::config::Roots {
+        home: dir.path().into(),
+        config: dir.path().join("config"),
+        data: dir.path().join("data"),
+        state: dir.path().join("state"),
+    };
+    for (saved, shown) in [("HyprFiles", "KFiles"), ("Mes fichiers", "Mes fichiers")] {
+        let settings = crate::config::Settings {
+            name: saved.into(),
+            ..Default::default()
+        };
+        config::save(&roots.settings(), &settings).unwrap();
+        assert_eq!(crate::config::Settings::load(&roots).unwrap().name, shown);
+    }
 }

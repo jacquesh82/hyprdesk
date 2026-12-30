@@ -148,7 +148,7 @@ pub fn owned_keys(keys: &crate::config::Keys) -> Vec<Owned> {
             key: "keys.perfmon",
             label: crate::keymap::PERFMON_LABEL,
             combo: keys.perfmon.trim().to_string(),
-            does: "ouvre HyprPerf (hyprdesk perfmon)",
+            does: "ouvre KPerf (hyprdesk perfmon)",
         });
     }
     v

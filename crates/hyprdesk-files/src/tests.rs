@@ -291,7 +291,7 @@ fn bridge_drop_args() {
             ctrl: false,
             shift: true,
         },
-        Some("Documents · HyprFiles"),
+        Some("Documents · KFiles"),
     );
     let args: Vec<String> = args.into_iter().map(|a| a.into_string().unwrap()).collect();
     assert_eq!(
@@ -300,7 +300,7 @@ fn bridge_drop_args() {
             "drop",
             "--move",
             "--window",
-            "Documents · HyprFiles",
+            "Documents · KFiles",
             "--",
             "/a"
         ]

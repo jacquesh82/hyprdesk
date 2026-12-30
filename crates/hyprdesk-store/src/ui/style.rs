@@ -95,7 +95,7 @@ impl Design {
 
     pub fn theme(&self) -> Theme {
         Theme::custom(
-            "HyprStore",
+            "KStore",
             iced::theme::Palette {
                 background: self.fond,
                 text: self.encre,

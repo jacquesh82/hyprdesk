@@ -601,7 +601,7 @@ async fn secret_tool_round_trip(
     }
     // Rangé comme HyprFiles le faisait.
     let mut tool = store
-        .args(["store", "--label=HyprFiles · smb://nas/a"])
+        .args(["store", "--label=KFiles · smb://nas/a"])
         .args(URI.iter().flat_map(|(k, v)| [k, v]))
         .stdin(Stdio::piped())
         .spawn()

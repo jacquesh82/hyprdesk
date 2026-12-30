@@ -1,4 +1,4 @@
-# Sécurité de HyprFiles
+# Sécurité de KFiles
 
 Le gestionnaire travaille avec les droits de la session. Les chemins et les noms Linux restent représentés par `PathBuf` et `OsStr` jusqu’au rendu. Les commandes externes reçoivent leurs arguments directement. L’ouverture explicite et la prévisualisation suivent des chemins de code distincts.
 

@@ -252,7 +252,7 @@ impl App {
         if chooser.ask.method != hyprdesk_files::chooser::Method::SaveMany && !chooser.ask.directory
         {
             let app = if chooser.ask.app_id.trim().is_empty() {
-                "HyprFiles".to_owned()
+                "KFiles".to_owned()
             } else {
                 chooser.ask.app_id.clone()
             };

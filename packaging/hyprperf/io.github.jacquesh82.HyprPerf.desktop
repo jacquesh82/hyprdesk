@@ -1,12 +1,12 @@
 [Desktop Entry]
 Type=Application
-Name=HyprPerf
+Name=KPerf
 GenericName=System Monitor
 GenericName[fr]=Moniteur système
 Comment=Performance, task manager and resource groups (cgroups), integrated with hyprdesk
 Comment[fr]=Performances, gestionnaire de tâches et groupes de ressources (cgroups), intégré à hyprdesk
-Keywords=task;process;cpu;memory;cgroup;monitor;performance;
-Keywords[fr]=tâches;processus;processeur;mémoire;cgroup;moniteur;performances;
+Keywords=task;process;cpu;memory;cgroup;monitor;performance;HyprPerf;
+Keywords[fr]=tâches;processus;processeur;mémoire;cgroup;moniteur;performances;HyprPerf;
 Exec=hyprperf
 TryExec=kinesis-perfmon
 Icon=io.github.jacquesh82.HyprPerf

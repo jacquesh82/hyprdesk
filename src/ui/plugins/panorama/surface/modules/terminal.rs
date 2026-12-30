@@ -17,7 +17,7 @@ impl App {
             .unwrap_or_else(|| text(">_").size(side * 0.7).color(fg).into());
         let mut content = column![
             icon,
-            text(crate::i18n::tr("Ouvrir HyprTerm"))
+            text(crate::i18n::tr("Ouvrir KTerm"))
                 .size(15.0 * t)
                 .font(self.panorama_font())
                 .color(fg),

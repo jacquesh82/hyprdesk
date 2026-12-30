@@ -81,8 +81,8 @@ et `hyprdesk polkit-ui` leur passent la main. Un quatrième,
 `hyprdesk config set theme.*` passent par le même moteur. Un autre les
 accompagne : `hyprdesk-portal`, le backend des portails freedesktop
 (dialogue de fichiers, captures, sélecteur du partage d'écran, raccourcis
-globaux, impression…). Les applications (HyprFiles, HyprTerm, HyprPerf,
-HyprStore, HyprNote, HyprCalc, HyprDisk) ont chacune leur paquet, à côté de celui du
+globaux, impression…). Les applications (KFiles, KTerm, KPerf,
+KStore, KNotes, KCalc, KDisk) ont chacune leur paquet, à côté de celui du
 bureau. `install.sh`, `update.sh` et
 `uninstall.sh` les posent, les mettent à jour et les retirent tous de la
 même façon, par le paquet comme en compilation ; le bilan de l'installation
@@ -202,7 +202,7 @@ dans `~/.cargo` si la Rust du système est trop ancienne.
 | `--greeter` / `--no-greeter` | `--greeter` vaut `--mode full` ; `--no-greeter` laisse l'écran de connexion tel quel cette fois, quel que soit le mode |
 | `--optional-deps ask\|all\|none` | comment traiter les dépendances facultatives |
 | `--widget-deps` / `--no-widget-deps` | installe les programmes des widgets Réseau, Bluetooth et énergie (NetworkManager, bluez, power-profiles-daemon, brightnessctl) et démarre leurs services, ou les laisse de côté. Coché dans l'assistant. NetworkManager n'est pas proposé quand un autre programme tient le réseau (dhcpcd, systemd-networkd, iwd…), ni power-profiles-daemon à côté de TLP, tuned ou auto-cpufreq |
-| `--hyprfiles`, `--hyprterm`, `--hyprperf`, `--hyprstore`, `--hyprnote`, `--hyprcalc`, `--hyprdisk` / `--no-…` | installe cette application, ou la laisse de côté. Chacune a sa case dans l'assistant, cochée par défaut, et se met à jour avec hyprdesk. HyprNote devient l'éditeur par défaut des fichiers texte (texte, Markdown, YAML, JSON, XML, TOML, CSV, journaux) qui n'en ont pas encore ; un éditeur que vous avez choisi le reste |
+| `--hyprfiles`, `--hyprterm`, `--hyprperf`, `--hyprstore`, `--hyprnote`, `--hyprcalc`, `--hyprdisk` / `--no-…` | installe cette application, ou la laisse de côté. Chacune a sa case dans l'assistant, cochée par défaut, et se met à jour avec hyprdesk. KNotes devient l'éditeur par défaut des fichiers texte (texte, Markdown, YAML, JSON, XML, TOML, CSV, journaux) qui n'en ont pas encore ; un éditeur que vous avez choisi le reste |
 | `--no-apps` | écarte les six : le bureau seul |
 | `--lyra` / `--no-lyra` | installe l'assistante LYRA, ou non (non, sauf demandée ; gardée si déjà là) |
 | `--mymfa` / `--no-mymfa` | installe le trousseau myMFA, l'intégration Secret Service et le module PAM, ou non (non, sauf demandé ; gardé si déjà là) |
@@ -641,9 +641,9 @@ Hyprland, une classe d'application rassemble souvent plusieurs processus :
 ils sont tous tués, d'où le nombre. Le raccourci se règle dans
 **Réglages → Raccourcis** (`keys.force_quit`), dans tous les modes du bureau.
 
-**Ouvrir les fichiers.** `SUPER + E` ouvre HyprFiles (`kinesis-scout`), dans
+**Ouvrir les fichiers.** `SUPER + E` ouvre KFiles (`kinesis-scout`), dans
 tous les modes du bureau (`hyprdesk files` en ligne de commande). Sans
-HyprFiles, c'est le gestionnaire choisi dans **Réglages → Applications** qui
+KFiles, c'est le gestionnaire choisi dans **Réglages → Applications** qui
 s'ouvre, et `hyprdesk doctor` le dit. Le raccourci se règle dans
 **Réglages → Raccourcis** (`keys.files`, `none` le coupe). Si `hyprland.lua`
 ou un fichier qu'il charge (`binds.lua`) lie déjà `SUPER + E`, `hyprdesk
@@ -651,22 +651,22 @@ hyprland-check` le signale comme doublon, et `hyprdesk hyprland-fix
 binds.lua:<ligne>` met la ligne en commentaire.
 
 **Ouvrir un terminal.** `SUPER + Return` ouvre le terminal choisi dans
-**Réglages → Applications** (`hyprdesk term` en ligne de commande) : HyprTerm,
+**Réglages → Applications** (`hyprdesk term` en ligne de commande) : KTerm,
 le terminal de hyprdesk, y figure dès qu'il est installé, à côté de kitty ou
 foot. Le raccourci se règle dans **Réglages → Raccourcis** (`keys.terminal`,
 `none` le coupe) ; une ligne de `hyprland.lua` déjà sur `SUPER + Return` est
 signalée par `hyprdesk hyprland-check` comme pour `SUPER + E`. **Réglages →
-Terminal** réunit l'essentiel de HyprTerm, ses profils et ses plugins ; ses
+Terminal** réunit l'essentiel de KTerm, ses profils et ses plugins ; ses
 Préférences (`Ctrl + ,`) ont le reste.
 
-**Moniteur système.** `SUPER + ALT + Suppr` ouvre HyprPerf (`hyprdesk
+**Moniteur système.** `SUPER + ALT + Suppr` ouvre KPerf (`hyprdesk
 perfmon`, ou `hyprperf`) : performances, processus, groupes de ressources.
 Le raccourci se règle dans **Réglages → Raccourcis** (`keys.perfmon`, `none`
 le coupe). Le rouvrir lève la fenêtre déjà ouverte.
 
 Chaque application lancée par hyprdesk (Lanceur, Dock, bureau, Panorama)
-tourne dans son propre groupe (cgroup), que HyprPerf plafonne, gèle ou arrête
-d'un bloc. L'onglet **Règles** de HyprPerf envoie un programme dans un
+tourne dans son propre groupe (cgroup), que KPerf plafonne, gèle ou arrête
+d'un bloc. L'onglet **Règles** de KPerf envoie un programme dans un
 groupe (`firefox → navigateurs.slice`) et dit ce que le démon fait seul :
 plus de processeur pour la fenêtre active, une alerte quand une application
 d'arrière-plan tient plusieurs cœurs pendant des minutes, une garde mémoire

@@ -29,7 +29,7 @@ end)
 - **Administrator password prompts**: the polkit of NixOS no longer ships the
   helper hyprdesk's agent calls, so the agent cannot check a password there.
   Start another one before hyprdesk, for example `hyprpolkitagent`.
-- **Login screen, updates and HyprStore installs**: hyprdesk does not change
+- **Login screen, updates and KStore installs**: hyprdesk does not change
   the system; declare them in your configuration.
 
 ## Trying it

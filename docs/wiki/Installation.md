@@ -103,12 +103,12 @@ to `~/.local/bin`):
 | `hyprdesk-index` | The file index behind `:f` |
 | `hyprdesk-screensaver` | The screen saver |
 | `hyprdesk-helper` | Administrator steps, through polkit |
-| `kinesis-scout` (`hyprfiles`) | HyprFiles, the file manager (package `hyprfiles`) |
-| `kinesis-term` (`hyprterm`) | HyprTerm, the terminal (package `hyprterm`) |
-| `kinesis-perfmon` (`hyprperf`) | HyprPerf, the system monitor (package `hyprperf`) |
-| `kinesis-store` (`hyprstore`) | HyprStore, the software center (package `hyprstore`) |
-| `kinesis-note` (`hyprnote`) | HyprNote, the notepad (package `hyprnote`) |
-| `kinesis-calc` (`hyprcalc`) | HyprCalc, the calculator (package `hyprcalc`) |
+| `kinesis-scout` (`hyprfiles`) | KFiles, the file manager (package `hyprfiles`) |
+| `kinesis-term` (`hyprterm`) | KTerm, the terminal (package `hyprterm`) |
+| `kinesis-perfmon` (`hyprperf`) | KPerf, the system monitor (package `hyprperf`) |
+| `kinesis-store` (`hyprstore`) | KStore, the software center (package `hyprstore`) |
+| `kinesis-note` (`hyprnote`) | KNotes, the notepad (package `hyprnote`) |
+| `kinesis-calc` (`hyprcalc`) | KCalc, the calculator (package `hyprcalc`) |
 
 ### Optional programs
 
@@ -132,20 +132,20 @@ provides it.
 
 | Component | Folder | Notes |
 | --- | --- | --- |
-| HyprFiles | [`packaging/hyprfiles/`](https://github.com/jacquesh82/hyprdesk/tree/@TAG@/packaging/hyprfiles) | `makepkg -si` on Arch, or `install.sh` after `cargo build --release --locked -p hyprdesk-scout` |
-| HyprTerm | [`packaging/hyprterm/`](https://github.com/jacquesh82/hyprdesk/tree/@TAG@/packaging/hyprterm) | Same, with `-p hyprdesk-term` |
+| KFiles | [`packaging/hyprfiles/`](https://github.com/jacquesh82/hyprdesk/tree/@TAG@/packaging/hyprfiles) | `makepkg -si` on Arch, or `install.sh` after `cargo build --release --locked -p hyprdesk-scout` |
+| KTerm | [`packaging/hyprterm/`](https://github.com/jacquesh82/hyprdesk/tree/@TAG@/packaging/hyprterm) | Same, with `-p hyprdesk-term` |
 | Lock screen | [`packaging/lock/`](https://github.com/jacquesh82/hyprdesk/tree/@TAG@/packaging/lock) | Default colours and wallpaper; prints the `hl.bind` and `hypridle` lines to add |
 | Login screen | [`packaging/greeter/`](https://github.com/jacquesh82/hyprdesk/tree/@TAG@/packaging/greeter) | greetd, PAM, and the switch at next boot (`--no-enable` skips it) |
 | Polkit agent | [`packaging/polkit/`](https://github.com/jacquesh82/hyprdesk/tree/@TAG@/packaging/polkit) | Its own user service |
 | Theme engine | [`packaging/theme-engine/`](https://github.com/jacquesh82/hyprdesk/tree/@TAG@/packaging/theme-engine) | A command line, no Lua, no iced |
 | Portal | [`packaging/portal/`](https://github.com/jacquesh82/hyprdesk/tree/@TAG@/packaging/portal) | Every dialog at the default theme; only Wallpaper needs the desktop |
 
-HyprFiles, HyprTerm, HyprPerf, HyprNote, HyprCalc and HyprIndex also have their
-own repositories with their packaging: [kinesis-scout](https://github.com/jacquesh82/kinesis-scout),
-[kinesis-term](https://github.com/jacquesh82/kinesis-term),
-[kinesis-perfmon](https://github.com/jacquesh82/kinesis-perfmon),
-[kinesis-note](https://github.com/jacquesh82/kinesis-note),
-[kinesis-calc](https://github.com/jacquesh82/kinesis-calc),
+KFiles, KTerm, KPerf, KNotes, KCalc and HyprIndex also have their
+own repositories with their packaging: [kinesis-scout](https://github.com/jacquesh82/kfiles),
+[kinesis-term](https://github.com/jacquesh82/kterm),
+[kinesis-perfmon](https://github.com/jacquesh82/kperf),
+[kinesis-note](https://github.com/jacquesh82/knotes),
+[kinesis-calc](https://github.com/jacquesh82/kcalc),
 [hyprindex](https://github.com/jacquesh82/hyprindex).
 
 ## Update and uninstall
@@ -167,7 +167,7 @@ own repositories with their packaging: [kinesis-scout](https://github.com/jacque
 | `SUPER + D`           | Next mode: hidden → dock → full desktop → hidden                  |
 | `SUPER + SHIFT + D`   | Open Settings                                                     |
 | `SUPER + R`           | Launcher: `:f` files, `:r` settings, `:clip` clipboard history    |
-| `SUPER + E`           | HyprFiles                                                         |
+| `SUPER + E`           | KFiles                                                         |
 | `SUPER + Return`      | The terminal chosen in Settings → Applications                    |
 | `SUPER + SHIFT + L`   | LYRA, the AI assistant                                            |
 | `Space`               | Quick Look on the selected file                                   |

@@ -20,7 +20,7 @@ pub const INFO: PluginInfo = PluginInfo {
     id: "terminal",
     label: "Terminal",
     icon: "utilities-terminal",
-    summary: "HyprTerm : profil, texte, fond, complétion, commande à distance et plugins.",
+    summary: "KTerm : profil, texte, fond, complétion, commande à distance et plugins.",
     builtin: true,
 };
 
@@ -292,9 +292,9 @@ impl App {
             )
         };
         if crate::companion::term_command(&[]).is_none() {
-            let mut col = column![warn(tr("HyprTerm n'est pas installé."))].spacing(10);
+            let mut col = column![warn(tr("KTerm n'est pas installé."))].spacing(10);
             if crate::companion::store_command(&[]).is_some() {
-                col = col.push(btn("Installer avec HyprStore…", wrap(Msg::Installer)));
+                col = col.push(btn("Installer avec KStore…", wrap(Msg::Installer)));
             }
             return col.into();
         }
@@ -304,15 +304,15 @@ impl App {
         let l = match &s.lu {
             None => return small(tr("Lecture…")).into(),
             Some(Err(e)) => {
-                return warn(crate::tr!("HyprTerm ne répond pas : {e}", e = e)).into();
+                return warn(crate::tr!("KTerm ne répond pas : {e}", e = e)).into();
             }
             Some(Ok(l)) => l,
         };
         let mut col = column![
             small(tr(
-                "Les réglages de HyprTerm, appliqués aussitôt à ses fenêtres ouvertes. Raccourcis, couleurs et mots de passe : dans ses Préférences.",
+                "Les réglages de KTerm, appliqués aussitôt à ses fenêtres ouvertes. Raccourcis, couleurs et mots de passe : dans ses Préférences.",
             )),
-            btn("Ouvrir les préférences de HyprTerm…", wrap(Msg::Preferences)),
+            btn("Ouvrir les préférences de KTerm…", wrap(Msg::Preferences)),
         ]
         .spacing(10);
         if let Some(e) = &s.issue {
@@ -346,7 +346,7 @@ impl App {
                 col = col.push(self.terminal_reglage(s, r));
             }
         }
-        col = col.push(self.section("Plugins de HyprTerm"));
+        col = col.push(self.section("Plugins de KTerm"));
         for p in &l.plugins {
             let id = p.id.clone();
             col = col.push(

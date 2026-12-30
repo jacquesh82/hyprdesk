@@ -37,15 +37,11 @@ pub async fn open() -> Result<String, String> {
         .stdin(Stdio::null())
         .spawn()
         .map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => {
-                crate::i18n::tr("HyprTerm est introuvable.").to_string()
-            }
-            _ => crate::tr!("Impossible d'ouvrir HyprTerm : {e}", e = e),
+            std::io::ErrorKind::NotFound => crate::i18n::tr("KTerm est introuvable.").to_string(),
+            _ => crate::tr!("Impossible d'ouvrir KTerm : {e}", e = e),
         })?;
     let Some(pid) = child.id() else {
-        return Err(
-            crate::i18n::tr("HyprTerm s'est fermé avant d'afficher sa fenêtre.").to_string(),
-        );
+        return Err(crate::i18n::tr("KTerm s'est fermé avant d'afficher sa fenêtre.").to_string());
     };
 
     let mut poll = tokio::time::interval(Duration::from_millis(100));
@@ -64,9 +60,9 @@ pub async fn open() -> Result<String, String> {
         }
     };
     tokio::select! {
-        _ = child.wait() => Err(crate::i18n::tr("HyprTerm s'est fermé avant d'afficher sa fenêtre.").to_string()),
+        _ = child.wait() => Err(crate::i18n::tr("KTerm s'est fermé avant d'afficher sa fenêtre.").to_string()),
         r = tokio::time::timeout(Duration::from_secs(8), find) => r.map_err(|_| {
-            crate::i18n::tr("La fenêtre HyprTerm n'est pas apparue.").to_string()
+            crate::i18n::tr("La fenêtre KTerm n'est pas apparue.").to_string()
         }),
     }
 }

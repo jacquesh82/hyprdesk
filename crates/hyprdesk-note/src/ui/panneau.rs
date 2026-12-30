@@ -307,7 +307,7 @@ fn explorateur(app: &App) -> Element<'_, Message> {
             bouton,
         ]
         .align_y(Alignment::Center),
-        texte(t("intégré à HyprNote, avec les composants de HyprFiles"), d.discret),
+        texte(t("intégré à KNotes, avec les composants de KFiles"), d.discret),
         texte(
             t("Parcourt les dossiers dans le volet de gauche (onglet Fichiers) : ouvrir dans un onglet, créer, renommer, mettre à la corbeille, glisser vers d'autres applications."),
             d.encre,
@@ -336,7 +336,7 @@ fn gestion(app: &App) -> Element<'_, Message> {
     let d = &app.design;
     let reg = &app.plugins.registre;
     let mut col = column![texte(
-        t("Les plugins ajoutent des fonctions à HyprNote. Les vôtres vont dans ~/.config/hyprnote/plugins ; ils n'agissent qu'avec les permissions affichées, et une modification vous est toujours proposée avant d'être appliquée."),
+        t("Les plugins ajoutent des fonctions à KNotes. Les vôtres vont dans ~/.config/hyprnote/plugins ; ils n'agissent qu'avec les permissions affichées, et une modification vous est toujours proposée avant d'être appliquée."),
         d.discret
     )]
     .spacing(12);
@@ -349,7 +349,7 @@ fn gestion(app: &App) -> Element<'_, Message> {
             .unwrap_or_else(|_| p.id.clone());
         let allume = reg.enabled(p);
         let origine = match &p.path {
-            None => t("livré avec HyprNote").to_owned(),
+            None => t("livré avec KNotes").to_owned(),
             Some(f) => f.display().to_string(),
         };
         let mut fiche = column![

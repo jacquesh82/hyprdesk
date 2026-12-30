@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
 license = "GPL-3.0-or-later"
-description = "Texte et Markdown sélectionnables pour iced : l'aperçu de HyprNote et la conversation avec LYRA"
+description = "Texte et Markdown sélectionnables pour iced : l'aperçu de KNotes et la conversation avec LYRA"
 publish = false
 
 [lib]

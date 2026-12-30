@@ -77,7 +77,7 @@ them. A fourth one, `hyprdesk-theme-engine`, owns the theme: Settings → Theme
 and `hyprdesk config set theme.*` go through the same engine. Another comes
 along: `hyprdesk-portal`, the freedesktop portal backend (file dialog,
 screenshots, screen sharing picker, global shortcuts, printing…). The
-applications (HyprFiles, HyprTerm, HyprPerf, HyprStore, HyprNote, HyprCalc, HyprDisk)
+applications (KFiles, KTerm, KPerf, KStore, KNotes, KCalc, KDisk)
 each have a package of their own, next to the desktop's.
 `install.sh`, `update.sh` and `uninstall.sh` install, update and remove all
 of them the same way, from the package or from a build; the install report
@@ -193,7 +193,7 @@ The installer can install missing build dependencies and use rustup in
 | `--greeter` / `--no-greeter` | `--greeter` is `--mode full`; `--no-greeter` leaves the login screen untouched this time, whatever the mode |
 | `--optional-deps ask\|all\|none` | Choose how to handle optional dependencies |
 | `--widget-deps` / `--no-widget-deps` | Install the programs of the Network, Bluetooth and power widgets (NetworkManager, bluez, power-profiles-daemon, brightnessctl) and start their services, or leave them out. Checked in the setup assistant. NetworkManager is not offered when another program runs the network (dhcpcd, systemd-networkd, iwd…), nor power-profiles-daemon next to TLP, tuned or auto-cpufreq |
-| `--hyprfiles`, `--hyprterm`, `--hyprperf`, `--hyprstore`, `--hyprnote`, `--hyprcalc`, `--hyprdisk` / `--no-…` | Install that application, or leave it out. Each is a checkbox of the setup assistant, checked by default, and is updated with hyprdesk. HyprNote becomes the default editor of text files (text, Markdown, YAML, JSON, XML, TOML, CSV, logs) that have none yet; an editor you chose stays the default |
+| `--hyprfiles`, `--hyprterm`, `--hyprperf`, `--hyprstore`, `--hyprnote`, `--hyprcalc`, `--hyprdisk` / `--no-…` | Install that application, or leave it out. Each is a checkbox of the setup assistant, checked by default, and is updated with hyprdesk. KNotes becomes the default editor of text files (text, Markdown, YAML, JSON, XML, TOML, CSV, logs) that have none yet; an editor you chose stays the default |
 | `--no-apps` | Leave out all six: the desktop alone |
 | `--lyra` / `--no-lyra` | Install the LYRA assistant, or not (off unless asked; kept if already installed) |
 | `--mymfa` / `--no-mymfa` | Install the myMFA keyring, its Secret Service integration, and PAM module, or not (off unless asked; kept if already installed) |
@@ -622,8 +622,8 @@ often gathers several processes: they are all killed, hence the number. The
 shortcut is set in **Settings → Shortcuts** (`keys.force_quit`), in every
 desktop mode.
 
-**Open files.** `SUPER + E` opens HyprFiles (`kinesis-scout`), in every
-desktop mode (`hyprdesk files` from the command line). Without HyprFiles, the
+**Open files.** `SUPER + E` opens KFiles (`kinesis-scout`), in every
+desktop mode (`hyprdesk files` from the command line). Without KFiles, the
 file manager chosen in **Settings → Applications** opens instead, and
 `hyprdesk doctor` says so. The shortcut is set in **Settings → Shortcuts**
 (`keys.files`, `none` turns it off). If `hyprland.lua` or a file it loads
@@ -632,22 +632,22 @@ as a duplicate, and `hyprdesk hyprland-fix binds.lua:<line>` comments the
 line out.
 
 **Open a terminal.** `SUPER + Return` opens the terminal chosen in
-**Settings → Applications** (`hyprdesk term` on the command line): HyprTerm,
+**Settings → Applications** (`hyprdesk term` on the command line): KTerm,
 hyprdesk's terminal, is listed there once installed, next to kitty or foot.
 The shortcut is set in **Settings → Shortcuts** (`keys.terminal`, `none`
 turns it off); a line of `hyprland.lua` already on `SUPER + Return` is
 reported by `hyprdesk hyprland-check`, as for `SUPER + E`. **Settings →
-Terminal** holds HyprTerm's main options, profiles and plugins; its own
+Terminal** holds KTerm's main options, profiles and plugins; its own
 Preferences (`Ctrl + ,`) have the rest.
 
-**System monitor.** `SUPER + ALT + Delete` opens HyprPerf (`hyprdesk
+**System monitor.** `SUPER + ALT + Delete` opens KPerf (`hyprdesk
 perfmon`, or `hyprperf`): performance, processes, resource groups. The
 shortcut is set in **Settings → Shortcuts** (`keys.perfmon`, `none` turns it
 off). Opening it again raises the open window.
 
 Each application started by hyprdesk (Launcher, Dock, desktop, Panorama)
-runs in its own group (cgroup), which HyprPerf caps, freezes or stops as a
-whole. HyprPerf's **Rules** tab sends a program to a group
+runs in its own group (cgroup), which KPerf caps, freezes or stops as a
+whole. KPerf's **Rules** tab sends a program to a group
 (`firefox → browsers.slice`) and sets what the daemon does on its own: more
 CPU for the focused window, a warning when a background application holds
 several cores for minutes, a memory guard for the desktop, Background

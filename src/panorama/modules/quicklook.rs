@@ -89,7 +89,7 @@ mod tests {
         assert!(!sel.take(Source::Files, 1, p("/a")), "inchangée");
         assert!(
             !sel.take(Source::Desk, 0, vec![]),
-            "le bureau vide n'efface pas HyprFiles"
+            "le bureau vide n'efface pas KFiles"
         );
         assert!(sel.take(Source::Desk, 1, p("/b")));
         assert!(!sel.take(Source::Files, 0, vec![]));

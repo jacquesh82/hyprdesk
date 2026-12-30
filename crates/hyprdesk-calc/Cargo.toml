@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
 license = "GPL-3.0-or-later"
-description = "HyprCalc, the calculator of hyprdesk: standard, scientific and graphing, for Linux"
+description = "KCalc, the calculator of hyprdesk: standard, scientific and graphing, for Linux"
 publish = false
 
 # Crate autonome : ni hyprdesk, ni Lua. La bibliothèque (analyse, calcul,

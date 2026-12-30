@@ -40,7 +40,7 @@ impl FileManager {
             .ok_or_else(|| fdo::Error::InvalidArgs("Expected local file URIs".into()))?;
         self.0
             .try_send(create(paths))
-            .map_err(|_| fdo::Error::Failed("HyprFiles is busy".into()))
+            .map_err(|_| fdo::Error::Failed("KFiles is busy".into()))
     }
 }
 

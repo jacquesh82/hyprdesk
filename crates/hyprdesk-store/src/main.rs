@@ -7,7 +7,7 @@ use hyprdesk_store::{Registre, chemins::Chemins, diagnostics::Rapport, langue};
 use ui::{Demande, Page};
 
 const AIDE: &str = "\
-kinesis-store (HyprStore) — centre logiciel : paquets natifs, Flatpak, AppImage
+kinesis-store (KStore) — centre logiciel : paquets natifs, Flatpak, AppImage
 
 Usage : kinesis-store [--page <page>] [--search <texte>] [--app <id AppStream>] [--demo]
         kinesis-store --diagnostics [--demo]

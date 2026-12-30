@@ -11,7 +11,7 @@ use app::{Demande, Mode};
 use hyprdesk_calc::{Angle, Contexte, Syntaxe, evaluer, format};
 
 const AIDE: &str = "\
-kinesis-calc (HyprCalc) — calculatrice : standard, scientifique avec graphe
+kinesis-calc (KCalc) — calculatrice : standard, scientifique avec graphe
 
 Usage : hyprcalc [--mode standard|scientifique|graphe] [--plot <f(x)>]…
         hyprcalc [--rad] <expression>     calcule et écrit le résultat

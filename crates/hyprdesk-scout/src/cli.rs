@@ -5,7 +5,7 @@ use std::{
     path::PathBuf,
 };
 
-pub const USAGE: &str = "HyprFiles · kinesis-scout
+pub const USAGE: &str = "KFiles · kinesis-scout
 Usage: kinesis-scout [--detach] [PATH ...]
        kinesis-scout open [--new-tab | --new-window] PATH ...
        kinesis-scout reveal [--properties] PATH ...

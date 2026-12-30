@@ -11,7 +11,7 @@
 built on the freedesktop.org standards, that stays out of your way until
 you call it.**
 
-![hyprdesk desktop: HyprFiles showing a Pictures folder as thumbnails, HyprTerm with a colored git log, over the top bar, desktop icons, clock, calendar, and the dock](assets/screenshots/desktop.png)
+![hyprdesk desktop: KFiles showing a Pictures folder as thumbnails, KTerm with a colored git log, over the top bar, desktop icons, clock, calendar, and the dock](assets/screenshots/desktop.png)
 
 hyprdesk turns Hyprland into a full desktop without giving up tiling. It
 includes a bar, dock, launcher, desktop icons and widgets, notifications,
@@ -38,10 +38,10 @@ Hyprland checks every write, and any change can be rolled back.
 <sub>70-second film; click it for the video with sound.</sub>
 
 **New in 0.5.2:** every application has [its own package](#packages) and
-installs without the desktop. HyprNote grows into a
+installs without the desktop. KNotes grows into a
 [text editor](#its-own-applications): tabs, a file explorer and search, syntax
-colors, files of any size, column selection, LYRA and Lua plugins. HyprFiles
-gets a Get Info window in tabs and zoom, HyprTerm hands the keyboard to the
+colors, files of any size, column selection, LYRA and Lua plugins. KFiles
+gets a Get Info window in tabs and zoom, KTerm hands the keyboard to the
 pane under the mouse, and Gentoo and NixOS get recipes.
 [Release notes](https://github.com/jacquesh82/hyprdesk/wiki/Release-Notes-0.5.2)
 
@@ -73,15 +73,15 @@ installer.
 
 | Application | What it does |
 | --- | --- |
-| **[HyprFiles](docs/hyprfiles/README.md)** ([repository](https://github.com/jacquesh82/kinesis-scout)) | File manager: tabs, four views with zoom, thumbnails for images and videos, Quick Look, Get Info with access rights, Btrfs compression and backup, encrypted archives, and a hyprdesk, macOS, or Windows 11 behavior in one click |
-| **[HyprTerm](docs/hyprterm/README.md)** ([repository](https://github.com/jacquesh82/kinesis-term)) | Terminal with kitty's engine: profiles, split tabs where the keyboard follows the mouse, command palette, sandboxed Lua plugins, images, passwords from the keyring |
-| **HyprNote** ([repository](https://github.com/jacquesh82/kinesis-note)) | Text editor for notes, Markdown and configuration files: tabs and windows, file explorer and search, outline, syntax colors (JSON, YAML, XML, TOML, INI), JSON path and XPath, auto format, column selection, files of any size (gigabytes of logs), LYRA and Lua plugins |
-| **HyprCalc** ([repository](https://github.com/jacquesh82/kinesis-calc)) | Standard and scientific calculator with graphs of up to six functions, also usable from the terminal (`hyprcalc '2*(3+4)'`) |
-| **HyprDisk** | Disk usage analyzer: rings or map of any folder, file types, largest files, and the trash in two clicks; the whole tree is kept in memory, so entering a folder is immediate. Also in the terminal (`hyprdisk --print`, `--json`) |
-| **HyprPerf** ([repository](https://github.com/jacquesh82/kinesis-perfmon)) | System monitor that caps, freezes, or stops each application as a group |
-| **HyprStore** (preview) | Software center: browses and searches the pacman repositories (Arch), with AppStream descriptions and screenshots; installing comes in a later release |
+| **[KFiles](docs/hyprfiles/README.md)** ([repository](https://github.com/jacquesh82/kfiles)) | File manager: tabs, four views with zoom, thumbnails for images and videos, Quick Look, Get Info with access rights, Btrfs compression and backup, encrypted archives, and a hyprdesk, macOS, or Windows 11 behavior in one click |
+| **[KTerm](docs/hyprterm/README.md)** ([repository](https://github.com/jacquesh82/kterm)) | Terminal with kitty's engine: profiles, split tabs where the keyboard follows the mouse, command palette, sandboxed Lua plugins, images, passwords from the keyring |
+| **KNotes** ([repository](https://github.com/jacquesh82/knotes)) | Text editor for notes, Markdown and configuration files: tabs and windows, file explorer and search, outline, syntax colors (JSON, YAML, XML, TOML, INI), JSON path and XPath, auto format, column selection, files of any size (gigabytes of logs), LYRA and Lua plugins |
+| **KCalc** ([repository](https://github.com/jacquesh82/kcalc)) | Standard and scientific calculator with graphs of up to six functions, also usable from the terminal (`hyprcalc '2*(3+4)'`) |
+| **KDisk** | Disk usage analyzer: rings or map of any folder, file types, largest files, and the trash in two clicks; the whole tree is kept in memory, so entering a folder is immediate. Also in the terminal (`hyprdisk --print`, `--json`) |
+| **KPerf** ([repository](https://github.com/jacquesh82/kperf)) | System monitor that caps, freezes, or stops each application as a group |
+| **KStore** (preview) | Software center: browses and searches the pacman repositories (Arch), with AppStream descriptions and screenshots; installing comes in a later release |
 
-| ![HyprNote: a Markdown note with its text on the left and its preview on the right, next to the list of notes](packaging/miroirs/hyprnote/screenshots/split.png) | ![HyprCalc in scientific mode: the keys and the history on the left, three functions drawn in different colors on the right](packaging/miroirs/hyprcalc/screenshots/scientific.png) |
+| ![KNotes: a Markdown note with its text on the left and its preview on the right, next to the list of notes](packaging/miroirs/hyprnote/screenshots/split.png) | ![KCalc in scientific mode: the keys and the history on the left, three functions drawn in different colors on the right](packaging/miroirs/hyprcalc/screenshots/scientific.png) |
 | --- | --- |
 
 ### Hyprland, configured from Settings
@@ -131,7 +131,7 @@ offline. **SmartUI** redraws app icons in one consistent style.
 
 ### Every file, one keystroke away
 
-`SUPER + E` opens [HyprFiles](docs/hyprfiles/README.md) (`hyprdesk files`).
+`SUPER + E` opens [KFiles](docs/hyprfiles/README.md) (`hyprdesk files`).
 The dock's loupe, `:f` in the launcher, or `hyprdesk find` searches an index
 of your home and mounted volumes by name, path, or category, in
 milliseconds; inotify keeps it fresh. The launcher also finds apps by
@@ -185,7 +185,7 @@ Beyond the portals, hyprdesk names itself in `XDG_CURRENT_DESKTOP`, follows
 the XDG base directories, desktop entries, icon themes, default apps and
 autostart, serves the StatusNotifierItem tray, the Secret Service (through
 myMFA), idle inhibition and AT-SPI, and drives media players through MPRIS.
-HyprFiles follows the Trash specification and answers
+KFiles follows the Trash specification and answers
 `org.freedesktop.FileManager1`, so **Show in folder** from any app opens it.
 Files copied or dragged pass between any apps, Flatpak sandboxes included.
 
@@ -301,12 +301,12 @@ keyboard, theme, bar, and default apps.
 | Package | Debian, Ubuntu (amd64) | Fedora, openSUSE (x86_64) | Arch Linux (x86_64) | Repository |
 | --- | --- | --- | --- | --- |
 | **The desktop** (`hyprdesk`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprdesk_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprdesk-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprdesk-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/hyprdesk](https://github.com/jacquesh82/hyprdesk) |
-| **HyprFiles** (`hyprfiles`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprfiles_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprfiles-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprfiles-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/kinesis-scout](https://github.com/jacquesh82/kinesis-scout) |
-| **HyprTerm** (`hyprterm`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprterm_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprterm-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprterm-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/kinesis-term](https://github.com/jacquesh82/kinesis-term) |
-| **HyprNote** (`hyprnote`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprnote_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprnote-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprnote-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/kinesis-note](https://github.com/jacquesh82/kinesis-note) |
-| **HyprCalc** (`hyprcalc`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprcalc_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprcalc-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprcalc-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/kinesis-calc](https://github.com/jacquesh82/kinesis-calc) |
-| **HyprPerf** (`hyprperf`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprperf_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprperf-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprperf-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/kinesis-perfmon](https://github.com/jacquesh82/kinesis-perfmon) |
-| **HyprStore (preview)** (`hyprstore`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprstore_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprstore-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprstore-0.5.2-1-x86_64.pkg.tar.zst) | in hyprdesk |
+| **KFiles** (`hyprfiles`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprfiles_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprfiles-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprfiles-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/kfiles](https://github.com/jacquesh82/kfiles) |
+| **KTerm** (`hyprterm`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprterm_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprterm-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprterm-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/kterm](https://github.com/jacquesh82/kterm) |
+| **KNotes** (`hyprnote`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprnote_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprnote-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprnote-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/knotes](https://github.com/jacquesh82/knotes) |
+| **KCalc** (`hyprcalc`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprcalc_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprcalc-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprcalc-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/kcalc](https://github.com/jacquesh82/kcalc) |
+| **KPerf** (`hyprperf`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprperf_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprperf-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprperf-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/kperf](https://github.com/jacquesh82/kperf) |
+| **KStore (preview)** (`hyprstore`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprstore_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprstore-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprstore-0.5.2-1-x86_64.pkg.tar.zst) | in hyprdesk |
 
 The `hyprdesk` package holds the desktop alone; each application installs
 with it or on its own
@@ -315,7 +315,7 @@ The application repositories are mirrors of this one, with their own
 packaging and CI; so is [hyprindex](https://github.com/jacquesh82/hyprindex),
 the file index of the `hyprdesk` package. Issues and pull requests go here.
 **Updating by hand from 0.5.1? Install the applications' packages along with
-`hyprdesk`**, or it removes HyprFiles, HyprTerm, HyprPerf, and HyprStore;
+`hyprdesk`**, or it removes KFiles, KTerm, KPerf, and KStore;
 `scripts/update.sh` does it for you. **Gentoo** ([`packaging/gentoo`](packaging/gentoo))
 and **NixOS** ([`packaging/nix`](packaging/nix)) have recipes for the same
 release. The packages need Hyprland 0.57 and glibc 2.39: Arch, Artix, Debian
@@ -360,7 +360,7 @@ in the [user guide](docs/GUIDE.md#installation-in-detail).
 | `ALT + SUPER + Escape`                    | Open "Force Quit": one row per application, confirmed in two steps, then its windows are killed      |
 | `SUPER + SHIFT + L`                       | Open or close LYRA, the AI assistant                                                                 |
 | `SUPER + R`                               | `:f` searches files, `:r` settings, `:clip` the clipboard history, `:2fa`/`:mdp` the myMFA keyring   |
-| `SUPER + E`                               | Open files (HyprFiles)                                                                               |
+| `SUPER + E`                               | Open files (KFiles)                                                                               |
 | `Space`                                   | Quick Look on the selected file (desktop, file dialog, `:f`)                                         |
 | `SUPER + CTRL + Space`                    | Emoji & Symbols                                                                                      |
 | `SUPER + Tab`                             | Switch windows (`SUPER + SHIFT + Tab` goes back)                                                     |
@@ -402,7 +402,7 @@ widgets and bar modules.
 | ------------------------------------------------ | -------------------------------------------------------------- |
 | `hyprdesk show` / `launcher-only` / `hide`       | Set the workspace's desktop mode                               |
 | `hyprdesk settings [page]`                       | Open Settings, or jump to a page (also `hyprdesk-settings [page]`, or `kinesis-settings` on Kinesis, even with the desktop stopped) |
-| `hyprdesk files` / `find` / `index query <word>` | Open HyprFiles, the file search, or search in the terminal     |
+| `hyprdesk files` / `find` / `index query <word>` | Open KFiles, the file search, or search in the terminal     |
 | `hyprdesk panorama [show\|hide\|preview]`        | Drive the Panorama, or try it in a window                      |
 | `hyprdesk assistant` / `ask <title> <text>`      | Open LYRA, or start a conversation from a script               |
 | `hyprdesk config get\|set\|list\|history\|reset` | Read and change settings, browse snapshots, return to defaults |
@@ -452,7 +452,7 @@ The repository is a Cargo workspace. The `hyprdesk` package holds the
 daemon, its command line, and the dedicated binaries in `src/bin/`
 (`hyprdesk-lock`, `hyprdesk-greeter`, `hyprdesk-polkit`,
 `hyprdesk-theme-engine`). Under `crates/` live the applications
-(`hyprdesk-scout` for HyprFiles, `hyprdesk-term`, `hyprdesk-perfmon`,
+(`hyprdesk-scout` for KFiles, `hyprdesk-term`, `hyprdesk-perfmon`,
 `hyprdesk-store`, `hyprdesk-note`, `hyprdesk-calc`, `hyprdesk-disk`), the file index
 (`hyprdesk-index`), and the libraries they share, such as `hyprdesk-files`
 (file objects, icons, search), `hyprdesk-theme-client` (the palette for other

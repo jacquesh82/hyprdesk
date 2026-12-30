@@ -60,7 +60,7 @@ pub async fn store(entry: String, secret: Secret) -> Result<(), String> {
     let stored = async {
         let keyring = Keyring::open().await?;
         let attributes: Attributes<'_> = &[SERVICE, ("entry", &entry)];
-        let label = format!("HyprTerm · {entry}");
+        let label = format!("KTerm · {entry}");
         match keyring.store(&label, attributes, &secret).await {
             Err(Error::Locked) => {
                 keyring.unlock_default().await?;

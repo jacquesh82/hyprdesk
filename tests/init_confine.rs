@@ -24,7 +24,7 @@ const PERMIS: &[(&str, &str)] = &[
     ),
     (
         "crates/hyprdesk-scout/src/dbus.rs",
-        "détache HyprFiles du service du bus, sinon lancement direct",
+        "détache KFiles du service du bus, sinon lancement direct",
     ),
     (
         "src/hyprcheck.rs",
