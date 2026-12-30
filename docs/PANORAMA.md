@@ -39,6 +39,9 @@ Plugins → Modules (bouton du pont, puis « Appairer ») ; sa clé reste dans
 `plugin_options.panorama`, clés `hue.hidden` (pièces masquées),
 `notes.command`, `notes.monitor`, `meteo.city`, `streamdeck.keys`.
 
+Les points des pages du carrousel restent en bas au centre, sous la bande
+des modules, dès qu'il y a au moins deux pages.
+
 La tuile **Terminal** ouvre le côte à côte au besoin, puis place une nouvelle
 fenêtre KTerm dans la zone d'accueil. **Rendre la fenêtre** la remet sur le
 bureau avec la session en cours.

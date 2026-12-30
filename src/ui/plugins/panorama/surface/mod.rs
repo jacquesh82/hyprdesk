@@ -11,6 +11,7 @@
 
 mod dashboard;
 mod drag;
+mod entrance;
 mod flux;
 mod fx;
 mod halo;
@@ -745,6 +746,20 @@ impl App {
             self.panorama_palette().2,
             self.panorama_motion(),
         )
+    }
+
+    /// Couleurs d'un choix à pastille glissante (`wonderful_iced`).
+    fn panorama_segments(
+        &self,
+    ) -> impl Fn(&iced::Theme) -> wonderful_iced::segmented::Style + use<> {
+        let (bg, fg, accent) = self.panorama_palette();
+        move |_| wonderful_iced::segmented::Style {
+            track: fx::alpha(fg, 0.09),
+            pill: accent,
+            text: fg,
+            text_selected: crate::ui::design::on_accent(accent, fg, bg),
+            focus: accent,
+        }
     }
 
     /// Configuration du Panorama en vigueur (réglages en cours, sinon chargée).
@@ -3029,34 +3044,21 @@ impl App {
         };
         let progress: Element<'_, Msg> = match (pos, len) {
             // Un direct annonce parfois une durée absurde : rien plutôt que faux.
-            (Some(p), Some(l)) if l > 0 && l < 48 * 3600 && (0..=l).contains(&p) => {
-                let r = (p as f32 / l as f32).clamp(0.0, 1.0);
-                let filled = (r * 1000.0) as u16;
-                let bar = |portion: u16, c: Option<Color>| -> Element<'_, Msg> {
-                    container(Space::new())
-                        .width(Length::FillPortion(portion.max(1)))
-                        .height(8)
-                        .style(move |_| container::Style {
-                            background: c.map(Into::into),
-                            border: Border::default().rounded(4),
-                            ..Default::default()
-                        })
-                        .into()
-                };
-                column![
-                    row![
-                        bar(filled, Some(accent)),
-                        bar(1000 - filled, Some(Color { a: 0.15, ..fg }))
-                    ],
-                    row![
-                        text(fmt_time(p)).size(short * 0.045).color(dim),
-                        Space::new().width(Length::Fill),
-                        text(fmt_time(l)).size(short * 0.045).color(dim)
-                    ]
+            (Some(p), Some(l)) if l > 0 && l < 48 * 3600 && (0..=l).contains(&p) => column![
+                wonderful_iced::progress(p as f32 / l as f32)
+                    .thickness(8.0)
+                    .color(accent)
+                    .track(fx::alpha(fg, 0.15)),
+                row![
+                    wonderful_iced::number(p as f64, fmt_time(p))
+                        .size(short * 0.045)
+                        .color(dim),
+                    Space::new().width(Length::Fill),
+                    text(fmt_time(l)).size(short * 0.045).color(dim)
                 ]
-                .spacing(6)
-                .into()
-            }
+            ]
+            .spacing(6)
+            .into(),
             _ => Space::new().into(),
         };
         let controls = row![
@@ -3110,19 +3112,25 @@ impl App {
             )
             .padding([6, 10])
             .style(move |_| fx::glass(bg, fg, accent, 20.0)),
-            text(title)
-                .size((short * 0.095).clamp(20.0, 64.0))
-                .color(fg)
-                .font(iced::Font {
-                    weight: iced::font::Weight::Semibold,
-                    ..self.panorama_font()
-                })
-                .wrapping(text::Wrapping::None),
-            text(sub)
-                .size((short * 0.045).clamp(13.0, 30.0))
-                .color(dim)
-                .font(self.panorama_font())
-                .wrapping(text::Wrapping::None),
+            entrance::title(
+                text(title.clone())
+                    .size((short * 0.095).clamp(20.0, 64.0))
+                    .color(fg)
+                    .font(iced::Font {
+                        weight: iced::font::Weight::Semibold,
+                        ..self.panorama_font()
+                    })
+                    .wrapping(text::Wrapping::None),
+                title,
+            ),
+            entrance::title(
+                text(sub.clone())
+                    .size((short * 0.045).clamp(13.0, 30.0))
+                    .color(dim)
+                    .font(self.panorama_font())
+                    .wrapping(text::Wrapping::None),
+                sub,
+            ),
             Space::new().height(Length::Fill),
             progress,
             Space::new().height(z.pad / 2.0),
@@ -3206,28 +3214,11 @@ impl App {
             .map(|l| {
                 let bg = self.panorama_palette().0;
                 let gauge: Element<'_, Msg> = match l.ratio {
-                    Some(r) => {
-                        let f = (r.clamp(0.0, 1.0) * 1000.0) as u16;
-                        row![
-                            container(Space::new())
-                                .width(Length::FillPortion(f.max(1)))
-                                .height(gauge_height)
-                                .style(move |_| container::Style {
-                                    background: Some(accent.into()),
-                                    border: Border::default().rounded(5),
-                                    ..Default::default()
-                                }),
-                            container(Space::new())
-                                .width(Length::FillPortion((1000 - f).max(1)))
-                                .height(gauge_height)
-                                .style(move |_| container::Style {
-                                    background: Some(Color { a: 0.15, ..fg }.into()),
-                                    border: Border::default().rounded(5),
-                                    ..Default::default()
-                                }),
-                        ]
-                        .into()
-                    }
+                    Some(r) => wonderful_iced::progress(r)
+                        .thickness(gauge_height)
+                        .color(accent)
+                        .track(fx::alpha(fg, 0.15))
+                        .into(),
                     None => Space::new().into(),
                 };
                 self.panorama_feedback(
@@ -3240,7 +3231,7 @@ impl App {
                                     weight: iced::font::Weight::Semibold,
                                     ..self.panorama_font()
                                 }),
-                            text(l.value.clone())
+                            wonderful_iced::number(instruments::trend(l), l.value.clone())
                                 .size(
                                     (short * 0.09)
                                         .min(card_width * 0.11)
@@ -3256,7 +3247,6 @@ impl App {
                                         .clamp(11.0, 42.0)
                                 )
                                 .color(fg)
-                                .wrapping(text::Wrapping::None)
                                 .font(self.panorama_font()),
                             Space::new().height(Length::Fill),
                             gauge,
@@ -3329,7 +3319,8 @@ impl App {
             .format_localized("%A %e %B", crate::i18n::chrono_locale())
             .to_string();
         let mut col = column![
-            text(
+            wonderful_iced::number(
+                now.timestamp() as f64,
                 now.format(&crate::region::clock_format(
                     "%H:%M",
                     chrono::Timelike::hour(&now),

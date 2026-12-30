@@ -9,7 +9,7 @@ use iced::window::Id;
 use iced::{Alignment, Border, Color, Element, Length, Task};
 
 use super::swipe::{Axis, Edge, swipe};
-use super::{App, Msg, PMsg, PREVIEW, PREVIEW_PX_PER_MM, fx, wrap};
+use super::{App, Msg, PMsg, PREVIEW, PREVIEW_PX_PER_MM, entrance, fx, wrap};
 use crate::panorama::config::Layout;
 use crate::panorama::layout::{self, Rect};
 use crate::panorama::video;
@@ -352,7 +352,7 @@ impl App {
 
     /// Trous de la surface (zone de la fenêtre vidéo posée, et celle de la
     /// fenêtre ramenée dans la zone d'accueil du côte à côte).
-    fn panorama_surface_holes(&self, s: &Surf, geo: &Geo) -> Vec<Rect> {
+    pub(super) fn panorama_surface_holes(&self, s: &Surf, geo: &Geo) -> Vec<Rect> {
         let mut holes = Vec::new();
         if self.panorama_video_host() == Some(s.id)
             && self
@@ -1619,6 +1619,12 @@ impl App {
             },
             ..Default::default()
         });
+        // Elle monte du bord bas.
+        let pill = entrance::slide(
+            pill,
+            iced::Vector::new(0.0, 72.0),
+            self.panorama_motion().is_zero(),
+        );
         Some(
             container(pill)
                 .width(Length::Fill)
@@ -1666,7 +1672,7 @@ impl App {
         .align_x(Alignment::Center);
         if n > 0 {
             col = col.push(
-                text(n.min(99).to_string())
+                wonderful_iced::number(n as f64, n.min(99).to_string())
                     .size(crate::ui::tokens::ts(11.0))
                     .color(tint),
             );
@@ -1703,14 +1709,6 @@ impl App {
     fn panorama_dots_overlay(&self, s: &Surf) -> Option<Element<'_, Msg>> {
         let n = self.panorama_carousel();
         if n < 2 || self.panorama_asleep() {
-            return None;
-        }
-        // Profil Raccourcis, vue composée : la bande des modules défile de
-        // côté, les points des pages n'y servent pas.
-        if self.panorama.page.get(&s.key).copied().unwrap_or(0) == 0
-            && self.panorama_layout_at(&s.key) == Layout::Dashboard
-            && self.cfg.general.panorama.design.shortcut_profile == "system"
-        {
             return None;
         }
         let (_, fg, accent) = self.panorama_palette();
@@ -1902,7 +1900,13 @@ impl App {
                 }),
         )
         .on_press(wrap(PMsg::Notifs(None)));
-        row![veil, container(panel).width(width).height(Length::Fill)]
+        // Le volet sort du bord droit, d'où part le geste.
+        let panel = entrance::slide(
+            container(panel).width(width).height(Length::Fill),
+            iced::Vector::new(width, 0.0),
+            self.panorama_motion().is_zero(),
+        );
+        row![veil, panel]
             .width(Length::Fill)
             .height(Length::Fill)
             .into()
@@ -2392,72 +2396,53 @@ impl App {
         let accent = self.panorama_palette().2;
         let t = geo.target;
         let cur = self.cfg.general.panorama.layout;
-        let mut seg = row![].spacing(2);
-        for l in Layout::ALL.into_iter().filter(|l| !compact || *l == cur) {
-            let on = l == cur;
-            seg = seg.push(
-                button(
-                    container(
-                        text(l.short())
-                            .size(
-                                t * if l.short().chars().count() > 1 {
-                                    0.26
-                                } else {
-                                    0.32
-                                },
-                            )
-                            .font(self.panorama_font())
-                            .color(if on {
-                                crate::ui::design::on_accent(accent, fg, self.panorama_palette().0)
-                            } else {
-                                fg
-                            }),
-                    )
-                    .center_x(Length::Fill)
-                    .center_y(Length::Fill),
-                )
-                .width(
-                    t * if l.short().chars().count() > 1 {
-                        0.95
-                    } else {
-                        0.7
-                    },
-                )
-                .height(t * 0.7)
-                .on_press(wrap(PMsg::Layout(if compact { cur.next() } else { l })))
-                .style(move |_, st| button::Style {
-                    background: Some(
-                        if on {
-                            accent
-                        } else {
-                            Color {
-                                a: if matches!(st, button::Status::Pressed) {
-                                    0.25
-                                } else {
-                                    0.08
-                                },
-                                ..fg
-                            }
-                        }
-                        .into(),
-                    ),
-                    border: Border::default().rounded(t * 0.2),
-                    ..Default::default()
-                }),
-            );
-        }
         let seg: Element<'_, Msg> = if compact {
+            // Pas la place du choix : la disposition en cours, un appui passe
+            // à la suivante.
+            let next = button(
+                container(
+                    text(cur.short())
+                        .size(t * 0.28)
+                        .font(self.panorama_font())
+                        .color(crate::ui::design::on_accent(
+                            accent,
+                            fg,
+                            self.panorama_palette().0,
+                        )),
+                )
+                .center_x(Length::Fill)
+                .center_y(Length::Fill),
+            )
+            .width(t * 0.95)
+            .height(t * 0.7)
+            .on_press(wrap(PMsg::Layout(cur.next())))
+            .style(move |_, _| button::Style {
+                background: Some(accent.into()),
+                border: Border::default().rounded(t * 0.35),
+                ..Default::default()
+            });
             iced::widget::tooltip(
-                seg,
+                next,
                 text(crate::i18n::tr("Disposition suivante")),
                 iced::widget::tooltip::Position::Top,
             )
             .into()
         } else {
-            seg.into()
+            wonderful_iced::segmented(
+                Layout::ALL.iter().map(|l| l.short()),
+                Layout::ALL
+                    .iter()
+                    .position(|l| *l == cur)
+                    .unwrap_or(Layout::ALL.len()),
+            )
+            .on_select(|i| wrap(PMsg::Layout(Layout::ALL[i])))
+            .height(t * 0.7)
+            .size(t * 0.28)
+            .font(self.panorama_font())
+            .style(self.panorama_segments())
+            .into()
         };
         // Les points du carrousel sont en bas au centre (`panorama_dots_overlay`).
-        let _ = accent;
         let r = row![seg].spacing(8).align_y(Alignment::Center);
         let hide = button(
             // Aperçu : le bouton ferme la fenêtre ; sinon il escamote.
@@ -2550,32 +2535,30 @@ impl App {
             fg,
             crate::ui::color(self.cfg.general.theme.bg, 1.0),
         );
+        let tick = wonderful_iced::check(off)
+            .size(size * 1.2)
+            .on_toggle(|v| wrap(PMsg::NoRelocate(v)))
+            .style(move |_| wonderful_iced::check::Style {
+                border: fx::alpha(fg, 0.45),
+                fill: accent,
+                tick: ink,
+            });
+        // Le libellé coche aussi la case.
+        let label = button(
+            text(crate::i18n::tr(
+                "Ne pas relocaliser une vidéo PiP ou plein écran ici",
+            ))
+            .size(crate::ui::tokens::ts(size * 0.85))
+            .font(self.panorama_font())
+            .color(fx::alpha(fg, 0.65)),
+        )
+        .padding(0)
+        .on_press(wrap(PMsg::NoRelocate(!off)))
+        .style(|_, _| button::Style::default());
         self.panorama_feedback(
-            iced::widget::checkbox(off)
-                .label(crate::i18n::tr(
-                    "Ne pas relocaliser une vidéo PiP ou plein écran ici",
-                ))
-                .size(size * 1.2)
+            row![tick, label]
                 .spacing(size * 0.6)
-                .text_size(crate::ui::tokens::ts(size * 0.85))
-                .font(self.panorama_font())
-                .on_toggle(|v| wrap(PMsg::NoRelocate(v)))
-                .style(move |_, st| {
-                    let checked = match st {
-                        iced::widget::checkbox::Status::Active { is_checked }
-                        | iced::widget::checkbox::Status::Hovered { is_checked }
-                        | iced::widget::checkbox::Status::Disabled { is_checked } => is_checked,
-                    };
-                    iced::widget::checkbox::Style {
-                        background: if checked { accent } else { fx::alpha(fg, 0.08) }.into(),
-                        icon_color: ink,
-                        border: Border::default()
-                            .rounded(size * 0.3)
-                            .width(1.5)
-                            .color(if checked { accent } else { fx::alpha(fg, 0.45) }),
-                        text_color: Some(fx::alpha(fg, 0.65)),
-                    }
-                }),
+                .align_y(Alignment::Center),
         )
     }
 

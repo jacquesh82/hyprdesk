@@ -1,6 +1,6 @@
 //! Composition libre : les coordonnées sont normalisées, le portrait s'adapte.
 use super::panes::{Geo, Surf};
-use super::{App, Msg, PMsg, fx, instruments, wrap};
+use super::{App, Msg, PMsg, entrance, fx, instruments, wrap};
 use crate::panorama::layout::Rect;
 use iced::widget::{Space, button, column, container, image, pin, row, stack, text};
 use iced::{Alignment, Border, Color, Element, Length, Size};
@@ -64,7 +64,12 @@ impl App {
         // ne doit pas passer sous la fenêtre (le trou resterait couvert).
         let lodged = geo.panes.iter().any(|q| q.bare && q.widget == "video")
             && d.shortcut_profile == "system";
-        for p in &geo.panes {
+        // Les zones arrivent en vague à chaque page ou profil. Une fenêtre
+        // vidéo à l'écran : tout reste en place autour de son trou.
+        let page = self.panorama.page.get(&s.key).copied().unwrap_or(0);
+        let still =
+            self.panorama_motion().is_zero() || !self.panorama_surface_holes(s, geo).is_empty();
+        for (rank, p) in geo.panes.iter().enumerate() {
             let body = self.panorama_pane_view(s, geo, p, false, video_at);
             let clear = lodged && p.widget == "shortcuts";
             // Fenêtre ramenée dans la zone d'accueil : rien ne couvre son trou.
@@ -87,6 +92,13 @@ impl App {
                         })
                         .into()
                 };
+            let content = entrance::wave(
+                content,
+                format!("{page}:{}", p.widget),
+                rank,
+                s.w >= s.h,
+                still,
+            );
             layers.push(pin(content).x(p.rect.x).y(p.rect.y).into());
         }
         // Mode Cinéma : rien d'autre que la vidéo et la croix.
@@ -200,26 +212,26 @@ impl App {
         ]
         .spacing(8)
         .align_y(Alignment::Center);
-        for (id, label) in [
+        const SORTS: [(&str, &str); 5] = [
             ("cpu", "CPU"),
             ("mem", "Mémoire"),
             ("gpu", "GPU"),
             ("vram", "VRAM"),
             ("io", "Disque"),
-        ] {
-            head = head.push(
-                self.panorama_feedback(
-                    button(
-                        text(crate::i18n::tr(label))
-                            .size(crate::ui::tokens::ts(size))
-                            .color(fg),
-                    )
-                    .padding([5, 12])
-                    .on_press(wrap(PMsg::TasksSort(id)))
-                    .style(pill(t.sort == id)),
-                ),
-            );
-        }
+        ];
+        head = head.push(
+            wonderful_iced::segmented(
+                SORTS.map(|(_, label)| crate::i18n::tr(label)),
+                SORTS
+                    .iter()
+                    .position(|(id, _)| *id == t.sort)
+                    .unwrap_or(SORTS.len()),
+            )
+            .on_select(|i| wrap(PMsg::TasksSort(SORTS[i].0)))
+            .height(1.3 * crate::ui::tokens::ts(size) + 14.0)
+            .size(crate::ui::tokens::ts(size))
+            .style(self.panorama_segments()),
+        );
         // Le gestionnaire complet (HyprPerf), s'il est installé.
         if crate::companion::perfmon_installed() {
             head = head.push(
@@ -314,6 +326,14 @@ impl App {
                     .size(crate::ui::tokens::ts(size))
                     .color(dim),
             );
+            // La place des lignes à venir, à leur hauteur.
+            for _ in 0..8 {
+                rows = rows.push(
+                    wonderful_iced::skeleton(Length::Fill, size * 1.3 + 14.0)
+                        .radius(8.0)
+                        .color(fg),
+                );
+            }
         }
         for (row_i, p) in t.list.iter().take(40).enumerate() {
             let armed = t.kill == Some(p.pid);
@@ -502,22 +522,15 @@ impl App {
         let radio_tab = audio && self.panorama.music_tab == "radio";
         // Musique : onglets Playlist et Webradio ; Vidéo : un titre.
         let mut head = if audio {
-            let tab = |label: &'static str, id: &'static str, on: bool| {
-                self.panorama_feedback(
-                    button(
-                        text(crate::i18n::tr(label))
-                            .size(crate::ui::tokens::ts(13.0))
-                            .color(fg),
-                    )
-                    .padding([6, 12])
-                    .on_press(wrap(PMsg::MusicTab(id)))
-                    .style(pill(on)),
-                )
-            };
             row![
-                tab("Playlist", "playlist", !radio_tab),
-                Space::new().width(6),
-                tab("Webradio", "radio", radio_tab),
+                wonderful_iced::segmented(
+                    [crate::i18n::tr("Playlist"), crate::i18n::tr("Webradio")],
+                    usize::from(radio_tab),
+                )
+                .on_select(|i| wrap(PMsg::MusicTab(["playlist", "radio"][i])))
+                .height(1.3 * crate::ui::tokens::ts(13.0) + 16.0)
+                .size(crate::ui::tokens::ts(13.0))
+                .style(self.panorama_segments()),
                 Space::new().width(Length::Fill),
             ]
             .align_y(Alignment::Center)
@@ -1566,11 +1579,14 @@ impl App {
         container(
             column![
                 art,
-                text(title)
-                    .size((size.height * 0.055).clamp(12.0, 26.0))
-                    .color(fg)
-                    .font(self.panorama_font())
-                    .wrapping(text::Wrapping::None),
+                entrance::title(
+                    text(title.clone())
+                        .size((size.height * 0.055).clamp(12.0, 26.0))
+                        .color(fg)
+                        .font(self.panorama_font())
+                        .wrapping(text::Wrapping::None),
+                    title,
+                ),
                 controls
             ]
             .spacing(10)
@@ -1621,16 +1637,22 @@ impl App {
         .spacing(12)
         .align_y(Alignment::Center);
         let mut col = column![
-            text(title)
-                .font(self.panorama_font())
-                .size((size.height * 0.15).clamp(14.0, 36.0) * d.text_scale)
-                .color(fg)
-                .wrapping(text::Wrapping::None),
-            text(artist)
-                .font(self.panorama_font())
-                .size((size.height * 0.08).clamp(11.0, 20.0) * d.text_scale)
-                .color(fx::alpha(fg, 0.65))
-                .wrapping(text::Wrapping::None),
+            entrance::title(
+                text(title.clone())
+                    .font(self.panorama_font())
+                    .size((size.height * 0.15).clamp(14.0, 36.0) * d.text_scale)
+                    .color(fg)
+                    .wrapping(text::Wrapping::None),
+                title,
+            ),
+            entrance::title(
+                text(artist.clone())
+                    .font(self.panorama_font())
+                    .size((size.height * 0.08).clamp(11.0, 20.0) * d.text_scale)
+                    .color(fx::alpha(fg, 0.65))
+                    .wrapping(text::Wrapping::None),
+                artist,
+            ),
             Space::new().height(Length::Fill)
         ]
         .spacing(8);
@@ -1640,13 +1662,10 @@ impl App {
             && l < 48 * 3600
         {
             col = col.push(
-                iced::widget::progress_bar(0.0..=1.0, (p as f32 / l as f32).clamp(0.0, 1.0))
-                    .girth(4)
-                    .style(move |_| iced::widget::progress_bar::Style {
-                        background: fx::alpha(fg, 0.15).into(),
-                        bar: accent.into(),
-                        border: Border::default().rounded(2),
-                    }),
+                wonderful_iced::progress(p as f32 / l as f32)
+                    .thickness(4.0)
+                    .color(accent)
+                    .track(fx::alpha(fg, 0.15)),
             );
         }
         container(col.push(controls))
@@ -1779,15 +1798,13 @@ impl App {
         .align_y(Alignment::Center);
         let mut col = column![top].spacing(10);
         if state == "running" {
-            let f = u.and_then(|u| u.progress).unwrap_or(0) as f32 / 100.0;
+            // Avancée pas encore connue : la barre va et vient au lieu de
+            // rester à zéro.
             col = col.push(
-                iced::widget::progress_bar(0.0..=1.0, f)
-                    .girth(6)
-                    .style(move |_| iced::widget::progress_bar::Style {
-                        background: fx::alpha(fg, 0.15).into(),
-                        bar: accent.into(),
-                        border: Border::default().rounded(3),
-                    }),
+                wonderful_iced::progress(u.and_then(|u| u.progress).map(|p| p as f32 / 100.0))
+                    .thickness(6.0)
+                    .color(accent)
+                    .track(fx::alpha(fg, 0.15)),
             );
         }
         // Paquets par source : nom, puis versions (pacman : « a -> b »).

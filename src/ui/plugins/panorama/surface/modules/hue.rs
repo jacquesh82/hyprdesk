@@ -2,7 +2,7 @@
 //! lampes en mini tuiles, curseurs de luminosité, « Tout éteindre ».
 use std::time::{Duration, Instant};
 
-use iced::widget::{Space, button, column, container, row, text};
+use iced::widget::{button, column, container, row, text};
 use iced::{Alignment, Border, Element, Length, Size, Task};
 
 use super::super::{App, Msg, PMsg, fx, wrap};
@@ -191,6 +191,13 @@ impl App {
         // Avant le premier relevé : rien d'affirmé sur l'appairage.
         if !self.panorama.hue_read {
             col = col.push(text(crate::i18n::tr("Lecture…")).size(13.0 * t).color(dim));
+            for _ in 0..3 {
+                col = col.push(
+                    wonderful_iced::skeleton(Length::Fill, 72.0)
+                        .radius(14.0)
+                        .color(fg),
+                );
+            }
             return container(col).padding(12).into();
         }
         if !self.panorama.hue_paired {
@@ -271,19 +278,22 @@ impl App {
             } else {
                 crate::i18n::tr("Éteinte").to_string()
             };
+            let switch_id = r.id.clone();
             let head = row![
+                // Allumer, éteindre la pièce ; toucher son nom fait de même.
+                wonderful_iced::switch(r.on)
+                    .height(26.0)
+                    .on_toggle(move |on| wrap(PMsg::HueSet(switch_id.clone(), Some(on), None)))
+                    .style(move |_| wonderful_iced::switch::Style {
+                        track_off: fx::alpha(fg, 0.25),
+                        track_on: accent,
+                        knob_off: fg,
+                        knob_on: crate::ui::design::on_accent(accent, fg, bg),
+                        focus: accent,
+                    }),
                 self.panorama_feedback(
                     button(
                         row![
-                            container(Space::new().width(10).height(10)).style(move |_| {
-                                container::Style {
-                                    background: Some(
-                                        if r.on { accent } else { fx::alpha(fg, 0.25) }.into(),
-                                    ),
-                                    border: Border::default().rounded(5),
-                                    ..Default::default()
-                                }
-                            }),
                             column![
                                 text(r.name.clone())
                                     .size(15.0 * t)

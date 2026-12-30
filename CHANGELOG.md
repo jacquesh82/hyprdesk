@@ -16,6 +16,9 @@ and this project adheres to
   style: signs on the right for Windows 11, lights on the left for macOS. It
   needs a Kinesis with title bar button styles, which also resizes windows by
   their edges.
+- **Panorama keeps its page dots in the Shortcuts profile** — the page selector
+  at the bottom centre was hidden there, which left no visible way to the other
+  pages. It now shows under the module strip.
 - **Installing Kinesis from source no longer closes `/usr`** — extracting the
   archive as root set `/usr` and its folders to mode 700 for a moment. If the
   install stopped right then, no program could start for ordinary users, `sudo`
@@ -27,6 +30,11 @@ and this project adheres to
 
 ### Added
 
+- **Panorama moves** — cards come in one after the other when the page changes,
+  the notifications drawer and the now-playing pill slide in, values and the
+  digital clock roll from one figure to the next, gauges follow with a spring.
+  Lists show placeholders while they load, and layouts, sorting and music tabs
+  are segmented selectors. Reduced motion turns the movement off.
 - **The setup window opens on a Prerequisites step** — it shows the state of the
   computer, what is missing and the optional dependencies, with a button to check
   again. The steps are now numbered in a column on the left: a step already seen
