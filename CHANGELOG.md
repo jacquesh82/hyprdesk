@@ -275,6 +275,13 @@ and this project adheres to
   shows in HyprFiles there too; anything else still goes to the program.
   `file://` links show in HyprFiles instead of opening the file (MLG-738).
 
+### Security
+
+- **A program can no longer cut the desktop off from D-Bus with one message** —
+  any local program allowed to write to a desktop service could end its
+  connection, or make it use up to 3 GiB of memory. zbus 5.19.2 and zvariant
+  5.15.2 fix it (RUSTSEC-2026-0740, RUSTSEC-2026-0741, MLG-825).
+
 ## [0.5.2] - 2026-12-18
 
 Every application now has a package of its own: the `hyprdesk` package holds
