@@ -3,7 +3,8 @@
 | Requirement     | Details                                                                        |
 | --------------- | ------------------------------------------------------------------------------ |
 | System          | Linux on x86_64 or aarch64, systemd or OpenRC with elogind, and `sudo` access |
-| Desktop         | Hyprland 0.57+ and a Vulkan or GL driver                                       |
+| Compositor      | Kinesis, installed with the desktop; or Hyprland 0.57+, installed beforehand   |
+| Graphics        | a Vulkan or GL driver                                                          |
 | Package manager | pacman (Arch), apt (Debian/Ubuntu), dnf (Fedora), or zypper (openSUSE)         |
 | Build           | Rust 1.99+ and ~4 GiB free, only to build the repository or LYRA and myMFA     |
 
@@ -11,8 +12,8 @@ See [Compatibility](Compatibility) for what is tested and what is known.
 
 ## The installer
 
-Run it from a terminal in your Hyprland session. It checks your system and
-shows the selected options before making changes.
+Run it from a terminal, in a graphical session or a console. It checks your
+system and shows the selected options before making changes.
 
 ```bash
 git clone https://github.com/jacquesh82/hyprdesk
@@ -26,16 +27,26 @@ the setup assistant is a hyprdesk window; outside Wayland, or with
 `--no-gui`, it asks the same questions in the terminal. Nothing is installed
 before you confirm, and administrator steps go through your polkit agent.
 
-The assistant first asks how to install hyprdesk:
+The assistant first asks for the compositor (`--compositor kinesis|hyprland`):
 
-- **Inside Hyprland** (the default on a first install): your Hyprland
-  session and login manager stay, and hyprdesk starts from `hyprland.lua`.
-- **Full desktop**: the hyprdesk login screen (greetd) and a “hyprdesk”
-  session as well.
+- **Kinesis** (the default): the `kinesis_desktop` package brings the
+  compositor and the desktop together, and needs nothing else.
+- **Hyprland**: the `hyprdesk` package, on your own Hyprland, 0.57 or newer,
+  installed first.
+
+`kinesis_desktop` joins the releases with 0.6.0; until then,
+`./scripts/install_nightly_build.sh` builds it. Then comes how to install the
+desktop:
+
+- **Inside Kinesis**, or **inside Hyprland** (the default on a first install):
+  your login manager stays. It opens the “kinesis_desktop” session, or your
+  Hyprland session, where hyprdesk starts from `hyprland.lua`.
+- **Full desktop**: the hyprdesk login screen (greetd) as well, and on
+  Hyprland a “hyprdesk” session.
 
 In both modes, the file dialog, default apps and portals follow hyprdesk.
 Run the installer again with `--mode full|hyprland` to switch; going back
-to *inside Hyprland* gives back your previous login manager. The assistant
+to the first mode gives back your previous login manager. The assistant
 then asks for your language, keyboard and integrations. By default it
 installs the desktop with its six applications, each one its own checkbox
 (`--no-hyprterm`, `--no-apps`…); LYRA and myMFA stay off until you pick them.
@@ -88,12 +99,12 @@ to `~/.local/bin`):
 | `hyprdesk-index` | The file index behind `:f` |
 | `hyprdesk-screensaver` | The screen saver |
 | `hyprdesk-helper` | Administrator steps, through polkit |
-| `hyprdesk-scout` (`hyprfiles`) | HyprFiles, the file manager (package `hyprfiles`) |
-| `hyprdesk-term` (`hyprterm`) | HyprTerm, the terminal (package `hyprterm`) |
-| `hyprdesk-perfmon` (`hyprperf`) | HyprPerf, the system monitor (package `hyprperf`) |
-| `hyprdesk-store` (`hyprstore`) | HyprStore, the software center (package `hyprstore`) |
-| `hyprdesk-note` (`hyprnote`) | HyprNote, the notepad (package `hyprnote`) |
-| `hyprdesk-calc` (`hyprcalc`) | HyprCalc, the calculator (package `hyprcalc`) |
+| `kinesis-scout` (`hyprfiles`) | HyprFiles, the file manager (package `hyprfiles`) |
+| `kinesis-term` (`hyprterm`) | HyprTerm, the terminal (package `hyprterm`) |
+| `kinesis-perfmon` (`hyprperf`) | HyprPerf, the system monitor (package `hyprperf`) |
+| `kinesis-store` (`hyprstore`) | HyprStore, the software center (package `hyprstore`) |
+| `kinesis-note` (`hyprnote`) | HyprNote, the notepad (package `hyprnote`) |
+| `kinesis-calc` (`hyprcalc`) | HyprCalc, the calculator (package `hyprcalc`) |
 
 ### Optional programs
 
@@ -126,11 +137,11 @@ provides it.
 | Portal | [`packaging/portal/`](https://github.com/jacquesh82/hyprdesk/tree/@TAG@/packaging/portal) | Every dialog at the default theme; only Wallpaper needs the desktop |
 
 HyprFiles, HyprTerm, HyprPerf, HyprNote, HyprCalc and HyprIndex also have their
-own repositories with their packaging: [hyprfiles](https://github.com/jacquesh82/hyprfiles),
-[hyprterm](https://github.com/jacquesh82/hyprterm),
-[hyprperf](https://github.com/jacquesh82/hyprperf),
-[hyprnote](https://github.com/jacquesh82/hyprnote),
-[hyprcalc](https://github.com/jacquesh82/hyprcalc),
+own repositories with their packaging: [kinesis-scout](https://github.com/jacquesh82/kinesis-scout),
+[kinesis-term](https://github.com/jacquesh82/kinesis-term),
+[kinesis-perfmon](https://github.com/jacquesh82/kinesis-perfmon),
+[kinesis-note](https://github.com/jacquesh82/kinesis-note),
+[kinesis-calc](https://github.com/jacquesh82/kinesis-calc),
 [hyprindex](https://github.com/jacquesh82/hyprindex).
 
 ## Update and uninstall

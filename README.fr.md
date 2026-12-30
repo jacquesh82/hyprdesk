@@ -79,12 +79,12 @@ l'installateur.
 
 | Application | Ce qu'elle fait |
 | --- | --- |
-| **[HyprFiles](docs/hyprfiles/README.md)** ([dépôt](https://github.com/jacquesh82/hyprfiles)) | Gestionnaire de fichiers : onglets, quatre vues avec zoom, miniatures des images et des vidéos, Coup d'œil, Informations avec droits d'accès, compression Btrfs et sauvegarde, archives chiffrées, et un comportement hyprdesk, macOS ou Windows 11 en un clic |
-| **[HyprTerm](docs/hyprterm/README.md)** ([dépôt](https://github.com/jacquesh82/hyprterm)) | Terminal au moteur de kitty : profils, onglets scindés où le clavier suit la souris, palette de commandes, plugins Lua bridés, images, mots de passe du trousseau |
-| **HyprNote** ([dépôt](https://github.com/jacquesh82/hyprnote)) | Éditeur de texte pour les notes, le Markdown et les fichiers de configuration : onglets et fenêtres, explorateur et recherche de fichiers, plan des titres, couleurs syntaxiques (JSON, YAML, XML, TOML, INI), chemin JSON et XPath, mise en forme automatique, sélection en colonne, fichiers de toute taille (des journaux de plusieurs gigaoctets), LYRA et plugins Lua |
-| **HyprCalc** ([dépôt](https://github.com/jacquesh82/hyprcalc)) | Calculatrice standard et scientifique, avec le graphe de six fonctions au plus, utilisable aussi au terminal (`hyprcalc '2*(3+4)'`) |
+| **[HyprFiles](docs/hyprfiles/README.md)** ([dépôt](https://github.com/jacquesh82/kinesis-scout)) | Gestionnaire de fichiers : onglets, quatre vues avec zoom, miniatures des images et des vidéos, Coup d'œil, Informations avec droits d'accès, compression Btrfs et sauvegarde, archives chiffrées, et un comportement hyprdesk, macOS ou Windows 11 en un clic |
+| **[HyprTerm](docs/hyprterm/README.md)** ([dépôt](https://github.com/jacquesh82/kinesis-term)) | Terminal au moteur de kitty : profils, onglets scindés où le clavier suit la souris, palette de commandes, plugins Lua bridés, images, mots de passe du trousseau |
+| **HyprNote** ([dépôt](https://github.com/jacquesh82/kinesis-note)) | Éditeur de texte pour les notes, le Markdown et les fichiers de configuration : onglets et fenêtres, explorateur et recherche de fichiers, plan des titres, couleurs syntaxiques (JSON, YAML, XML, TOML, INI), chemin JSON et XPath, mise en forme automatique, sélection en colonne, fichiers de toute taille (des journaux de plusieurs gigaoctets), LYRA et plugins Lua |
+| **HyprCalc** ([dépôt](https://github.com/jacquesh82/kinesis-calc)) | Calculatrice standard et scientifique, avec le graphe de six fonctions au plus, utilisable aussi au terminal (`hyprcalc '2*(3+4)'`) |
 | **HyprDisk** | Analyseur d'occupation des disques : anneaux ou carte de n'importe quel dossier, types de fichiers, plus gros fichiers, corbeille en deux clics ; tout l'arbre reste en mémoire, on entre dans un dossier sans attendre. Aussi au terminal (`hyprdisk --print`, `--json`) |
-| **HyprPerf** ([dépôt](https://github.com/jacquesh82/hyprperf)) | Moniteur système qui plafonne, gèle ou arrête chaque application comme un groupe |
+| **HyprPerf** ([dépôt](https://github.com/jacquesh82/kinesis-perfmon)) | Moniteur système qui plafonne, gèle ou arrête chaque application comme un groupe |
 | **HyprStore** (avant-première) | Centre logiciel : parcourt et fouille les dépôts pacman (Arch), avec les descriptions et captures AppStream ; l'installation viendra dans une prochaine version |
 
 | ![HyprNote : une note Markdown, le texte à gauche et l'aperçu à droite, à côté de la liste des notes](packaging/miroirs/hyprnote/screenshots/split.png) | ![HyprCalc en mode scientifique : les touches et l'historique à gauche, trois fonctions tracées en couleurs à droite](packaging/miroirs/hyprcalc/screenshots/scientific.png) |
@@ -265,7 +265,8 @@ ce soit.
 | Critère | Détails |
 | --- | --- |
 | Système | Linux x86_64 ou aarch64, systemd, ou OpenRC avec elogind, une session utilisateur ordinaire, et un accès `sudo` |
-| Bureau | Hyprland 0.57+ et un pilote Vulkan ou GL |
+| Compositeur | Kinesis, installé avec le bureau ; ou Hyprland 0.57+, installé avant |
+| Affichage | un pilote Vulkan ou GL |
 | Gestionnaire de paquets | pacman (Arch), apt (Debian/Ubuntu), dnf (Fedora) ou zypper (openSUSE) |
 | Construction | Rust et ~4 Gio libres, seulement pour compiler le dépôt ou LYRA et myMFA |
 
@@ -279,18 +280,32 @@ cd hyprdesk
 [dernière release](https://github.com/jacquesh82/hyprdesk/releases/latest),
 l'installe avec votre gestionnaire de paquets et met en place le reste. Pour
 compiler le dépôt en l'état, lancez plutôt
-`scripts/install_nightly_build.sh`. L'assistant demande d'abord comment
-installer hyprdesk :
+`scripts/install_nightly_build.sh`. L'assistant demande d'abord le
+compositeur, le programme qui affiche les fenêtres :
 
-- **Dans Hyprland** (le choix par défaut d'une première installation) :
-  votre session Hyprland et votre gestionnaire de connexion restent, et
-  hyprdesk démarre depuis `hyprland.lua`.
-- **Bureau complet** : l'écran de connexion hyprdesk (greetd) et une
-  session « hyprdesk » en plus.
+- **Kinesis** (par défaut) : le paquet `kinesis_desktop` apporte le
+  compositeur et le bureau ensemble. Rien d'autre n'est demandé, et un
+  Hyprland déjà là garde sa session.
+- **Hyprland** : le paquet `hyprdesk`, sur votre Hyprland. La version 0.57 ou
+  plus doit être installée avant ; sinon, l'installation s'arrête avant toute
+  modification.
+
+`--compositor kinesis|hyprland` répond d'avance. Un bureau déjà installé garde
+son compositeur quand l'installation est relancée. `kinesis_desktop` arrive
+dans les releases avec la 0.6.0 : d'ici là,
+`scripts/install_nightly_build.sh` le compile, et `scripts/install.sh` propose
+Hyprland. Vient ensuite la façon d'installer le bureau :
+
+- **Dans Kinesis**, ou **dans Hyprland** (le choix par défaut d'une première
+  installation) : votre gestionnaire de connexion reste. Il ouvre la session
+  « kinesis_desktop », ou votre session Hyprland, où hyprdesk démarre depuis
+  `hyprland.lua`.
+- **Bureau complet** : l'écran de connexion hyprdesk (greetd) en plus, et sur
+  Hyprland une session « hyprdesk ».
 
 Dans les deux modes, le dialogue de fichiers, les applications par défaut et
 les portails suivent hyprdesk. Pour changer de mode, relancez l'installation
-(`--mode full|hyprland`) ; revenir à *dans Hyprland* rend votre gestionnaire
+(`--mode full|hyprland`) ; revenir au premier mode rend votre gestionnaire
 de connexion d'avant. L'assistant demande ensuite la langue, le clavier et
 les intégrations. Par défaut, il installe le bureau avec ses applications,
 chacune sa case (`--no-hyprterm`, `--no-apps`…) ; LYRA et myMFA restent
@@ -309,11 +324,11 @@ et applications par défaut.
 | Paquet | Debian, Ubuntu (amd64) | Fedora, openSUSE (x86_64) | Arch Linux (x86_64) | Dépôt |
 | --- | --- | --- | --- | --- |
 | **Le bureau** (`hyprdesk`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprdesk_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprdesk-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprdesk-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/hyprdesk](https://github.com/jacquesh82/hyprdesk) |
-| **HyprFiles** (`hyprfiles`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprfiles_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprfiles-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprfiles-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/hyprfiles](https://github.com/jacquesh82/hyprfiles) |
-| **HyprTerm** (`hyprterm`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprterm_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprterm-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprterm-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/hyprterm](https://github.com/jacquesh82/hyprterm) |
-| **HyprNote** (`hyprnote`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprnote_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprnote-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprnote-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/hyprnote](https://github.com/jacquesh82/hyprnote) |
-| **HyprCalc** (`hyprcalc`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprcalc_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprcalc-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprcalc-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/hyprcalc](https://github.com/jacquesh82/hyprcalc) |
-| **HyprPerf** (`hyprperf`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprperf_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprperf-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprperf-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/hyprperf](https://github.com/jacquesh82/hyprperf) |
+| **HyprFiles** (`hyprfiles`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprfiles_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprfiles-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprfiles-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/kinesis-scout](https://github.com/jacquesh82/kinesis-scout) |
+| **HyprTerm** (`hyprterm`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprterm_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprterm-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprterm-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/kinesis-term](https://github.com/jacquesh82/kinesis-term) |
+| **HyprNote** (`hyprnote`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprnote_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprnote-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprnote-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/kinesis-note](https://github.com/jacquesh82/kinesis-note) |
+| **HyprCalc** (`hyprcalc`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprcalc_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprcalc-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprcalc-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/kinesis-calc](https://github.com/jacquesh82/kinesis-calc) |
+| **HyprPerf** (`hyprperf`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprperf_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprperf-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprperf-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/kinesis-perfmon](https://github.com/jacquesh82/kinesis-perfmon) |
 | **HyprStore (avant-première)** (`hyprstore`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprstore_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprstore-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprstore-0.5.2-1-x86_64.pkg.tar.zst) | dans hyprdesk |
 
 Le paquet `hyprdesk` ne contient que le bureau ; chaque application
@@ -341,8 +356,8 @@ l'installateur.
 hyprdesk est le bureau d'Hyprland. Le même bureau existe pour
 [Kinesis](https://github.com/lelabnet-creator/mindlog.kinesis), notre compositeur
 en Rust, sous le nom `kinesis_desktop` : son paquet, sa session, sa commande et
-ses dépendances, sans rien d'Hyprland. Les deux s'installent côte à côte. Il est
-en développement et n'est pas encore dans les releases.
+ses dépendances, sans rien d'Hyprland. Les deux s'installent côte à côte.
+L'installateur le choisit par défaut ; il arrive dans les releases avec la 0.6.0.
 [Deux bureaux, deux paquets](docs/INSTALL.fr.md#deux-bureaux-deux-paquets) dit
 ce qui les sépare et comment le construire.
 

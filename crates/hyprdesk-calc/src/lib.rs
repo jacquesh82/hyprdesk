@@ -1,6 +1,6 @@
 //! HyprCalc — moteur de la calculatrice de hyprdesk.
 //!
-//! Sans iced ni autre dépendance : la fenêtre (binaire `hyprdesk-calc`,
+//! Sans iced ni autre dépendance : la fenêtre (binaire `kinesis-calc`,
 //! fonction `ui`), la ligne de commande et le lanceur de hyprdesk partagent
 //! le même calcul. Rien n'est exécuté : une expression est analysée en arbre
 //! ([`analyse`]), puis évaluée ([`calcul`]).

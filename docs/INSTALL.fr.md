@@ -59,11 +59,19 @@ Aucun fichier n'est commun : les deux s'installent côte à côte, et l'écran d
 connexion propose les deux sessions. Sur Debian et Ubuntu, où un nom de paquet
 n'accepte pas de `_`, le second s'appelle `kinesis-desktop`.
 
-`kinesis_desktop` n'est pas encore dans les releases. Il se construit depuis ce
-dépôt et celui de [Kinesis](https://github.com/lelabnet-creator/mindlog.kinesis) :
+L'installateur demande lequel poser (`--compositor kinesis|hyprland`), Kinesis
+d'abord. `scripts/update.sh` et `scripts/uninstall.sh` ont la même option, pour
+une machine qui a les deux. `kinesis_desktop` arrive dans les releases avec la
+0.6.0. D'ici là, `scripts/install_nightly_build.sh` compile le bureau et
+[Kinesis](https://github.com/lelabnet-creator/mindlog.kinesis), au commit écrit
+dans [`scripts/versions.sh`](../scripts/versions.sh), et pose les mêmes fichiers
+que le paquet ; leur liste, `/usr/lib/kinesis_desktop/fichiers`, sert à les
+retirer. Comptez 8 Gio libres et deux longues compilations.
+
+Pour faire les paquets soi-même :
 
 ```bash
-git clone https://github.com/lelabnet-creator/mindlog.kinesis ../mindlog.kinesis
+bash scripts/kinesis.sh sources ../mindlog.kinesis
 scripts/package.sh --conteneur --bureaux --kinesis ../mindlog.kinesis
 ```
 
@@ -100,11 +108,11 @@ Sur Arch, `makepkg -si` dans [`packaging/hyprfiles/`](../packaging/hyprfiles/) o
 
 HyprFiles, HyprTerm, HyprPerf, HyprNote, HyprCalc et
 HyprIndex (le démon d'index de fichiers, `crates/hyprdesk-index`) ont chacun
-leur dépôt ([hyprfiles](https://github.com/jacquesh82/hyprfiles),
-[hyprterm](https://github.com/jacquesh82/hyprterm),
-[hyprperf](https://github.com/jacquesh82/hyprperf),
-[hyprnote](https://github.com/jacquesh82/hyprnote),
-[hyprcalc](https://github.com/jacquesh82/hyprcalc),
+leur dépôt ([kinesis-scout](https://github.com/jacquesh82/kinesis-scout),
+[kinesis-term](https://github.com/jacquesh82/kinesis-term),
+[kinesis-perfmon](https://github.com/jacquesh82/kinesis-perfmon),
+[kinesis-note](https://github.com/jacquesh82/kinesis-note),
+[kinesis-calc](https://github.com/jacquesh82/kinesis-calc),
 [hyprindex](https://github.com/jacquesh82/hyprindex)), avec leur paquet et
 leur CI. Ce dépôt-ci fait foi : chaque push sur
 `main` qui les touche est synchronisé par `scripts/miroir.sh`

@@ -277,7 +277,7 @@ pub fn nouvelle_fenetre() {
     let exe = std::env::current_exe()
         .ok()
         .filter(|p| p.exists())
-        .unwrap_or_else(|| PathBuf::from("hyprdesk-note"));
+        .unwrap_or_else(|| PathBuf::from("kinesis-note"));
     let mut c = std::process::Command::new(exe);
     c.arg("--new-window").arg("--new");
     {
@@ -285,7 +285,7 @@ pub fn nouvelle_fenetre() {
         c.process_group(0);
     }
     if let Err(e) = c.spawn() {
-        eprintln!("hyprdesk-note : nouvelle fenêtre : {e}");
+        eprintln!("kinesis-note : nouvelle fenêtre : {e}");
     }
 }
 

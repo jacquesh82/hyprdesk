@@ -20,6 +20,7 @@ set -euo pipefail
 name=@NOM@
 repo=@DEPOT@
 package=@PAQUET@
+binary=@BINAIRE@
 link=@LIEN@
 app_id=@BUREAU@
 role=@ROLE@
@@ -49,7 +50,7 @@ if ((uninstall)); then
     [[ -f "$manifest" ]] || die "nothing to remove ($manifest missing)"
     if [[ "$role" == files ]]; then
         # Gives "Show in folder" of other apps back to the other file managers.
-        scout="$(grep -m1 '/bin/hyprdesk-scout$' "$manifest" || true)"
+        scout="$(grep -m1 -E '/bin/(kinesis|hyprdesk)-scout$' "$manifest" || true)"
         if [[ -x "$scout" ]]; then "$scout" --show-in-folder off || true; fi
     fi
     while IFS= read -r f; do
@@ -89,7 +90,7 @@ from_source() {
     git clone -q --depth 1 "https://github.com/$repo.git" "$tmp/src"
     (cd "$tmp/src" && cargo build --release --locked -p "$package")
     bash "$tmp/src/packaging/$name/install.sh" --prefix "$tmp/stage-usr" \
-        --binary "$tmp/src/target/release/$package"
+        --binary "$tmp/src/target/release/$binary"
 }
 
 if ((from_source)) || ! from_release; then
@@ -128,7 +129,7 @@ if ((make_default)); then
             need xdg-mime
             xdg-mime default "$app_id.desktop" inode/directory
             # "Show in folder" of other apps goes through the session bus.
-            "$prefix/bin/hyprdesk-scout" --show-in-folder on || true
+            "$prefix/bin/kinesis-scout" --show-in-folder on || true
             say "now opens folders (inode/directory)"
             ;;
     esac

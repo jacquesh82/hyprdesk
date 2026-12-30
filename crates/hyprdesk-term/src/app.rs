@@ -2646,7 +2646,7 @@ pub fn resolve_path(candidates: &[String], cwd: Option<&Path>) -> Option<PathBuf
 #[cfg(unix)]
 fn show_in_files(path: &Path) {
     use std::process::{Command, Stdio};
-    let files = ["hyprfiles", "hyprdesk-scout"]
+    let files = ["hyprfiles", "kinesis-scout", "hyprdesk-scout"]
         .into_iter()
         .find_map(|name| {
             std::env::var_os("PATH").and_then(|dirs| {

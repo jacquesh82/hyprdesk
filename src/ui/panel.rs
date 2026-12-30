@@ -96,6 +96,8 @@ pub(in crate::ui) fn beside_slider<'a, M: 'a>(
 /// Messages du tiroir : ceux de la coquille, et ceux des paquets (enveloppés).
 #[derive(Debug, Clone)]
 pub enum PanelMsg {
+    /// L'en-tête de la fenêtre des Réglages est pris : elle suit la souris.
+    Deplacer,
     /// Affiche le paquet d'identifiant donné.
     Tab(Tab),
     /// Affiche un onglet du paquet (paquet, onglet) ; retenu pour la suite.
@@ -1148,6 +1150,8 @@ impl App {
                 self.slider_close();
                 Task::none()
             }
+            // La fenêtre le traite avant (`reglages.rs`) ; un tiroir ne bouge pas.
+            PanelMsg::Deplacer => Task::none(),
             PanelMsg::SearchClear => {
                 if let Some(p) = self.panel.as_mut() {
                     p.search.clear();
@@ -1967,6 +1971,30 @@ impl App {
         ]
         .spacing(18)
         .width(Length::Fill);
+        // Dans sa fenêtre, l'en-tête va jusqu'aux bords et se prend à la
+        // souris, comme une barre de titre ; ses boutons et ses champs gardent
+        // leurs clics.
+        let header: Element<'_, Msg> = if self.fenetre {
+            let poignee =
+                container(Space::new().width(44).height(4)).style(move |_| container::Style {
+                    background: Some(Color { a: 0.28, ..fg }.into()),
+                    border: Border::default().rounded(2),
+                    ..Default::default()
+                });
+            mouse_area(
+                container(
+                    column![container(poignee).center_x(Length::Fill).height(16), header]
+                        .width(Length::Fill),
+                )
+                .padding(iced::Padding::from([0, 24]).top(8)),
+            )
+            .on_press(Msg::Panel(PanelMsg::Deplacer))
+            .interaction(iced::mouse::Interaction::Grab)
+            .into()
+        } else {
+            header
+        };
+        let cote = if self.fenetre { 24.0 } else { 0.0 };
         let card = container(
             column![
                 header,
@@ -1983,11 +2011,16 @@ impl App {
                     row![super::focus::group(PANEL_GROUPS[1], detail)]
                 }
                 .spacing(24)
+                .padding(iced::Padding::from([0.0, cote]))
                 .height(Length::Fill)
             ]
             .spacing(22),
         )
-        .padding(24)
+        .padding(if self.fenetre {
+            iced::Padding::ZERO.bottom(24)
+        } else {
+            iced::Padding::from(24)
+        })
         .width(self.panel_width() - 2.0 * DRAWER_GAP)
         .height(Length::Fill);
         if self.fenetre {

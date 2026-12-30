@@ -138,7 +138,7 @@ pub fn trash_full() -> bool {
 pub fn trash_cmd(apps: &std::collections::BTreeMap<String, String>) -> String {
     match crate::filemanager::chosen(apps) {
         Some(id) if crate::filemanager::Kind::of(&id) == crate::filemanager::Kind::Scout => {
-            format!("{} trash", crate::filemanager::SCOUT_PROGRAM)
+            format!("{} trash", crate::filemanager::scout_program())
         }
         _ => "gio open trash:///".into(),
     }
@@ -234,7 +234,7 @@ mod tests {
         let apps = |v: &str| [("files".to_string(), v.to_string())].into();
         assert_eq!(
             trash_cmd(&apps("io.github.jacquesh82.HyprFiles")),
-            "hyprdesk-scout trash"
+            format!("{} trash", crate::filemanager::scout_program())
         );
         assert_eq!(trash_cmd(&apps("thunar")), "gio open trash:///");
     }

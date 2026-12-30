@@ -40,7 +40,10 @@ choisissez pas, et rien ne change hors de votre session. Si Hyprland est plus
 ancien que 0.57, l'assistant propose de le mettre à jour ; reconnectez-vous
 ensuite à Hyprland.
 
-Sa première question est le mode. **Dans Hyprland** (`--mode hyprland`, le
+Sa première question est le compositeur (`--compositor kinesis|hyprland`).
+**Kinesis**, par défaut, vient avec le bureau et ne demande pas Hyprland ;
+**Hyprland** demande la version 0.57 ou plus, installée avant. La seconde est le
+mode ; avec Kinesis, « dans Hyprland » se lit « dans Kinesis ». **Dans Hyprland** (`--mode hyprland`, le
 choix par défaut d'une première installation) garde votre session Hyprland et
 votre gestionnaire de connexion ; hyprdesk démarre depuis `hyprland.lua`.
 **Bureau complet** (`--mode full`) pose en plus l'écran de connexion hyprdesk
@@ -187,6 +190,7 @@ dans `~/.cargo` si la Rust du système est trop ancienne.
 
 | Option | Ce qu'elle contrôle |
 | --- | --- |
+| `--compositor kinesis\|hyprland` | le compositeur : `kinesis` installe `kinesis_desktop`, qui l'apporte ; `hyprland` installe `hyprdesk`, sur un Hyprland 0.57 ou plus déjà là. Sans elle : celui de la session ou du bureau déjà installé, sinon `kinesis` si la release a son paquet (à partir de la 0.6.0) ou en compilation, sinon `hyprland`. `update.sh` et `uninstall.sh` l'ont aussi, pour une machine qui a les deux bureaux |
 | `--mode full\|hyprland` | bureau complet (écran de connexion hyprdesk par greetd, session « hyprdesk ») ou dans Hyprland (votre session Hyprland et votre gestionnaire de connexion restent). Sans elle : le mode retenu à la dernière installation, sinon `full` si l'écran de connexion de hyprdesk est déjà là, sinon `hyprland`. Retenu dans la configuration (`install_mode`) ; relancer l'installation le change (revenir à `hyprland` rend le gestionnaire de connexion d'avant) |
 | `--defaults` | choix par défaut, sans assistant |
 | `--plan` | imprime les choix et les étapes (format de `scripts/install-plan.sh`) sans rien modifier |
@@ -635,7 +639,7 @@ Hyprland, une classe d'application rassemble souvent plusieurs processus :
 ils sont tous tués, d'où le nombre. Le raccourci se règle dans
 **Réglages → Raccourcis** (`keys.force_quit`), dans tous les modes du bureau.
 
-**Ouvrir les fichiers.** `SUPER + E` ouvre HyprFiles (`hyprdesk-scout`), dans
+**Ouvrir les fichiers.** `SUPER + E` ouvre HyprFiles (`kinesis-scout`), dans
 tous les modes du bureau (`hyprdesk files` en ligne de commande). Sans
 HyprFiles, c'est le gestionnaire choisi dans **Réglages → Applications** qui
 s'ouvre, et `hyprdesk doctor` le dit. Le raccourci se règle dans

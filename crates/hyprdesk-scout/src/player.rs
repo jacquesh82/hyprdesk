@@ -1,6 +1,6 @@
 //! Lecture des sons et des vidéos dans l'aperçu (MLG-463), par le lecteur de
 //! la crate commune du Coup d'œil (`hyprdesk-preview::media_player`) : un
-//! processus à part, `hyprdesk-scout media-player`, qui ouvre libmpv à
+//! processus à part, `kinesis-scout media-player`, qui ouvre libmpv à
 //! l'exécution et renvoie ses images et son état sur un tube. Il vit tant que
 //! sa demande est dans les abonnements de HyprFiles et il est tué quand elle
 //! en sort (autre fichier, aperçu fermé).

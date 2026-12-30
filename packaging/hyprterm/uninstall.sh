@@ -14,13 +14,15 @@ while (($#)); do
     esac
 done
 id=io.github.jacquesh82.HyprTerm
-if [[ -L "$bin_dir/hyprterm" && $(readlink -- "$bin_dir/hyprterm") == hyprdesk-term ]]; then
+if [[ -L "$bin_dir/hyprterm" && $(readlink -- "$bin_dir/hyprterm") =~ ^(kinesis-term|hyprdesk-term)$ ]]; then
     rm -f -- "$bin_dir/hyprterm"
 fi
-rm -f -- "$bin_dir/hyprdesk-term" "$data_dir/applications/$id.desktop" \
+# hyprdesk-term : le programme jusqu'à la 0.5.2, un lien depuis.
+rm -rf -- "$data_dir/licenses/hyprdesk-term"
+rm -f -- "$bin_dir/kinesis-term" "$bin_dir/hyprdesk-term" "$data_dir/applications/$id.desktop" \
     "$data_dir/icons/hicolor/scalable/apps/$id.svg" "$data_dir/metainfo/$id.metainfo.xml" \
-    "$data_dir/licenses/hyprdesk-term/OFL-Mindlog-Terminal.txt" \
-    "$data_dir/licenses/hyprdesk-term/OFL-Mindlog.txt"
+    "$data_dir/licenses/kinesis-term/OFL-Mindlog-Terminal.txt" \
+    "$data_dir/licenses/kinesis-term/OFL-Mindlog.txt"
 list="$config_dir/xdg-terminals.list"
 if [[ -f "$list" ]] && grep -qxF "$id.desktop" -- "$list"; then
     grep -vxF "$id.desktop" -- "$list" > "$list.tmp" || true

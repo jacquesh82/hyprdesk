@@ -79,11 +79,11 @@ module.
 
 | Program | What it is | Repository |
 | --- | --- | --- |
-| **HyprFiles** (`hyprfiles`) | The file manager, native Rust and iced | [jacquesh82/hyprfiles](https://github.com/jacquesh82/hyprfiles) |
-| **HyprTerm** (`hyprterm`) | The terminal, with an engine ported from kitty | [jacquesh82/hyprterm](https://github.com/jacquesh82/hyprterm) |
-| **HyprPerf** (`hyprperf`) | The system monitor, with groups per application | [jacquesh82/hyprperf](https://github.com/jacquesh82/hyprperf) |
-| **HyprNote** (`hyprnote`) | The text editor, for notes, Markdown and configuration files | [jacquesh82/hyprnote](https://github.com/jacquesh82/hyprnote) |
-| **HyprCalc** (`hyprcalc`) | The calculator, scientific and graphing | [jacquesh82/hyprcalc](https://github.com/jacquesh82/hyprcalc) |
+| **HyprFiles** (`hyprfiles`) | The file manager, native Rust and iced | [jacquesh82/kinesis-scout](https://github.com/jacquesh82/kinesis-scout) |
+| **HyprTerm** (`hyprterm`) | The terminal, with an engine ported from kitty | [jacquesh82/kinesis-term](https://github.com/jacquesh82/kinesis-term) |
+| **HyprPerf** (`hyprperf`) | The system monitor, with groups per application | [jacquesh82/kinesis-perfmon](https://github.com/jacquesh82/kinesis-perfmon) |
+| **HyprNote** (`hyprnote`) | The text editor, for notes, Markdown and configuration files | [jacquesh82/kinesis-note](https://github.com/jacquesh82/kinesis-note) |
+| **HyprCalc** (`hyprcalc`) | The calculator, scientific and graphing | [jacquesh82/kinesis-calc](https://github.com/jacquesh82/kinesis-calc) |
 | **HyprIndex** (`hyprdesk-index`) | The file index behind the `:f` search | [jacquesh82/hyprindex](https://github.com/jacquesh82/hyprindex) |
 
 These repositories are mirrors: [hyprdesk](https://github.com/jacquesh82/hyprdesk)

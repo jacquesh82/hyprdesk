@@ -97,8 +97,10 @@ jobs:
       # scripts/package.sh comme l'image de nfpm : glibc 2.41 au lieu de celle
       # d'ubuntu-latest, que Fedora 43 n'a pas. binutils : objdump et strip.
       - run: sudo apt-get update && sudo apt-get install -y binutils
+      # Kinesis, le compositeur de kinesis_desktop, au commit de scripts/versions.sh.
+      - run: bash scripts/kinesis.sh sources "$RUNNER_TEMP/kinesis"
       # Pas de rust-cache ici : le binaire publié est compilé de zéro.
-      - run: MAINTAINER="Jacques HULLU <jacquesh82@users.noreply.github.com>" bash scripts/package.sh --conteneur deb rpm arch
+      - run: MAINTAINER="Jacques HULLU <jacquesh82@users.noreply.github.com>" bash scripts/package.sh --conteneur --kinesis "$RUNNER_TEMP/kinesis" deb rpm arch
       # Composition du binaire (CycloneDX, depuis Cargo.lock), jointe à la release.
       - name: SBOM
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4

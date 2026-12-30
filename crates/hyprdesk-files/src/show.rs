@@ -7,7 +7,7 @@
 //! Thunar en déclarent chacun un dans `/usr/share/dbus-1/services` ; celui de
 //! l'utilisateur, `~/.local/share/dbus-1/services`, passe avant eux.
 //!
-//! Ce module tient ce fichier. HyprFiles l'écrit (`hyprdesk-scout
+//! Ce module tient ce fichier. HyprFiles l'écrit (`kinesis-scout
 //! --show-in-folder on`) : lui seul sait s'il connaît le service. Le retirer
 //! se fait aussi sans lui, depuis hyprdesk, s'il a été désinstallé. Un
 //! fichier posé par quelqu'un d'autre n'est jamais touché.
@@ -19,7 +19,7 @@ use std::{
 
 /// Nom pris sur le bus de session.
 pub const NAME: &str = "org.freedesktop.FileManager1";
-/// Option de `hyprdesk-scout`, suivie de `on`, `off` ou `serve`. Un
+/// Option de `kinesis-scout`, suivie de `on`, `off` ou `serve`. Un
 /// HyprFiles plus ancien la refuse, sans ouvrir de fenêtre.
 pub const OPTION: &str = "--show-in-folder";
 /// Première ligne d'un fichier à nous.
@@ -116,7 +116,7 @@ mod tests {
     #[test]
     fn service_is_written_once_and_removed() {
         let data = tempfile::tempdir().unwrap();
-        let program = Path::new("/home/u/mes $outils/hyprdesk-scout");
+        let program = Path::new("/home/u/mes $outils/kinesis-scout");
         assert_eq!(owner(data.path()).unwrap(), Owner::Nobody);
         assert!(!disable(data.path()).unwrap());
         assert!(enable(data.path(), program).unwrap());
@@ -126,11 +126,11 @@ mod tests {
         assert!(text.contains("\n[D-BUS Service]\nName=org.freedesktop.FileManager1\n"));
         assert!(
             text.ends_with(
-                "\nExec=\"/home/u/mes \\$outils/hyprdesk-scout\" --show-in-folder serve\n"
+                "\nExec=\"/home/u/mes \\$outils/kinesis-scout\" --show-in-folder serve\n"
             )
         );
         // Un binaire déplacé : le fichier suit.
-        assert!(enable(data.path(), Path::new("/usr/bin/hyprdesk-scout")).unwrap());
+        assert!(enable(data.path(), Path::new("/usr/bin/kinesis-scout")).unwrap());
         let folder = service_file(data.path()).parent().unwrap().to_owned();
         assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1);
         assert!(disable(data.path()).unwrap());
@@ -145,7 +145,7 @@ mod tests {
         let theirs = "[D-BUS Service]\nName=org.freedesktop.FileManager1\nExec=/usr/bin/nemo\n";
         std::fs::write(&file, theirs).unwrap();
         assert_eq!(owner(data.path()).unwrap(), Owner::Other);
-        assert!(!enable(data.path(), Path::new("/usr/bin/hyprdesk-scout")).unwrap());
+        assert!(!enable(data.path(), Path::new("/usr/bin/kinesis-scout")).unwrap());
         assert!(!disable(data.path()).unwrap());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), theirs);
     }
@@ -153,7 +153,7 @@ mod tests {
     #[test]
     fn relative_program_is_refused() {
         let data = tempfile::tempdir().unwrap();
-        assert!(enable(data.path(), Path::new("hyprdesk-scout")).is_err());
+        assert!(enable(data.path(), Path::new("kinesis-scout")).is_err());
         assert_eq!(owner(data.path()).unwrap(), Owner::Nobody);
     }
 }

@@ -222,7 +222,7 @@ impl Proposition {
     /// Fichier de la slice, avec l'origine et la raison en commentaire.
     pub fn fichier(&self) -> String {
         let mut c = vec![
-            "Proposé par LYRA dans HyprPerf (hyprdesk-perfmon).".to_string(),
+            "Proposé par LYRA dans HyprPerf (kinesis-perfmon).".to_string(),
             self.pourquoi.clone(),
         ];
         for p in &self.programmes {

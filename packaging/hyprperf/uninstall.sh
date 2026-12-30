@@ -12,9 +12,11 @@ while (($#)); do
     esac
 done
 id=io.github.jacquesh82.HyprPerf
-if [[ -L "$bin_dir/hyprperf" && $(readlink -- "$bin_dir/hyprperf") == hyprdesk-perfmon ]]; then
+if [[ -L "$bin_dir/hyprperf" && $(readlink -- "$bin_dir/hyprperf") =~ ^(kinesis-perfmon|hyprdesk-perfmon)$ ]]; then
     rm -f -- "$bin_dir/hyprperf"
 fi
-rm -f -- "$bin_dir/hyprdesk-perfmon" "$data_dir/applications/$id.desktop" \
+# hyprdesk-perfmon : le programme jusqu'à la 0.5.2, un lien depuis.
+rm -rf -- "$data_dir/licenses/hyprdesk-perfmon"
+rm -f -- "$bin_dir/kinesis-perfmon" "$bin_dir/hyprdesk-perfmon" "$data_dir/applications/$id.desktop" \
     "$data_dir/icons/hicolor/scalable/apps/$id.svg" \
-    "$data_dir/licenses/hyprdesk-perfmon/OFL-Mindlog.txt"
+    "$data_dir/licenses/kinesis-perfmon/OFL-Mindlog.txt"

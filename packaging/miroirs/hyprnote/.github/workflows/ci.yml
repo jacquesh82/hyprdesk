@@ -45,7 +45,7 @@ jobs:
       - name: Archive
         run: |
           stage="hyprnote-${GITHUB_REF_NAME#v}-x86_64-linux"
-          bash packaging/hyprnote/install.sh --prefix "$stage/usr" --binary target/dist/hyprdesk-note
+          bash packaging/hyprnote/install.sh --prefix "$stage/usr" --binary target/dist/kinesis-note
           tar -czf "$stage.tar.gz" "$stage"
           sha256sum "$stage.tar.gz" > "$stage.tar.gz.sha256"
       - name: Release

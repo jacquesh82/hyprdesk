@@ -389,6 +389,7 @@ mod tests {
             monitor: "A".into(),
             windows: 1,
             fullscreen: false,
+            layout: String::new(),
         }
     }
 

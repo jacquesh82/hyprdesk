@@ -16,7 +16,7 @@ path = "src/lib.rs"
 doctest = false
 
 [[bin]]
-name = "hyprdesk-note"
+name = "kinesis-note"
 path = "src/main.rs"
 required-features = ["ui"]
 

@@ -58,6 +58,10 @@ fn executable(p: &Path) -> bool {
     p.is_file()
 }
 
+/// Le rangement de Kinesis qui n'en est pas un : un canevas sans bords, où les
+/// fenêtres se posent n'importe où et s'aimantent.
+pub const PLAN_LIBRE: &str = "free";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Compositeur {
     #[default]
@@ -109,6 +113,21 @@ impl Compositeur {
     /// Ses réglages sont dans sa base (`kinesis.db`), et non dans des fichiers
     /// Lua que le bureau écrit à côté de `hyprland.lua`.
     pub fn reglages_en_base(self) -> bool {
+        self == Compositeur::Kinesis
+    }
+
+    /// Les rangements qu'il connaît, dans l'ordre où la barre les propose.
+    /// Kinesis a tous ceux d'Hyprland, et [`PLAN_LIBRE`] en plus.
+    pub fn rangements(self) -> &'static [&'static str] {
+        match self {
+            Compositeur::Hyprland => &["dwindle", "master", "scrolling", "monocle"],
+            Compositeur::Kinesis => &["dwindle", "master", "scrolling", "monocle", PLAN_LIBRE],
+        }
+    }
+
+    /// Il retient lui-même le rangement choisi, avec la session. Sur Hyprland,
+    /// c'est un réglage du bureau, reposé à chaque relecture.
+    pub fn retient_le_rangement(self) -> bool {
         self == Compositeur::Kinesis
     }
 
