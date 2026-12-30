@@ -29,7 +29,8 @@ Kinesis installé. Deux modes, au choix :
   Mode montré par hyprdesk doctor : hyprdesk config set install_mode hyprland|full
 Ou, depuis le dépôt : ./scripts/install.sh --mode full|session fait tout cela
 (sous Wayland, sans option : l'assistant d'installation de Kinesis).
-Applications, un paquet chacune : hyprfiles hyprterm hyprperf hyprstore hyprnote hyprcalc hyprdisk
+Applications, un paquet chacune : KFiles (hyprfiles), KTerm (hyprterm), KPerf (hyprperf),
+KStore (hyprstore), KNotes (hyprnote), KCalc (hyprcalc), KDisk (hyprdisk)
 Dépendances facultatives (veille, réseau, captures…) : hyprdesk doctor
 EOF
 exit 0

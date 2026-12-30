@@ -15,9 +15,16 @@ and this project adheres to
   install stopped right then, no program could start for ordinary users, `sudo`
   included. The archive now holds files only, and a failing progress animation no
   longer stops the command it was waiting for (MLG-832).
+- **Installer messages name the applications** — KFiles, KTerm… instead of their
+  package names, and the progress line stays on one line at any terminal width
+  (MLG-833).
 
 ### Added
 
+- **The setup window opens on a Prerequisites step** — it shows the state of the
+  computer, what is missing and the optional dependencies, with a button to check
+  again. The steps are now numbered in a column on the left: a step already seen
+  opens again with a click. The terminal shows during the install only (MLG-833).
 - **The applications take Kinesis names** — HyprFiles, HyprTerm, HyprPerf,
   HyprStore, HyprNote, HyprCalc and HyprDisk are now shown as KFiles, KTerm,
   KPerf, KStore, KNotes, KCalc and KDisk: windows, menus, Settings, installer and

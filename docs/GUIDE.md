@@ -50,9 +50,10 @@ your session and login manager; on Hyprland, the desktop starts from
 section) and by Settings → About; running the install again changes it.
 
 Under Wayland, `./scripts/install.sh` without options opens the assistant in
-a hyprdesk window (`hyprdesk install-wizard`), in the desktop's theme: the
-same questions, the summary, then the progress of each step and the end of
-the log. On a first install, hyprdesk is not there yet: the release package
+a hyprdesk window (`hyprdesk install-wizard`), in the desktop's theme. Its
+steps are numbered on the left, and those already seen open again with a click:
+the prerequisites first (the state of the computer, what is missing), then the
+same questions, the summary, and last the progress with the terminal. On a first install, hyprdesk is not there yet: the release package
 is downloaded and verified first (checksum, and signature when cosign is
 installed), and the assistant opens from the cache without installing
 anything; the install then reuses that package. With a polkit agent in the

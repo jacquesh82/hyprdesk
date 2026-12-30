@@ -247,6 +247,16 @@ mapfile -t HYPRDESK_APPS < <(hyprdesk_apps_rows | cut -f1)
 hyprdesk_app() { hyprdesk_apps_rows | awk -F '\t' -v n="$1" -v c="$2" '$1 == n { print $c }'; }
 # hyprdesk_app_label <nom> : son libellé, dans la langue des messages.
 hyprdesk_app_label() { hyprdesk_t "$(hyprdesk_app "$1" 3)" "$(hyprdesk_app "$1" 4)"; }
+# hyprdesk_apps_noms <nom…> : leurs noms affichés (« KFiles, KTerm »), le début
+# du libellé. Le nom technique reste pour ce qui se tape : paquet, option.
+hyprdesk_apps_noms() {
+    local a l out=""
+    for a in "$@"; do
+        l="$(hyprdesk_app_label "$a")"
+        out+="${out:+, }${l%%,*}"
+    done
+    printf '%s' "$out"
+}
 # hyprdesk_app_there <dossier> <nom> : son binaire et sa commande y sont, sous
 # le nom d'aujourd'hui ou celui d'avant (MLG-822).
 hyprdesk_app_there() {
