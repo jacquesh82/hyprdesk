@@ -220,7 +220,7 @@ fn device_uuid() -> String {
 }
 
 /// Le pair est sur le réseau local (ou la machine elle-même).
-fn private(ip: IpAddr) -> bool {
+pub(crate) fn private(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => v4.is_private() || v4.is_loopback() || v4.is_link_local(),
         IpAddr::V6(v6) => {
@@ -298,23 +298,23 @@ fn launch_params(body: &str) -> Option<String> {
 
 /// Requête HTTP lue.
 #[derive(Debug, Default)]
-struct Request {
-    method: String,
-    path: String,
+pub(crate) struct Request {
+    pub(crate) method: String,
+    pub(crate) path: String,
     query: Vec<(String, String)>,
     headers: Vec<(String, String)>,
     body: String,
 }
 
 impl Request {
-    fn query(&self, k: &str) -> Option<&str> {
+    pub(crate) fn query(&self, k: &str) -> Option<&str> {
         self.query
             .iter()
             .find(|(n, _)| n == k)
             .map(|(_, v)| v.as_str())
     }
 
-    fn header(&self, k: &str) -> Option<&str> {
+    pub(crate) fn header(&self, k: &str) -> Option<&str> {
         self.headers
             .iter()
             .find(|(n, _)| n.eq_ignore_ascii_case(k))
@@ -322,7 +322,7 @@ impl Request {
     }
 }
 
-fn parse_head(head: &str) -> Option<Request> {
+pub(crate) fn parse_head(head: &str) -> Option<Request> {
     let mut lines = head.split("\r\n");
     let mut first = lines.next()?.split(' ');
     let method = first.next()?.to_string();
@@ -386,7 +386,7 @@ async fn read_request(s: &mut TcpStream) -> Option<Request> {
     Some(req)
 }
 
-struct Reply {
+pub(crate) struct Reply {
     status: &'static str,
     ctype: &'static str,
     headers: Vec<(&'static str, String)>,
@@ -394,7 +394,7 @@ struct Reply {
 }
 
 impl Reply {
-    fn new(status: &'static str, ctype: &'static str, body: impl Into<String>) -> Self {
+    pub(crate) fn new(status: &'static str, ctype: &'static str, body: impl Into<String>) -> Self {
         Self {
             status,
             ctype,
@@ -408,11 +408,11 @@ impl Reply {
         self
     }
 
-    fn empty(status: &'static str) -> Self {
+    pub(crate) fn empty(status: &'static str) -> Self {
         Self::new(status, "text/plain; charset=utf-8", "")
     }
 
-    async fn send(self, s: &mut TcpStream) {
+    pub(crate) async fn send(self, s: &mut TcpStream) {
         let mut head = format!(
             "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n",
             self.status,

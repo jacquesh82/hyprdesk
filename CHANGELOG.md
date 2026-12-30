@@ -202,6 +202,19 @@ and this project adheres to
   Folders you never set use the default view. *Sort and filter* resets the view
   of the folder; Settings forgets them all or turns this off (MLG-783).
 
+- **Automatic align & color** — a window across two screens can break into a
+  step, or change tint, when the layout and the panels disagree. The new button
+  in Settings → Screens, next to “Automatic layout”, opens an assistant: choose
+  the two screens, point your phone at the code, and take one photo of the test
+  chart shown on both. hyprdesk measures the offset along the shared edge and the
+  colour difference, shows them, and applies them if you agree; position and
+  colours can then be touched up by eye, or put back. The page the phone opens is
+  served by your computer on the local network only, while the assistant is open
+  and behind a code drawn each time; the photo stays in memory. No phone: choose a photo, or adjust by eye. Also
+  `hyprdesk screen-match`. Colours need gamma tables: with `AQ_NO_ATOMIC=1`,
+  Hyprland has none, so only the position changes and the assistant says why
+  (MLG-827).
+
 ### Changed
 
 - **Installer: the Kinesis name, a clearer mode, missing dependencies up front**
@@ -215,6 +228,9 @@ and this project adheres to
   programs are named in the preflight checks and on the first page of the
   assistant, before anything changes; the terminal assistant asks about the
   optional ones there (MLG-829).
+- **Screens plan** — disabled screens are drawn too, dimmed, to the right of the
+  active ones; a click opens their settings. Each screen's label shrinks to fit
+  its tile, and drops its last lines on a very flat one (MLG-826).
 - **One name: the applications are now `kinesis-…`** — the programs of the seven
   stand-alone applications change prefix: `kinesis-scout` (HyprFiles),
   `kinesis-term` (HyprTerm), `kinesis-perfmon` (HyprPerf), `kinesis-store`

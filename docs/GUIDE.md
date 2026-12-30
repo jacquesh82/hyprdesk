@@ -930,6 +930,13 @@ and disabled bindings are kept. A hand-written file is copied
 - **Screens and input.** Arrange monitors and set the keyboard and
   touchpad. Display layout changes revert after 12 seconds unless you keep
   them.
+- **Match two screens.** Settings → Screens → **Automatic align & color** opens
+  an assistant for a window that breaks into a step, or changes tint, from one
+  screen to the next. Choose the two screens, point your phone at the code (same
+  network), and photograph the chart shown on both. hyprdesk shows the offset and
+  the colour difference it measured, then applies them. You can touch both up by
+  eye, or go back to the previous state. Without a phone, choose a photo file or
+  adjust by eye. `hyprdesk screen-match` opens it too.
 - **Layouts and zones.** Pick a layout per workspace (Dwindle, Master,
   Scrolling, or Monocle). **Settings → Screens → Zones** splits one screen
   into 1×2, 1×3, 2×2, or 3×3 zones. Each window stays in its zone, and
