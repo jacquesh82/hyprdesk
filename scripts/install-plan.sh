@@ -118,9 +118,12 @@ plan_mode_retained() {
     case "$v" in full|hyprland) echo "$v" ;; esac
 }
 
-# plan_mode_resolve : MODE (explicite, sinon retenu, sinon « full » si l'écran
-# de hyprdesk est déjà là, sinon « hyprland ») et MODE_FROM (explicit, retained,
-# greeter, default).
+# plan_mode_resolve : MODE et MODE_FROM (explicit, retained, greeter, default).
+# Explicite, sinon retenu, sinon « full » si l'écran de Kinesis est déjà là ;
+# sinon, d'après le compositeur : « full » avec Kinesis, qui vient avec sa
+# session et son écran de connexion, « hyprland » sur Hyprland, déjà ouvert.
+# Kinesis déjà installé sans mode retenu, ou greetd impossible ici : le
+# gestionnaire de connexion en place reste.
 plan_mode_resolve() {
     if [[ -n "${MODE:-}" ]]; then
         MODE_FROM="${MODE_FROM:-explicit}"
@@ -133,28 +136,31 @@ plan_mode_resolve() {
         MODE=full MODE_FROM=greeter
     else
         MODE=hyprland MODE_FROM=default
+        if [[ "$(hyprdesk_compositeur)" == kinesis && -z "$(plan_bin)" ]]; then
+            hyprdesk_greeter_probe "$(hyprdesk_pm)"
+            [[ "$HYPRDESK_GREETER" == unavailable ]] || MODE=full
+        fi
     fi
 }
 
 plan_mode_label() {
     case "$1" in
-        full) hyprdesk_t "Bureau complet" "Full desktop" ;;
-        hyprland) if [[ "$(hyprdesk_compositeur)" == kinesis ]]; then hyprdesk_t "Dans Kinesis" "Inside Kinesis"
-                  else hyprdesk_t "Dans Hyprland" "Inside Hyprland"; fi ;;
+        full) hyprdesk_t "Installation complète" "Full install" ;;
+        hyprland) hyprdesk_t "Dans la session courante" "In the current session" ;;
     esac
 }
 plan_mode_detail() {
     local kinesis=""
     [[ "$(hyprdesk_compositeur)" == kinesis ]] && kinesis=-kinesis
     case "$1$kinesis" in
-        full-kinesis) hyprdesk_t "écran de connexion du bureau (greetd), qui ouvre la session « kinesis_desktop »" \
-                                 "the desktop's login screen (greetd), which opens the “kinesis_desktop” session" ;;
-        hyprland-kinesis) hyprdesk_t "votre gestionnaire de connexion reste ; la session « kinesis_desktop » y ouvre le bureau" \
-                                     "your login manager stays; its “kinesis_desktop” session opens the desktop" ;;
-        full) hyprdesk_t "écran de connexion hyprdesk (greetd), session « hyprdesk », hyprdesk par défaut pour les services du bureau" \
-                         "hyprdesk login screen (greetd), “hyprdesk” session, hyprdesk by default for desktop services" ;;
-        hyprland) hyprdesk_t "votre session Hyprland et votre gestionnaire de connexion restent ; hyprdesk démarre depuis hyprland.lua" \
-                             "your Hyprland session and login manager stay; hyprdesk starts from hyprland.lua" ;;
+        full-kinesis) hyprdesk_t "écran de connexion Kinesis (greetd) et ses entrées de session ; il ouvre « kinesis_desktop »" \
+                                 "Kinesis login screen (greetd) and its session entries; it opens “kinesis_desktop”" ;;
+        hyprland-kinesis) hyprdesk_t "votre gestionnaire de connexion et votre session restent ; la session « kinesis_desktop » s'ajoute à la liste" \
+                                     "your login manager and session stay; the “kinesis_desktop” session is added to the list" ;;
+        full) hyprdesk_t "écran de connexion Kinesis (greetd), session « hyprdesk », Kinesis par défaut pour les services du bureau" \
+                         "Kinesis login screen (greetd), “hyprdesk” session, Kinesis by default for desktop services" ;;
+        hyprland) hyprdesk_t "votre session Hyprland et votre gestionnaire de connexion restent ; Kinesis démarre depuis hyprland.lua" \
+                             "your Hyprland session and login manager stay; Kinesis starts from hyprland.lua" ;;
     esac
 }
 
@@ -298,7 +304,7 @@ plan_choices() {
     plan_line option mode full "$state" "$(plan_mode_label full)" "$detail"
     detail="$(plan_mode_detail hyprland)"
     [[ "$PLAN_GREETER" == ours ]] \
-        && detail+="$(hyprdesk_t " ; l'écran de hyprdesk rend la place au gestionnaire de connexion d'avant" "; the hyprdesk screen gives way to the previous login manager")"
+        && detail+="$(hyprdesk_t " ; l'écran de Kinesis rend la place au gestionnaire de connexion d'avant" "; the Kinesis screen gives way to the previous login manager")"
     plan_line option mode hyprland offered "$(plan_mode_label hyprland)" "$detail"
     # Langue.
     v="${LANG_CHOICE:-$UI}"
@@ -323,7 +329,7 @@ plan_choices() {
         v=0
         plan_app_wanted "$a" && v=1
         if [[ " $PLAN_APPS " == *" $a "* && "$v" == 1 ]]; then state=kept detail="$(hyprdesk_t "déjà là" "already there")"
-        elif [[ "${FROM_SOURCE:-0}" == 1 ]]; then state=offered detail="$(hyprdesk_t "compilé avec hyprdesk" "built with hyprdesk")"
+        elif [[ "${FROM_SOURCE:-0}" == 1 ]]; then state=offered detail="$(hyprdesk_t "compilé avec Kinesis" "built with Kinesis")"
         else state=offered detail="$(hyprdesk_t "paquet $a" "$a package")"; fi
         plan_line choice "$a" bool "$state" "$v" "--$a|--no-$a" "$(hyprdesk_app_label "$a")" "$detail"
     done
@@ -378,8 +384,18 @@ plan_choices() {
     local refresh=""
     [[ "$(hyprdesk_pm)" == pacman ]] \
         && refresh="$(hyprdesk_t "avant le premier paquet installé, le système est mis à jour (pacman -Syu : Arch n'accepte pas de mise à jour partielle)" "before the first package is installed, the system is updated (pacman -Syu: Arch does not support partial upgrades)")"
+    # Nommés d'emblée, comme les facultatives plus bas.
+    local prerequis
+    prerequis="$(hyprdesk_prereqs_missing | paste -sd, - | sed 's/,/, /g')"
+    if [[ -n "$prerequis" ]]; then
+        detail="$(hyprdesk_t "manquants : $prerequis" "missing: $prerequis")"
+        # Rust seule vient de rustup : le système n'est pas mis à jour pour elle.
+        [[ -z "$refresh" || "$prerequis" == Rust* ]] || detail+=" — $refresh"
+    else
+        detail="$(hyprdesk_t "tous présents" "all present")"
+    fi
     plan_line choice deps bool offered "$([[ "${HYPRDESK_NO_DEPS:-0}" == 1 ]] && echo 0 || echo 1)" "|--no-deps" \
-        "$(hyprdesk_t "Installer les prérequis manquants (paquets, Rust récente)" "Install missing prerequisites (packages, recent Rust)")" "$refresh"
+        "$(hyprdesk_t "Installer les prérequis manquants (paquets, Rust récente)" "Install missing prerequisites (packages, recent Rust)")" "$detail"
     # Celles qui manquent, d'après packaging/dependances.tsv (MLG-442).
     local absentes
     absentes="$(hyprdesk_optdeps_missing "$(hyprdesk_pm)" | cut -f1 | paste -sd, - | sed 's/,/, /g')"
@@ -397,18 +413,18 @@ plan_choices() {
     state=offered
     [[ "$compositeur" == kinesis ]] && state=unavailable
     plan_line choice autostart bool "$state" "$(plan_b "$AUTOSTART")" "|--no-autostart" \
-        "$(hyprdesk_t "Démarrer hyprdesk à la connexion" "Start hyprdesk at login")" "$chez_kinesis"
+        "$(hyprdesk_t "Démarrer Kinesis à la connexion" "Start Kinesis at login")" "$chez_kinesis"
     plan_line choice lockkey bool "$state" "$(plan_b "$LOCK_KEY")" "|--no-lock-key" \
-        "$(hyprdesk_t "SUPER + L verrouille avec hyprdesk" "SUPER + L locks with hyprdesk")" "$chez_kinesis"
+        "$(hyprdesk_t "SUPER + L verrouille avec Kinesis" "SUPER + L locks with Kinesis")" "$chez_kinesis"
     # Proposé seulement quand un autre agent est là ; sinon, rien à rendre.
     [[ -n "$PLAN_POLKIT_OTHER" && "$compositeur" != kinesis ]] && plan_line choice polkit bool offered "$(plan_b "$POLKIT_TAKE")" "|--keep-polkit-agent" \
-        "$(hyprdesk_t "Agent polkit de hyprdesk, à la place de $PLAN_POLKIT_OTHER" "hyprdesk polkit agent, instead of $PLAN_POLKIT_OTHER")" \
+        "$(hyprdesk_t "Agent polkit de Kinesis, à la place de $PLAN_POLKIT_OTHER" "Kinesis polkit agent, instead of $PLAN_POLKIT_OTHER")" \
         "$(hyprdesk_t "un seul agent par session ; l'autre n'est plus lancé, la désinstallation le remet" "one agent per session; the other is no longer started, uninstalling puts it back")"
     v="$(plan_b "$REMOVE_HYPRPAPER")"
     [[ "$REMOVE_HYPRPAPER_SET" == 0 ]] && v="$PLAN_HAS_HYPRPAPER"
     [[ "$compositeur" == kinesis ]] && v=0
     plan_line choice hyprpaper bool "$state" "$v" "--remove-hyprpaper|" \
-        "$(hyprdesk_t "Retirer hyprpaper (hyprdesk dessine le fond)" "Remove hyprpaper (hyprdesk draws the wallpaper)")" "$chez_kinesis"
+        "$(hyprdesk_t "Retirer hyprpaper (Kinesis dessine le fond)" "Remove hyprpaper (Kinesis draws the wallpaper)")" "$chez_kinesis"
 }
 
 # plan_args_for <type> <option> <valeur> : les options de install.sh pour une
@@ -476,7 +492,7 @@ hyprbars|🪟|Hyprbars, les barres de titre|Hyprbars, the title bars
 language|🌍|Langue|Language
 keyboard|⌨|Clavier|Keyboard
 optional|🩺|Dépendances facultatives|Optional dependencies
-service|🔁|Supervision de hyprdesk|hyprdesk supervision
+service|🔁|Supervision de Kinesis|Kinesis supervision
 portal|🧩|Backend de portail|Portal backend
 polkit|🛡|Agent polkit|Polkit agent
 autostart|🚀|Démarrage à la connexion|Start at login

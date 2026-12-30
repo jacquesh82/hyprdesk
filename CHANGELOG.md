@@ -178,6 +178,17 @@ and this project adheres to
 
 ### Changed
 
+- **Installer: the Kinesis name, a clearer mode, missing dependencies up front**
+  — the assistants, the steps, the final report, `update.sh` and `uninstall.sh`
+  now say Kinesis; commands, packages and sessions keep their names. The install
+  mode is either **full install** (Kinesis login screen through greetd, with its
+  session entries), the default with Kinesis on a first install, or **in the
+  current session**, the default on Hyprland (`--mode full|session`; `hyprland`
+  still works). A desktop already installed keeps its mode, and without systemd
+  or OpenRC the current session is used. Missing prerequisites and optional
+  programs are named in the preflight checks and on the first page of the
+  assistant, before anything changes; the terminal assistant asks about the
+  optional ones there (MLG-829).
 - **One name: the applications are now `kinesis-…`** — the programs of the seven
   stand-alone applications change prefix: `kinesis-scout` (HyprFiles),
   `kinesis-term` (HyprTerm), `kinesis-perfmon` (HyprPerf), `kinesis-store`

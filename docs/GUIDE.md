@@ -42,11 +42,11 @@ Hyprland after that update.
 Its first question is the compositor (`--compositor kinesis|hyprland`).
 **Kinesis**, the default, comes with the desktop and does not need Hyprland;
 **Hyprland** needs version 0.57 or newer, installed first. The second is the
-mode; with Kinesis, “inside Hyprland” reads “inside Kinesis”. **Inside Hyprland** (`--mode hyprland`, the
-default on a first install) keeps your Hyprland session and login manager;
-hyprdesk starts from `hyprland.lua`. **Full desktop** (`--mode full`) also
-sets up the hyprdesk login screen (greetd) and the “hyprdesk” session. The
-mode is kept (`install_mode`), shown by `hyprdesk doctor` (“Installation”
+mode. **Full install** (`--mode full`, the default with Kinesis on a first
+install) sets up the Kinesis login screen (greetd) and its session entries.
+**In the current session** (`--mode session`, the default on Hyprland) keeps
+your session and login manager; on Hyprland, the desktop starts from
+`hyprland.lua`. The mode is kept (`install_mode`), shown by `hyprdesk doctor` (“Installation”
 section) and by Settings → About; running the install again changes it.
 
 Under Wayland, `./scripts/install.sh` without options opens the assistant in
@@ -62,8 +62,8 @@ or when the assistant cannot open (release without it, network), the
 questions are asked in the terminal and the reason is given in one line.
 
 Installed from the package alone, hyprdesk prints both modes after the
-install: inside Hyprland, the `hyprdesk snippet` lines (`hyprdesk start`);
-full desktop, `sudo hyprdesk greeter setup enable` as well.
+install: in the current session, the `hyprdesk snippet` lines (`hyprdesk start`);
+full install, `sudo hyprdesk greeter setup enable` as well.
 `hyprdesk config set install_mode hyprland|full` keeps the mode for doctor
 and Settings.
 
@@ -128,8 +128,9 @@ Optional dependencies (screenshots, OCR, Quick Look with mpv, Firefox or
 LibreOffice, backup with restic, printing with CUPS…) come from
 one table, [`packaging/dependances.tsv`](../packaging/dependances.tsv): the
 feature, the package on Arch, Debian/Ubuntu, Fedora and openSUSE, and what is
-probed. The installer's "Optional dependencies" step offers the missing ones
-(`--optional-deps ask|all|none`), `update.sh` offers those still missing after
+probed. The installer lists the missing ones, with the prerequisites, in its
+preflight checks, before anything changes; its "Optional dependencies" step
+installs them (`--optional-deps ask|all|none`), `update.sh` offers those still missing after
 an update, and `hyprdesk doctor` and the packages follow the same table.
 
 The script also adds one startup line to `hyprland.lua`, the same with systemd,
@@ -183,7 +184,7 @@ The installer can install missing build dependencies and use rustup in
 | Option | What it controls |
 | --- | --- |
 | `--compositor kinesis\|hyprland` | The compositor: `kinesis` installs `kinesis_desktop`, which brings it; `hyprland` installs `hyprdesk`, on a Hyprland 0.57 or newer already there. Without it: the one of the session or of the desktop already installed, else `kinesis` when the release has its package (from 0.6.0) or when building, else `hyprland`. `update.sh` and `uninstall.sh` take it too, for a computer with both desktops |
-| `--mode full\|hyprland` | Full desktop (hyprdesk login screen through greetd, “hyprdesk” session) or inside Hyprland (your Hyprland session and login manager stay). Without it: the mode kept by the last install, else `full` if the hyprdesk login screen is already there, else `hyprland`. Kept in the configuration (`install_mode`); run the install again to change it (going back to `hyprland` gives back the previous login manager) |
+| `--mode full\|session` | Full install (Kinesis login screen through greetd, session entries) or in the current session (your session and login manager stay). Without it: the mode kept by the last install, else `full` if the Kinesis login screen is already there; else, on a first install, `full` with Kinesis when greetd is possible here, `session` on Hyprland. Kept in the configuration (`install_mode`, where `session` is written `hyprland`, its former name, still accepted); run the install again to change it (going back to `session` gives back the previous login manager) |
 | `--defaults` | Use the default choices without the setup assistant |
 | `--plan` | Print the choices and steps (format of `scripts/install-plan.sh`) without changing anything |
 | `--lang fr\|en\|auto` | Choose the interface and installer language |
@@ -265,8 +266,8 @@ deleted. Packages installed for hyprdesk are offered for removal
 install time is not rolled back.
 
 A plain uninstall follows the install mode (the kept one, or `--mode
-full|hyprland`). Full desktop: your previous login screen comes back and the
-“hyprdesk” session goes. Inside Hyprland: your login manager stays as it is.
+full|session`). Full install: your previous login screen comes back and the
+“hyprdesk” session goes. In the current session: your login manager stays as it is.
 In both, the startup line leaves `hyprland.lua`, and the service, binaries,
 and font are removed; files that belong to the hyprdesk package stay with
 it, and the final list gives the command that removes the package. It

@@ -4,7 +4,7 @@
 #  SC2153 : LYRA_REF et MYMFA_REF viennent de versions.sh sourcé ;
 #  SC2005 : t() écrit par printf %s sans saut de ligne — le echo l'ajoute ;
 #  SC1111 : “ ” typographiques des traductions anglaises.)
-# Mise à jour de hyprdesk : relève ce qui a changé, puis l'applique.
+# Mise à jour de Kinesis : relève ce qui a changé, puis l'applique.
 #
 #   ./scripts/update.sh            relevé, puis mise à jour après confirmation
 #   ./scripts/update.sh --check    relevé seulement (code 10 : mise à jour disponible)
@@ -16,36 +16,36 @@
 #   --verbose                      sortie complète des commandes
 #
 # Relevé :
-#   - hyprdesk, installé par le paquet : la release de la version du dépôt
+#   - Kinesis, installé par le paquet : la release de la version du dépôt
 #     distant (Cargo.toml de la branche suivie, lu comme donnée ; paquet
 #     précompilé et vérifié, installé par install.sh) comparée à la version
 #     installée ; le dépôt cloné est tiré au passage (scripts, ressources,
 #     traductions) ;
-#   - hyprdesk, compilé depuis le dépôt (install_nightly_build.sh, ou
+#   - Kinesis, compilé depuis le dépôt (install_nightly_build.sh, ou
 #     --from-source) : le commit de la compilation (install-commit) comparé à
 #     celui que le dépôt aura après le git pull ; recompilé et réinstallé de
 #     la même façon ;
 #   - dans les deux cas, tous les binaires du bureau (scripts/deps.sh,
-#     HYPRDESK_BINARIES : hyprdesk et ses binaires dédiés) là où l'installation
+#     HYPRDESK_BINARIES : Kinesis et ses binaires dédiés) là où l'installation
 #     les pose ; un absent est réinstallé ;
 #   - les applications autonomes (packaging/applications.tsv) absentes : dites,
 #     jamais réinstallées d'elles-mêmes ; celles de l'installation suivent
-#     hyprdesk ;
+#     Kinesis ;
 #   - les dépendances facultatives absentes (packaging/dependances.tsv) :
 #     dites, puis proposées après la mise à jour ;
 #   - Hyprbars (hyprpm) : recompilé quand la version de Hyprland change ;
 #   - la session « hyprdesk » (/usr/share/wayland-sessions) qui diffère de
 #     celle du dépôt : remise à jour (MLG-459, Hyprland par start-hyprland),
-#     sauf en mode « dans Hyprland » ;
-#   - LYRA et myMFA, s'ils ont été installés par hyprdesk : leurs sources
+#     sauf en mode « dans la session courante » ;
+#   - LYRA et myMFA, s'ils ont été installés par Kinesis : leurs sources
 #     (~/.local/share/hyprdesk/src) qui ne sont pas à la release attendue par
-#     la version de hyprdesk tirée (scripts/versions.sh).
+#     la version de Kinesis tirée (scripts/versions.sh).
 # Application : git merge --ff-only du commit relevé ; install.sh avec les options de la
 # dernière installation (install-options) ; LYRA et myMFA recompilés s'ils
 # ont changé ; copie du binaire de l'écran de connexion rafraîchie ; session
 # « hyprdesk » remise à jour ;
 # dépendances facultatives proposées ; bilan. Services : install.sh relance
-# hyprdesk seulement ; le démon, à son démarrage, relance le socle du
+# Kinesis seulement ; le démon, à son démarrage, relance le socle du
 # portail remplacé, puis le frontend, sans demande en cours, et xdph sans
 # partage en cours (src/portal_relance.rs) : rien d'autre n'est relancé ici.
 # Un dépôt modifié localement n'est pas tiré (rien n'est écrasé).
@@ -60,7 +60,7 @@
 #   --release X.Y.Z   s'arrête au commit de cette release, au lieu de la tête
 #                     de la branche, et seulement si la release est signée pour
 #                     ce commit (cosign, scripts/release.sh) ; ses paquets
-#                     doivent l'être aussi. C'est la mise à jour que hyprdesk
+#                     doivent l'être aussi. C'est la mise à jour que Kinesis
 #                     lance seul (self_update = install, src/self_update.rs) :
 #                     personne n'est là pour la relire.
 set -Eeuo pipefail
@@ -113,7 +113,7 @@ SUFFIXE=""
 [[ "$COMPOSITEUR" != kinesis ]] || BUREAU=kinesis_desktop SUFFIXE=-kinesis
 OPTIONS="$STATE_DIR/install-options$SUFFIXE"
 
-hd_banner "$BUREAU · $(t "mise à jour" "update")" \
+hd_banner "$(hyprdesk_produit) · $(t "mise à jour" "update")" \
     "$(t "Relevé de ce qui a changé, puis mise à jour." "What changed, then the update.")" \
     "$(t "Journal complet : $HD_LOG" "Full log: $HD_LOG")"
 
@@ -131,7 +131,7 @@ HD_STEP_ID=update-check
 hd_step "🔎" "Ce qui a changé" "What changed"
 PENDING=()   # « libellé » des mises à jour à faire
 UP="$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || echo origin/main)"
-if ! hd_run "$(t "dépôt de hyprdesk" "hyprdesk repository") ($UP)" git fetch -q "${UP%%/*}"; then
+if ! hd_run "$(t "dépôt du bureau" "desktop repository") ($UP)" git fetch -q "${UP%%/*}"; then
     hd_warn "$(t "dépôt distant injoignable : relevé local seulement" "remote unreachable: local check only")"
 fi
 HEAD_C="$(git rev-parse HEAD)"
@@ -196,26 +196,26 @@ elif [[ "$FROM_SOURCE" == 1 ]]; then
     BUILT_C="$(head -1 "$STATE_DIR/install-commit$SUFFIXE" 2>/dev/null || true)"
     if [[ "$BUILT_C" != "$WANT_C" ]]; then
         if [[ -n "$BUILT_C" ]]; then
-            hd_info "$(t "$BUREAU compilé au commit ${BUILT_C:0:12}, dépôt à ${WANT_C:0:12} : à recompiler" \
-                         "$BUREAU built at commit ${BUILT_C:0:12}, repository at ${WANT_C:0:12}: to rebuild")"
+            hd_info "$(t "$PRODUIT compilé au commit ${BUILT_C:0:12}, dépôt à ${WANT_C:0:12} : à recompiler" \
+                         "$PRODUIT built at commit ${BUILT_C:0:12}, repository at ${WANT_C:0:12}: to rebuild")"
         else
-            hd_info "$(t "$BUREAU compilé (v$INSTALLED_V), commit de la compilation inconnu : recompilé à ${WANT_C:0:12}" \
-                         "built $BUREAU (v$INSTALLED_V), build commit unknown: rebuilt at ${WANT_C:0:12}")"
+            hd_info "$(t "$PRODUIT compilé (v$INSTALLED_V), commit de la compilation inconnu : recompilé à ${WANT_C:0:12}" \
+                         "built $PRODUIT (v$INSTALLED_V), build commit unknown: rebuilt at ${WANT_C:0:12}")"
         fi
         PENDING+=("hyprdesk")
     elif [[ -n "$BINS_ABSENT" ]]; then
         hd_info "$(t "binaires absents de $BINS_DIR : $BINS_ABSENT" "binaries missing from $BINS_DIR: $BINS_ABSENT")"
         PENDING+=("hyprdesk")
     else
-        hd_ok "$(t "$BUREAU à jour" "$BUREAU up to date") (v$INSTALLED_V, ${WANT_C:0:12})"
+        hd_ok "$(t "$PRODUIT à jour" "$PRODUIT up to date") (v$INSTALLED_V, ${WANT_C:0:12})"
     fi
     [[ -z "$DIRTY" ]] || hd_note "$(t "modifications locales : la compilation les prendra telles quelles" "local changes: the build takes them as they are")"
 elif [[ "$REL" != "$INSTALLED_V" ]]; then
-    hd_info "$(t "$BUREAU : release v$REL disponible (installée : v$INSTALLED_V)" \
-                 "$BUREAU: release v$REL available (installed: v$INSTALLED_V)")"
+    hd_info "$(t "$PRODUIT : release v$REL disponible (installée : v$INSTALLED_V)" \
+                 "$PRODUIT: release v$REL available (installed: v$INSTALLED_V)")"
     PENDING+=("hyprdesk")
 else
-    hd_ok "$(t "$BUREAU à jour" "$BUREAU up to date") (v$INSTALLED_V)"
+    hd_ok "$(t "$PRODUIT à jour" "$PRODUIT up to date") (v$INSTALLED_V)"
     # Le paquet installé ne les a pas : une release plus récente les apportera.
     [[ -z "$BINS_ABSENT" ]] \
         || hd_warn "$(t "absents du paquet v$INSTALLED_V, dans /usr/bin : $BINS_ABSENT" "missing from the v$INSTALLED_V package, in /usr/bin: $BINS_ABSENT")"
@@ -291,7 +291,7 @@ if [[ -d "$LYRA_SRC/.git" ]]; then
         hd_warn "LYRA : $(t "dépôt injoignable" "repository unreachable")"
     fi
 elif command -v hyprpanel-chat >/dev/null 2>&1; then
-    hd_note "LYRA : $(t "installée hors de hyprdesk, non suivie ici" "installed outside hyprdesk, not tracked here")"
+    hd_note "LYRA : $(t "installée hors de Kinesis, non suivie ici" "installed outside Kinesis, not tracked here")"
 fi
 MYMFA_NEW=""
 if [[ -d "$MYMFA_SRC/.git" ]]; then
@@ -310,7 +310,7 @@ if [[ -d "$MYMFA_SRC/.git" ]]; then
         hd_warn "myMFA : $(t "dépôt injoignable" "repository unreachable")"
     fi
 elif command -v mymfa >/dev/null 2>&1; then
-    hd_note "myMFA : $(t "installé hors de hyprdesk, non suivi ici" "installed outside hyprdesk, not tracked here")"
+    hd_note "myMFA : $(t "installé hors de Kinesis, non suivi ici" "installed outside Kinesis, not tracked here")"
 fi
 
 # Hyprbars compilé par hyprpm : à refaire quand l'ABI du Hyprland qui tourne
@@ -346,13 +346,13 @@ greeter_stale() {
                 && ! cmp -s /usr/local/bin/hyprdesk-greeter "$BIN_DIR/hyprdesk-greeter"; }; }
 }
 if greeter_stale; then
-    hd_info "$(t "écran de connexion : sa copie de hyprdesk est en retard" "login screen: its copy of hyprdesk is behind")"
+    hd_info "$(t "écran de connexion : sa copie de Kinesis est en retard" "login screen: its copy of Kinesis is behind")"
     PENDING+=("$(t "écran-de-connexion" "login-screen")")
 fi
 
 # Session « hyprdesk » posée (bureau complet, ou par le paquet) qui diffère
 # de celle du dépôt (MLG-459 : l'ancienne lançait Hyprland sans start-hyprland) :
-# remise à jour, sauf en mode « dans Hyprland » où elle ne sert pas.
+# remise à jour, sauf en mode « dans la session courante » où elle ne sert pas.
 session_stale() {
     [[ "$(hyprdesk_session_state)" == differente && "$(hyprdesk_compositeur)" != kinesis ]] \
         && [[ "$("$INSTALLED_BIN" config get install_mode 2>/dev/null | head -1 | tr -d '[:space:]')" != hyprland ]]
@@ -369,7 +369,7 @@ if ((${#PENDING[@]} == 0)); then
     exit 0
 fi
 if ((CHECK)); then
-    hd_panel "$C_YELLOW" "$C_YELLOW$C_BOLD$I_WARN $(t "Mise à jour disponible :" "Update available:") ${PENDING[*]/#hyprdesk/$BUREAU}$C_RESET" \
+    hd_panel "$C_YELLOW" "$C_YELLOW$C_BOLD$I_WARN $(t "Mise à jour disponible :" "Update available:") ${PENDING[*]/#hyprdesk/$PRODUIT}$C_RESET" \
         "$(t "pour l'appliquer :" "to apply it:") $C_BOLD./scripts/update.sh$C_RESET"
     echo
     exit 10
@@ -380,7 +380,7 @@ if ((!YES)); then
         exit 2
     fi
     printf '\n  %s?%s ' "$C_ACCENT$C_BOLD" "$C_RESET"
-    read -r -p "$(t "Mettre à jour (${PENDING[*]/#hyprdesk/$BUREAU}) ? [O/n] " "Update (${PENDING[*]/#hyprdesk/$BUREAU})? [Y/n] ")" a
+    read -r -p "$(t "Mettre à jour (${PENDING[*]/#hyprdesk/$PRODUIT}) ? [O/n] " "Update (${PENDING[*]/#hyprdesk/$PRODUIT})? [Y/n] ")" a
     [[ -z "$a" || "$a" =~ ^[oOyY] ]] || { hd_info "$(t "rien n'a été modifié" "nothing was changed")"; exit 0; }
 fi
 
@@ -388,7 +388,7 @@ fi
 DONE=()
 FAILED=()   # ce qui n'a pas pu être mis à jour (bilan, verdict de la fenêtre)
 ((BEHIND > 0)) && [[ -z "$DIRTY" ]] && hd_event plan update-pull "⬇" "$(t "Récupération" "Pull")"
-[[ " ${PENDING[*]} " == *" hyprdesk "* ]] && hd_event plan update-hyprdesk "📦" "hyprdesk"
+[[ " ${PENDING[*]} " == *" hyprdesk "* ]] && hd_event plan update-hyprdesk "📦" "$PRODUIT"
 [[ -n "$LYRA_NEW" ]] && hd_event plan update-lyra "🤖" "LYRA"
 [[ -n "$MYMFA_NEW" ]] && hd_event plan update-mymfa "🔑" "myMFA"
 [[ -n "$HYPRBARS_NEW" ]] && hd_event plan update-hyprbars "🪟" "Hyprbars"
@@ -437,15 +437,15 @@ if [[ " ${PENDING[*]} " == *" hyprdesk "* ]]; then
     [[ " ${OPTS[*]:-} " == *" --no-greeter "* ]] || OPTS+=(--no-greeter)
     [[ " ${OPTS[*]:-} " == *" --optional-deps "* ]] || OPTS+=(--optional-deps none)
     HD_STEP_ID=update-hyprdesk
-    hd_step "📦" "hyprdesk" "hyprdesk"
+    hd_step "📦" "Kinesis" "Kinesis"
     hd_note "scripts/install.sh ${OPTS[*]}"
     # Le script relancé : sa version tirée à l'instant. Ses évènements sont
     # ceux d'une sous-étape (HYPRDESK_EVENTS_SCOPE=sub).
     if HYPRDESK_EVENTS_SCOPE=sub scripts/install.sh "${OPTS[@]}"; then
-        DONE+=("$BUREAU $(git rev-parse --short HEAD)")
+        DONE+=("$PRODUIT $(git rev-parse --short HEAD)")
     else
         hd_ko "$(t "installation incomplète : voir le bilan ci-dessus" "install incomplete: see the report above")"
-        FAILED+=("hyprdesk")
+        FAILED+=("Kinesis")
     fi
 fi
 HD_STEP_TOTAL=0

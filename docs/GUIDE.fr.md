@@ -43,11 +43,12 @@ ensuite à Hyprland.
 Sa première question est le compositeur (`--compositor kinesis|hyprland`).
 **Kinesis**, par défaut, vient avec le bureau et ne demande pas Hyprland ;
 **Hyprland** demande la version 0.57 ou plus, installée avant. La seconde est le
-mode ; avec Kinesis, « dans Hyprland » se lit « dans Kinesis ». **Dans Hyprland** (`--mode hyprland`, le
-choix par défaut d'une première installation) garde votre session Hyprland et
-votre gestionnaire de connexion ; hyprdesk démarre depuis `hyprland.lua`.
-**Bureau complet** (`--mode full`) pose en plus l'écran de connexion hyprdesk
-(greetd) et la session « hyprdesk ». Le mode est retenu (`install_mode`),
+mode. **Installation complète** (`--mode full`, le choix par défaut avec
+Kinesis, à la première installation) pose l'écran de connexion Kinesis
+(greetd) et ses entrées de session. **Dans la session courante**
+(`--mode session`, le choix par défaut sur Hyprland) garde votre session et
+votre gestionnaire de connexion ; sur Hyprland, le bureau démarre depuis
+`hyprland.lua`. Le mode est retenu (`install_mode`),
 montré par `hyprdesk doctor` (section « Installation ») et par Réglages → À
 propos ; relancer l'installation le change.
 
@@ -64,8 +65,8 @@ par sudo au terminal, et le récapitulatif le dit. Hors Wayland, avec
 les questions sont posées au terminal et la raison est dite en une ligne.
 
 Installé par le paquet seul, hyprdesk affiche les deux modes après
-l'installation : dans Hyprland, les lignes de `hyprdesk snippet`
-(`hyprdesk start`) ; bureau complet, en plus
+l'installation : dans la session courante, les lignes de `hyprdesk snippet`
+(`hyprdesk start`) ; installation complète, en plus
 `sudo hyprdesk greeter setup enable`. `hyprdesk config set install_mode
 hyprland|full` retient le mode pour doctor et Réglages.
 
@@ -135,8 +136,9 @@ ou LibreOffice, sauvegarde par restic, impression par CUPS…)
 viennent d'une seule table,
 [`packaging/dependances.tsv`](../packaging/dependances.tsv) : la fonction,
 le paquet sur Arch, Debian et Ubuntu, Fedora et openSUSE, et ce qui est
-sondé. L'étape « Dépendances facultatives » de l'installation propose
-celles qui manquent (`--optional-deps ask|all|none`), `update.sh` propose
+sondé. L'installation dit celles qui manquent, avec les prérequis, dès ses
+contrôles préalables, avant toute modification ; son étape « Dépendances
+facultatives » les installe (`--optional-deps ask|all|none`), `update.sh` propose
 celles qui manquent encore après une mise à jour, et `hyprdesk doctor` comme
 les paquets suivent la même table.
 
@@ -191,7 +193,7 @@ dans `~/.cargo` si la Rust du système est trop ancienne.
 | Option | Ce qu'elle contrôle |
 | --- | --- |
 | `--compositor kinesis\|hyprland` | le compositeur : `kinesis` installe `kinesis_desktop`, qui l'apporte ; `hyprland` installe `hyprdesk`, sur un Hyprland 0.57 ou plus déjà là. Sans elle : celui de la session ou du bureau déjà installé, sinon `kinesis` si la release a son paquet (à partir de la 0.6.0) ou en compilation, sinon `hyprland`. `update.sh` et `uninstall.sh` l'ont aussi, pour une machine qui a les deux bureaux |
-| `--mode full\|hyprland` | bureau complet (écran de connexion hyprdesk par greetd, session « hyprdesk ») ou dans Hyprland (votre session Hyprland et votre gestionnaire de connexion restent). Sans elle : le mode retenu à la dernière installation, sinon `full` si l'écran de connexion de hyprdesk est déjà là, sinon `hyprland`. Retenu dans la configuration (`install_mode`) ; relancer l'installation le change (revenir à `hyprland` rend le gestionnaire de connexion d'avant) |
+| `--mode full\|session` | installation complète (écran de connexion Kinesis par greetd, entrées de session) ou dans la session courante (votre session et votre gestionnaire de connexion restent). Sans elle : le mode retenu à la dernière installation, sinon `full` si l'écran de connexion de Kinesis est déjà là ; sinon, à la première installation, `full` avec Kinesis si greetd est possible ici, `session` sur Hyprland. Retenu dans la configuration (`install_mode`, où `session` s'écrit `hyprland`, son ancien nom, encore accepté) ; relancer l'installation le change (revenir à `session` rend le gestionnaire de connexion d'avant) |
 | `--defaults` | choix par défaut, sans assistant |
 | `--plan` | imprime les choix et les étapes (format de `scripts/install-plan.sh`) sans rien modifier |
 | `--lang fr\|en\|auto` | langue de l'interface et de l'installateur |
@@ -274,8 +276,8 @@ paquets installés pour hyprdesk sont proposés au retrait
 l'installation n'est pas défaite.
 
 Une désinstallation simple suit le mode d'installation (celui retenu, ou
-`--mode full|hyprland`). Bureau complet : l'écran de connexion d'avant
-revient et la session « hyprdesk » part. Dans Hyprland : votre gestionnaire
+`--mode full|session`). Installation complète : l'écran de connexion d'avant
+revient et la session « hyprdesk » part. Dans la session courante : votre gestionnaire
 de connexion reste tel quel. Dans les deux, la ligne de démarrage quitte
 `hyprland.lua`, et le service, les binaires et la police sont retirés ; les
 fichiers du paquet hyprdesk restent avec lui, et la liste finale donne la

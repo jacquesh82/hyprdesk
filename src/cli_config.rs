@@ -723,7 +723,7 @@ pub static KEYS: &[Key] = keys![
             Ok(())
         },
         |s| s.locale_hours = None;
-    "install_mode", "desktop", "full | hyprland — mode d'installation retenu par scripts/install.sh : bureau complet (écran de connexion hyprdesk, session « hyprdesk ») ou dans Hyprland (session et gestionnaire de connexion gardés) ; se change en relançant l'installation",
+    "install_mode", "desktop", "full | hyprland — mode d'installation retenu par scripts/install.sh : installation complète (écran de connexion Kinesis, session « hyprdesk ») ou dans la session courante (session et gestionnaire de connexion gardés) ; se change en relançant l'installation",
         |c| c.general.install_mode.clone(),
         |s, v, c| {
             let m = crate::install_plan::Mode::parse(v)

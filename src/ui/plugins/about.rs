@@ -459,7 +459,7 @@ impl App {
             .spacing(10)
             .align_y(Alignment::Center),
             // kinesis_desktop est toujours le bureau complet.
-            (!crate::compositeur::kinesis()).then(|| text("Le mode d'installation (bureau complet, ou dans Hyprland) se change en relançant ./scripts/install.sh --mode full|hyprland depuis le dépôt de hyprdesk.")
+            (!crate::compositeur::kinesis()).then(|| text("Le mode d'installation (installation complète, ou dans la session courante) se change en relançant ./scripts/install.sh --mode full|session depuis le dépôt du bureau.")
                 .font(self.font)
                 .size(crate::ui::tokens::ts(12.0))
                 .color(dim)),

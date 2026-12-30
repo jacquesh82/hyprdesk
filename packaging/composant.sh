@@ -5,7 +5,7 @@
 # Socle des scripts d'installation des composants autonomes (MLG-461) :
 # packaging/lock, packaging/greeter, packaging/polkit et
 # packaging/theme-engine. Sourcé, jamais lancé seul. Chaque composant
-# s'installe sans le démon hyprdesk, sur le modèle de packaging/hyprfiles/.
+# s'installe sans le démon Kinesis, sur le modèle de packaging/hyprfiles/.
 #
 # Options communes (comp_parse) :
 #   --binary <fichier>     binaire déjà construit (sinon : cargo build
@@ -88,7 +88,7 @@ comp_packaged() {
 
 # comp_banner <composant> <ligne fr> <ligne en>
 comp_banner() {
-    hd_banner "hyprdesk · $1" "$(hyprdesk_t "$2" "$3")" \
+    hd_banner "Kinesis · $1" "$(hyprdesk_t "$2" "$3")" \
         "$( ((COMP_DRY)) && hyprdesk_t "Essai à sec : rien n'est écrit ni lancé." "Dry run: nothing is written or started.")"
 }
 
