@@ -329,6 +329,14 @@ et LYRA peut le ranger avec vous.
 - **Disposition des écrans** (écrite dans `monitors.lua`) : position,
   rotation, échelle, écran principal et branchement à chaud, appliqués en
   direct ; un `monitors.lua` existant est repris, pas écrasé.
+- **Accord de deux écrans** : Réglages → Écrans → **Alignement et couleurs
+  automatiques** ouvre un assistant, pour une fenêtre coupée en escalier ou qui
+  change de teinte d'un écran à l'autre. Choisir les deux écrans, viser le code
+  avec le téléphone (même réseau), photographier la mire affichée sur les deux :
+  hyprdesk montre le décalage et l'écart de couleur mesurés, puis les corrige.
+  La position et les couleurs se retouchent à l'œil, ou reviennent à avant. Sans
+  téléphone : choisir une photo, ou régler à l'œil. `hyprdesk screen-match`
+  l'ouvre aussi.
 
 **Fournis, en cohabitation** : hyprdesk ne prend le service que si personne
 ne le tient. Cela vaut pour le démon de notifications (`mako`, `dunst`…

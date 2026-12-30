@@ -6,6 +6,7 @@
 //! n'embarque ni le démon, ni Lua, ni l'index de fichiers.
 
 pub mod a11y;
+pub mod accord;
 pub mod adopt;
 pub mod ai_services;
 pub mod apps;
@@ -369,6 +370,8 @@ Commandes :
   app-theme [status | apply]
                     thème de hyprdesk appliqué aux applications (kitty, GTK, Qt)
   color-test        mire plein écran des couleurs sur tous les écrans (ouvre ou ferme)
+  screen-match [<référence> <écran>]
+                    accorde deux écrans voisins (position, couleurs) d'après une photo (ouvre ou ferme)
   screens-off       éteint tous les écrans sans mettre la machine en veille ;
                     un changement de volume les rallume (idle_wake_volume)
   colors [list | set <écran> <réglage> <valeur> | reset <écran> | calibration <écran> <fichier>|none | diag | free [--disable]]

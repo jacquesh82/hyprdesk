@@ -784,6 +784,8 @@ pub struct App {
     colors_applied: Option<crate::colors::Wanted>,
     /// Mire plein écran sur tous les écrans.
     color_test: plugins::colors::ColorTest,
+    /// Accord de deux écrans en cours.
+    accord: Option<plugins::screens::accord::Accord>,
     identify_gen: u64,
     /// Surfaces du lanceur, une par écran où le bureau est affiché.
     launcher_surfaces: HashMap<Id, plugins::dock::LauncherSurface>,
@@ -1401,6 +1403,7 @@ impl App {
             },
             colors_applied: None,
             color_test: Default::default(),
+            accord: None,
             identify_gen: 0,
             launcher_surfaces: HashMap::new(),
             launcher_runtime: plugins::dock::Runtime::default(),
@@ -5107,6 +5110,7 @@ impl App {
                         plugins::colors::Msg::TestClose
                     })
                 }
+                control::Command::ScreenMatch(a) => self.accord_command(&a),
                 control::Command::ForgetWindowPlaces => Self::window_result(self.windows.forget()),
                 control::Command::Defaults(t) => self.after_defaults(&t),
                 control::Command::Problem(t) => self.show_problem(t, false),
@@ -6849,6 +6853,9 @@ impl App {
                 if self.panorama_closed(id) {
                     return self.sync_pip();
                 }
+                if let Some(t) = self.accord_perdu(id) {
+                    return t;
+                }
                 if self.osd.as_ref().is_some_and(|o| o.win == id) {
                     self.osd = None;
                     return Task::none();
@@ -7494,6 +7501,7 @@ impl App {
                 popover::continuity::samples,
             ));
         }
+        subs.extend(self.accord_subscription());
         // Cast vers la zone vidéo (MLG-217, MLG-218) : page du téléphone et
         // récepteur YouTube, tant qu'un écran Panorama est là.
         if self.cfg.plugin_on("panorama")
@@ -7760,6 +7768,9 @@ impl App {
         }
         if let Some((_, label)) = self.identify.iter().find(|(i, _)| *i == id) {
             return self.view_identify(label);
+        }
+        if let Some(v) = self.view_accord(id) {
+            return v;
         }
         if let Some((mon, img)) = self.color_test_of(id) {
             return self.view_color_test(mon, img);
