@@ -1074,7 +1074,7 @@ fi
 # bureau et le décharge en sortant (src/hyprbars.rs).
 hyprbars_so() {
     local f
-    for f in /var/cache/hyprpm/"$USER"/hyprland-plugins/hyprbars.so \
+    for f in /var/cache/hyprpm/"${USER:-$(id -un)}"/hyprland-plugins/hyprbars.so \
              /usr/lib/hyprland/plugins/hyprbars.so /usr/lib/hyprland/plugins/libhyprbars.so \
              /usr/lib/hyprland-plugins/hyprbars.so /usr/lib64/hyprland/plugins/hyprbars.so \
              /usr/local/lib/hyprland/plugins/hyprbars.so "$HOME/.local/share/hyprland/plugins/hyprbars.so"; do
@@ -1646,7 +1646,7 @@ if [[ "$FINGERPRINT" == 1 ]]; then
     if [[ "$FP_OK" == 1 ]]; then
         hd_run "$(t "déverrouillage au doigt activé" "fingerprint unlock enabled")" "$BIN" config set lock_fingerprint on || true
         # Aucun doigt enregistré : proposé tout de suite, sinon dans les Réglages.
-        if grep -q -- ' - #' < <(fprintd-list "$USER" 2>/dev/null); then
+        if grep -q -- ' - #' < <(fprintd-list "${USER:-$(id -un)}" 2>/dev/null); then
             hd_ok "$(t "empreinte déjà enregistrée" "fingerprint already enrolled")"
         elif [[ -t 0 && -t 1 ]]; then
             printf '\n  %s?%s ' "$C_ACCENT$C_BOLD" "$C_RESET"
