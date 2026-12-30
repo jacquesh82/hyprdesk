@@ -502,7 +502,7 @@ if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
     # Le bureau et les applications choisies, rien d'autre.
     mapfile -t APPS < <(plan_apps)
     mapfile -t BUILD_ARGS < <(hyprdesk_build_args "${APPS[@]}")
-    hd_run "$(t "compilation du bureau" "building the desktop")${APPS[*]:+, ${APPS[*]}}" \
+    hd_run "$(t "compilation du bureau" "building the desktop")${APPS[*]:+, $(hyprdesk_apps_noms "${APPS[@]}")}" \
         env CARGO_PROFILE_RELEASE_STRIP=none cargo build --release --locked "${BUILD_ARGS[@]}"
     # Symboles à part, binaires allégés comme avant : la pile d'un gel reste
     # lisible (MLG-739). Jamais bloquant.
@@ -673,14 +673,14 @@ if ((${#APPS[@]} > 0)); then
                 continue
             fi
             APP_FILE="$APPS_TMP/$(basename "$APP_URL")"
-            if hd_run "$(t "téléchargement de" "downloading") $a $REL" \
+            if hd_run "$(t "téléchargement de" "downloading") $(hyprdesk_apps_noms "$a") $REL" \
                     curl -fsSL --proto '=https' --max-time 300 -o "$APP_FILE" "$APP_URL" \
-                && hd_run "$(t "empreinte et signature de" "checksum and signature of") $a" release_verify "$REL" "$APP_FILE"; then
+                && hd_run "$(t "empreinte et signature de" "checksum and signature of") $(hyprdesk_apps_noms "$a")" release_verify "$REL" "$APP_FILE"; then
                 APPS_PKGS+=("$APP_FILE") APPS_READY+=("$a")
             fi
         done
         if ((${#APPS_PKGS[@]} > 0)) \
-            && hd_sudo_ready "$(t "installer les applications :" "install the applications:") ${APPS_READY[*]}" \
+            && hd_sudo_ready "$(t "installer les applications :" "install the applications:") $(hyprdesk_apps_noms "${APPS_READY[@]}")" \
             && hd_run "$(t "installation des paquets" "installing the packages")" release_pkg_install "$PM" "${APPS_PKGS[@]}"; then
             APPS_DONE+=("${APPS_READY[@]}")
         fi
@@ -695,7 +695,7 @@ if ((${#APPS[@]} > 0)); then
         if [[ "$APPS_DIR" == "$BIN_DIR" ]] && command -v update-desktop-database >/dev/null 2>&1; then
             update-desktop-database "${XDG_DATA_HOME:-$HOME/.local/share}/applications" >>"$HD_LOG" 2>&1 || true
         fi
-        hd_ok "${APPS_DONE[*]} → ${APPS_DIR/#$HOME/\~}"
+        hd_ok "$(hyprdesk_apps_noms "${APPS_DONE[@]}") → ${APPS_DIR/#$HOME/\~}"
         if [[ " ${APPS_DONE[*]} " == *" hyprnote "* ]]; then
             POSES=()
             while IFS=$'\t' read -r quoi m app; do
@@ -717,7 +717,7 @@ for a in "${APPS[@]}"; do
     [[ " ${APPS_DONE[*]:-} " == *" $a "* ]] || APPS_KO+=("$a")
 done
 ((${#APPS_KO[@]} == 0)) \
-    || hd_warn "$(t "non installées, Kinesis continue sans elles :" "not installed, Kinesis goes on without them:") ${APPS_KO[*]}"
+    || hd_warn "$(t "non installées, Kinesis continue sans elles :" "not installed, Kinesis goes on without them:") $(hyprdesk_apps_noms "${APPS_KO[@]}")"
 
 # -- Helper root -----------------------------------------------------------------------
 # MLG-507 : le seul binaire que hyprdesk lance en root, posé par root dans
@@ -1895,7 +1895,7 @@ if [[ "$MYMFA" == 1 ]] && ! mymfa_ready; then
     optional "$(t "myMFA : dépôt public non joint à l'installation, à retenter (réseau, ou HYPRDESK_MYMFA_SRC)" "myMFA: public repository not reached during install, try again (network, or HYPRDESK_MYMFA_SRC)")" "./scripts/install.sh --mymfa"
 fi
 if ((${#APPS_KO[@]} > 0)); then
-    optional "$(t "applications à retenter :" "applications to try again:") ${APPS_KO[*]}" \
+    optional "$(t "applications à retenter :" "applications to try again:") $(hyprdesk_apps_noms "${APPS_KO[@]}")" \
         "./scripts/$([[ "${FROM_SOURCE:-0}" == 1 ]] && echo install_nightly_build.sh || echo install.sh) ${APPS_KO[*]/#/--}"
 fi
 if [[ "$LYRA" == 0 ]]; then

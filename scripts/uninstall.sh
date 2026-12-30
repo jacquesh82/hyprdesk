@@ -273,7 +273,7 @@ if ((KINESIS)); then
     hd_info "$(t "Kinesis, le bureau et la session « kinesis_desktop » retirés ($KINESIS_DOSSIER)" "Kinesis, the desktop and the “kinesis_desktop” session removed ($KINESIS_DOSSIER)")"
 else
 hd_info "$(t "démarrage de Kinesis retiré de hyprland.lua" "Kinesis startup removed from hyprland.lua")"
-hd_info "$(t "service hyprdesk arrêté et retiré ; binaires (${HYPRDESK_BINARIES[*]}), applications (${HYPRDESK_APPS[*]}) et police supprimés" "hyprdesk service stopped and removed; binaries (${HYPRDESK_BINARIES[*]}), applications (${HYPRDESK_APPS[*]}) and font deleted")"
+hd_info "$(t "service hyprdesk arrêté et retiré ; binaires (${HYPRDESK_BINARIES[*]}), applications ($(hyprdesk_apps_noms "${HYPRDESK_APPS[@]}")) et police supprimés" "hyprdesk service stopped and removed; binaries (${HYPRDESK_BINARIES[*]}), applications ($(hyprdesk_apps_noms "${HYPRDESK_APPS[@]}")) and font deleted")"
 [[ "$RESTORE" == 1 ]] || hd_info "$(t "hyprland.lua et binds.lua nettoyés (copie de sauvegarde d'abord)" "hyprland.lua and binds.lua cleaned up (backup copy first)")"
 [[ "$RESTORE" == 1 ]] || hd_info "$(t "thème des applications retiré (kitty, Thunar, GTK, Qt)" "application theme removed (kitty, Thunar, GTK, Qt)")"
 fi # sans Kinesis
@@ -648,7 +648,7 @@ fi
 for a in "${HYPRDESK_APPS[@]}"; do
     ((!AUTRE)) || break
     [[ -e "$BIN_DIR/$(hyprdesk_app "$a" 2)" || -e "$BIN_DIR/$(hyprdesk_app "$a" 6)" || -L "$BIN_DIR/$a" ]] || continue
-    do_ "$(t "$a retiré" "$a removed")" bash "packaging/$a/uninstall.sh" --bin-dir "$BIN_DIR" || true
+    do_ "$(hyprdesk_apps_noms "$a") $(t "retiré" "removed")" bash "packaging/$a/uninstall.sh" --bin-dir "$BIN_DIR" || true
 done
 ((KINESIS)) || rm_path "$DATA/fonts/hyprdesk"
 ((AUTRE)) || rm_path "$CFG/hyprpanel/context.d/hyprdesk.md" "$CFG/hyprdesk-mimeapps.list"

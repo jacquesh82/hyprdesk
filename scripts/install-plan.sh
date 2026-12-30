@@ -17,7 +17,11 @@
 #   plan    1
 #   choice  <id> <type> <état> <valeur> <option> <libellé> <détail>
 #   option  <id du choix> <valeur> <état> <libellé> <détail>
+#   check   <id> <ok|todo|bad> <libellé> <détail>
 #   step    <id> <icône> <libellé>
+# check : ce poste, relevé avant toute question. ok : rempli ; todo : à
+# installer (id « prereq », un par prérequis manquant) ; bad : l'installation
+# s'arrêterait dessus. Un hyprdesk d'avant saute ces lignes.
 # <type> : enum (une valeur parmi les lignes option), bool (1 ou 0), text
 # (texte libre, lignes option = suggestions). <état> : offered (question
 # posée), kept (déjà en place, pas de question), unavailable (pas proposé,
@@ -386,7 +390,8 @@ plan_choices() {
         && refresh="$(hyprdesk_t "avant le premier paquet installé, le système est mis à jour (pacman -Syu : Arch n'accepte pas de mise à jour partielle)" "before the first package is installed, the system is updated (pacman -Syu: Arch does not support partial upgrades)")"
     # Nommés d'emblée, comme les facultatives plus bas.
     local prerequis
-    prerequis="$(hyprdesk_prereqs_missing | paste -sd, - | sed 's/,/, /g')"
+    PLAN_MISSING="$(hyprdesk_prereqs_missing)"
+    prerequis="$(printf '%s' "$PLAN_MISSING" | paste -sd, - | sed 's/,/, /g')"
     if [[ -n "$prerequis" ]]; then
         detail="$(hyprdesk_t "manquants : $prerequis" "missing: $prerequis")"
         # Rust seule vient de rustup : le système n'est pas mis à jour pour elle.
@@ -559,11 +564,49 @@ plan_step() {
     hd_step "•" "$1" "$1"
 }
 
+# plan_checks : ce poste, avec les critères de hyprdesk_preflight (deps.sh), qui
+# les revérifie au lancement. Le réseau n'y est pas : hors ligne, l'attendre
+# retarderait l'ouverture de l'assistant.
+plan_checks() {
+    local state v min p need="${HYPRDESK_DISK_MIN:-4}"
+    v="$(uname -m)" state=ok
+    case "$v" in x86_64|aarch64) ;; *) state=bad ;; esac
+    plan_line check arch "$state" "$(hyprdesk_t "Architecture" "Architecture")" "$v"
+    if [[ -n "${XDG_RUNTIME_DIR:-}" && -w "$XDG_RUNTIME_DIR" ]]; then
+        state=ok v="${XDG_SESSION_TYPE:-$(hyprdesk_t "ouverte" "open")}"
+    else
+        state=bad v="$(hyprdesk_t "absente" "missing")"
+    fi
+    plan_line check session "$state" "$(hyprdesk_t "Session utilisateur" "User session")" "$v"
+    state=ok v="$(hyprdesk_pm)"
+    if [[ -z "$v" ]]; then
+        v="$(hyprdesk_t "non reconnu" "unknown")"
+        [[ "${HYPRDESK_NO_DEPS:-0}" == 1 ]] || state=bad
+    fi
+    plan_line check pm "$state" "$(hyprdesk_t "Gestionnaire de paquets" "Package manager")" "$v"
+    # Absente ou trop ancienne, Rust est dans les prérequis manquants.
+    v="$(hyprdesk_rust_now)" min="$(hyprdesk_rust_min)"
+    if [[ -n "$v" ]] && hyprdesk_version_ge "$v" "$min"; then
+        plan_line check rust ok "Rust" "$v (≥ $min)"
+    fi
+    v="$(df -Pk "${HYPRDESK_ROOT:-.}" 2>/dev/null | awk 'NR == 2 {print int($4 / 1048576)}')" || v=""
+    if [[ -n "$v" ]]; then
+        state=ok
+        ((v >= need)) || state=bad
+        plan_line check disk "$state" "$(hyprdesk_t "Espace libre" "Free space")" \
+            "$(hyprdesk_t "$v Gio ($need requis)" "$v GiB ($need required)")"
+    fi
+    while IFS= read -r p; do
+        [[ -z "$p" ]] || plan_line check prereq todo "$p" ""
+    done <<< "${PLAN_MISSING-$(hyprdesk_prereqs_missing)}"
+}
+
 # plan_print : le plan complet, au format décrit en tête.
 plan_print() {
     local id icon label
     plan_line plan "$PLAN_FORMAT"
     plan_choices
+    plan_checks
     while IFS='|' read -r id icon label; do
         plan_line step "$id" "$icon" "$label"
     done < <(plan_steps)

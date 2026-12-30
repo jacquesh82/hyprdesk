@@ -175,10 +175,31 @@ pub struct Step {
     pub label: String,
 }
 
+/// Résultat d'un contrôle du poste.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckState {
+    Ok,
+    /// Manque, et l'installation le pose.
+    Todo,
+    /// L'installation s'arrêterait dessus, avant toute modification.
+    Bad,
+}
+
+/// Contrôle du poste, relevé avant toute question.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Check {
+    pub id: String,
+    pub state: CheckState,
+    pub label: String,
+    pub detail: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Plan {
     pub choices: Vec<Choice>,
     pub steps: Vec<Step>,
+    /// Vide quand install.sh est d'avant ces lignes.
+    pub checks: Vec<Check>,
 }
 
 impl Plan {
@@ -299,6 +320,22 @@ pub fn parse(text: &str) -> Result<Plan, String> {
                     .ok_or_else(bad)?
                     .options
                     .push(o);
+            }
+            "check" => {
+                if f.len() < 5 {
+                    return Err(bad());
+                }
+                plan.checks.push(Check {
+                    id: f[1].to_string(),
+                    state: match f[2] {
+                        "ok" => CheckState::Ok,
+                        "todo" => CheckState::Todo,
+                        "bad" => CheckState::Bad,
+                        _ => return Err(bad()),
+                    },
+                    label: f[3].to_string(),
+                    detail: f[4].to_string(),
+                });
             }
             "step" => {
                 if f.len() < 4 {
@@ -1125,6 +1162,24 @@ choice\tmode\tenum\tinconnu\tfull\t--mode\tMode\t\n";
         assert_eq!(p.steps.len(), 2);
         assert_eq!(p.steps[1].icon, "🚪");
         assert_eq!(p.steps[1].label, "Écran de connexion");
+    }
+
+    #[test]
+    fn lit_les_controles_du_poste() {
+        // Un install.sh d'avant n'en donne pas.
+        assert!(parse(&sample()).unwrap().checks.is_empty());
+        let p = parse(
+            "plan\t1\ncheck\tarch\tok\tArchitecture\tx86_64\ncheck\tprereq\ttodo\twayland\t\ncheck\tdisk\tbad\tEspace libre\t1 Gio",
+        )
+        .unwrap();
+        assert_eq!(
+            p.checks.iter().map(|c| c.state).collect::<Vec<_>>(),
+            [CheckState::Ok, CheckState::Todo, CheckState::Bad]
+        );
+        assert_eq!(p.checks[0].detail, "x86_64");
+        assert_eq!(p.checks[1].label, "wayland");
+        assert!(parse("plan\t1\ncheck\tarch\tpeut-être\tArchitecture\t").is_err());
+        assert!(parse("plan\t1\ncheck\tarch\tok").is_err());
     }
 
     #[test]

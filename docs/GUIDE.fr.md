@@ -53,9 +53,10 @@ montré par `hyprdesk doctor` (section « Installation ») et par Réglages → 
 propos ; relancer l'installation le change.
 
 Sous Wayland, `./scripts/install.sh` sans option ouvre l'assistant dans une
-fenêtre de hyprdesk (`hyprdesk install-wizard`), au thème du bureau : les
-mêmes questions, le récapitulatif, puis l'avancement des étapes et la fin du
-journal. À la première installation, hyprdesk n'est pas encore là : le
+fenêtre de hyprdesk (`hyprdesk install-wizard`), au thème du bureau. Ses
+étapes sont numérotées à gauche, et celles déjà vues se rouvrent d'un clic :
+les prérequis d'abord (l'état du poste, ce qui manque), puis les mêmes
+questions, le récapitulatif, et enfin l'avancement avec le terminal. À la première installation, hyprdesk n'est pas encore là : le
 paquet de la release est d'abord téléchargé et vérifié (empreinte, signature
 si cosign est là), et l'assistant s'ouvre depuis le cache, sans rien
 installer ; l'installation reprend ensuite ce paquet. Avec un agent polkit

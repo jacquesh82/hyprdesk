@@ -231,7 +231,7 @@ while IFS= read -r a; do
     hyprdesk_app_there "$BIN_DIR" "$a" || APPS_ABSENT+=("$a")
 done < <(hyprdesk_apps_missing /usr/bin)
 ((${#APPS_ABSENT[@]} == 0)) \
-    || hd_note "$(t "applications non installées : ${APPS_ABSENT[*]}" "applications not installed: ${APPS_ABSENT[*]}") (scripts/install.sh --${APPS_ABSENT[0]})"
+    || hd_note "$(t "applications non installées :" "applications not installed:") $(hyprdesk_apps_noms "${APPS_ABSENT[@]}") (scripts/install.sh --${APPS_ABSENT[0]})"
 # Dépendances facultatives (packaging/dependances.tsv) : dites ici, proposées
 # après la mise à jour.
 OPT_ABSENT="$(hyprdesk_optdeps_missing | cut -f1 | paste -sd, - | sed 's/,/, /g')"

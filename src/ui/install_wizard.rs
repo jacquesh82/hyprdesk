@@ -11,9 +11,12 @@
 //! passent par pkexec quand un agent polkit tient la session
 //! (`HYPRDESK_ROOT_VIA=pkexec`), sinon par sudo, la raison dite au
 //! récapitulatif. install.sh tourne dans un pseudo-terminal montré à droite
-//! de la fenêtre (moteur et widget de HyprTerm) : sudo y demande le mot de
-//! passe, on l'y tape, et le bilan final s'y lit. Avant le lancement, ce
-//! panneau montre la commande que les réponses donnent.
+//! de l'avancement (moteur et widget de HyprTerm) : sudo y demande le mot de
+//! passe, on l'y tape, et le bilan final s'y lit.
+//!
+//! Les étapes sont à gauche, numérotées et reliées (MLG-833) ; une étape déjà
+//! vue se rouvre d'un clic. La première, « Prérequis », montre ce que le plan
+//! dit de ce poste (lignes `check`).
 //!
 //! `--dry-run` : les mêmes pages, puis une installation simulée (les étapes
 //! des réponses, relues par `install.sh --plan <options>`), sans rien lancer.
@@ -42,7 +45,8 @@ use iced::{Alignment, Border, Color, Element, Font, Length, Size, Subscription, 
 use super::design;
 use crate::i18n::text;
 use crate::install_plan::{
-    self as ip, Choice, Event, EventReader, Kind, Plan, Progress, State, StepState, Verdict,
+    self as ip, CheckState, Choice, Event, EventReader, Kind, Plan, Progress, State, StepState,
+    Verdict,
 };
 
 /// Classe (app_id) de la fenêtre.
@@ -61,13 +65,17 @@ const COMPOSITOR: &str = "compositor";
 const WIDTH: f32 = 1240.0;
 const HEIGHT: f32 = 720.0;
 
-/// Largeur de la colonne des questions et des étapes, au plus et au moins,
-/// quand le terminal est à côté ; il prend le reste.
+/// Largeur de l'avancement de la mise à jour, au plus et au moins, quand le
+/// terminal est à côté ; il prend le reste.
 const LEFT_MAX: f32 = 600.0;
 const LEFT_MIN: f32 = 440.0;
 
-/// Largeur de fenêtre sous laquelle le terminal passe sous les questions :
-/// une seule colonne, à la largeur de la fenêtre.
+/// Colonne des étapes, et le rond de chacune.
+const RAIL: f32 = 272.0;
+const DOT: f32 = 36.0;
+
+/// Largeur de fenêtre sous laquelle tout tient en une colonne : les étapes en
+/// ligne au-dessus, le terminal sous l'avancement.
 const STACK_BELOW: f32 = 1000.0;
 
 /// Lecteur du pseudo-terminal d'install.sh, repris une fois par l'abonnement.
@@ -91,14 +99,14 @@ pub struct PageDef {
 
 pub const PAGES: [PageDef; 6] = [
     PageDef {
-        label: "Préparation",
-        summary: "Le compositeur, et ce qui manque à ce poste, relevé avant toute modification.",
-        ids: &[COMPOSITOR, "deps", "widget_deps", "optional_deps"],
+        label: "Prérequis",
+        summary: "Ce poste est vérifié avant toute modification. Rien n'est installé avant la dernière étape.",
+        ids: &["deps", "widget_deps", "optional_deps"],
     },
     PageDef {
-        label: "Mode",
-        summary: "Comment le bureau prend place sur ce poste. Dans les deux modes, il tient le dialogue de fichiers, les applications par défaut et les portails.",
-        ids: &["mode"],
+        label: "Compositeur et mode",
+        summary: "Ce qui affiche les fenêtres, et comment le bureau prend place sur ce poste.",
+        ids: &[COMPOSITOR, "mode"],
     },
     PageDef {
         label: "Langue et clavier",
@@ -124,8 +132,8 @@ pub const PAGES: [PageDef; 6] = [
         ids: &["lyra", "mymfa", "hyprbars", "fingerprint"],
     },
     PageDef {
-        label: "Installation",
-        summary: "Démarrage et raccourcis. Les valeurs proposées conviennent à la plupart des postes.",
+        label: "Démarrage et raccourcis",
+        summary: "Les valeurs proposées conviennent à la plupart des postes.",
         ids: &["autostart", "lockkey", "polkit", "hyprpaper"],
     },
 ];
@@ -264,6 +272,10 @@ pub enum WMsg {
     Set(String, String),
     Next,
     Back,
+    /// Une étape déjà vue, cliquée dans la colonne.
+    Goto(usize),
+    /// Relire le plan : ce qui manque a pu être installé entre-temps.
+    Recheck,
     Planned(Result<Vec<ip::Step>, String>),
     /// Le plan relu pour ce compositeur.
     Replanned(String, Result<Plan, String>),
@@ -300,6 +312,8 @@ pub struct Wizard {
     /// Plan en cours de relecture : « Suivant » attend.
     replanning: bool,
     stage: Stage,
+    /// L'étape la plus avancée déjà vue.
+    reached: usize,
     /// Étapes des réponses (relues à l'entrée du récapitulatif) ; `None` :
     /// lecture en cours.
     steps: Option<Result<Vec<ip::Step>, String>>,
@@ -357,6 +371,7 @@ impl Wizard {
             dry_run,
             update: None,
             stage: Stage::Page(0),
+            reached: 0,
             steps: None,
             progress: Progress::new(&[]),
             running: false,
@@ -437,7 +452,12 @@ impl Wizard {
         let script = self.script.clone();
         Task::perform(
             async move {
-                let args = ["--compositor".to_string(), compositor.clone()];
+                // Un install.sh d'avant ce choix : son plan, tel quel.
+                let args = if compositor.is_empty() {
+                    Vec::new()
+                } else {
+                    vec!["--compositor".to_string(), compositor.clone()]
+                };
                 let plan = tokio::task::spawn_blocking(move || read_plan(&script, &args))
                     .await
                     .map_err(|e| e.to_string())
@@ -463,6 +483,67 @@ impl Wizard {
         self.pages = pages(&plan);
         self.answers = answers;
         self.plan = plan;
+        self.reached = self.reached.min(self.pages.len());
+    }
+
+    /// Rang de l'étape montrée : les pages, le récapitulatif, l'installation.
+    fn at(&self) -> usize {
+        match self.stage {
+            Stage::Page(i) => i,
+            Stage::Summary => self.pages.len(),
+            Stage::Run => self.pages.len() + 1,
+        }
+    }
+
+    /// Montre cette étape (pages et récapitulatif), les étapes d'install.sh
+    /// relues à l'entrée du récapitulatif.
+    fn show(&mut self, k: usize) -> Task<WMsg> {
+        let k = k.min(self.pages.len());
+        self.reached = self.reached.max(k);
+        if k < self.pages.len() {
+            self.stage = Stage::Page(k);
+            return Task::none();
+        }
+        self.stage = Stage::Summary;
+        self.steps = None;
+        self.plan_steps()
+    }
+
+    /// Une réponse refusée (clavier vide…) retient la page, et le dit.
+    fn refused(&mut self) -> bool {
+        let Stage::Page(i) = self.stage else {
+            return false;
+        };
+        let bad = self.pages[i].1.iter().find(|id| {
+            self.plan
+                .choice(id)
+                .is_some_and(|c| c.state == State::Offered && !c.accepts(self.answer(id)))
+        });
+        let Some(bad) = bad else {
+            return false;
+        };
+        let label = self.plan.choice(bad).map(|c| c.label.clone());
+        self.notice = Some(crate::tr!(
+            "Valeur refusée : {c}",
+            c = label.unwrap_or_else(|| bad.clone())
+        ));
+        true
+    }
+
+    /// Ce que la page « Prérequis » dit du poste : relu avec un autre
+    /// compositeur, cela peut changer.
+    fn needs(plan: &Plan) -> Vec<String> {
+        let missing = plan
+            .checks
+            .iter()
+            .filter(|c| c.state != CheckState::Ok)
+            .map(|c| c.label.clone());
+        let details = PAGES[0]
+            .ids
+            .iter()
+            .filter_map(|id| plan.choice(id))
+            .map(|c| c.detail.clone());
+        missing.chain(details).collect()
     }
 
     pub fn update(&mut self, msg: WMsg) -> Task<WMsg> {
@@ -485,7 +566,16 @@ impl Wizard {
                 }
                 self.replanning = false;
                 match plan {
-                    Ok(p) => self.take_plan(p),
+                    Ok(p) => {
+                        let changed = Self::needs(&p) != Self::needs(&self.plan);
+                        self.take_plan(p);
+                        if changed && self.at() > 0 {
+                            self.notice = Some(
+                                crate::tr!("Les prérequis ont changé : voir la première étape.")
+                                    .to_string(),
+                            );
+                        }
+                    }
                     // Le plan affiché reste, et le compositeur redevient le sien.
                     Err(e) => {
                         if let Some(c) = self.plan.choice(COMPOSITOR) {
@@ -497,41 +587,37 @@ impl Wizard {
                 Task::none()
             }
             WMsg::Next if self.replanning => Task::none(),
-            WMsg::Next => match self.stage {
-                Stage::Page(i) => {
-                    // Une réponse refusée (clavier vide…) retient la page.
-                    if let Some(bad) = self.pages[i].1.iter().find(|id| {
-                        self.plan.choice(id).is_some_and(|c| {
-                            c.state == State::Offered && !c.accepts(self.answer(id))
-                        })
-                    }) {
-                        let label = self.plan.choice(bad).map(|c| c.label.clone());
-                        self.notice = Some(crate::tr!(
-                            "Valeur refusée : {c}",
-                            c = label.unwrap_or_else(|| bad.clone())
-                        ));
-                        return Task::none();
-                    }
-                    self.notice = None;
-                    if i + 1 < self.pages.len() {
-                        self.stage = Stage::Page(i + 1);
-                        Task::none()
-                    } else {
-                        self.stage = Stage::Summary;
-                        self.steps = None;
-                        self.plan_steps()
-                    }
+            WMsg::Next => {
+                if self.stage == Stage::Run || self.stage == Stage::Summary || self.refused() {
+                    return Task::none();
                 }
-                _ => Task::none(),
-            },
+                self.notice = None;
+                self.show(self.at() + 1)
+            }
             WMsg::Back => {
                 self.notice = None;
-                self.stage = match self.stage {
-                    Stage::Page(i) => Stage::Page(i.saturating_sub(1)),
-                    Stage::Summary => Stage::Page(self.pages.len().saturating_sub(1)),
-                    Stage::Run => Stage::Run,
-                };
-                Task::none()
+                if self.stage == Stage::Run {
+                    return Task::none();
+                }
+                self.show(self.at().saturating_sub(1))
+            }
+            WMsg::Goto(k) => {
+                let here = self.at();
+                if self.replanning
+                    || self.stage == Stage::Run
+                    || k == here
+                    || k > self.reached
+                    || (k > here && self.refused())
+                {
+                    return Task::none();
+                }
+                self.notice = None;
+                self.show(k)
+            }
+            WMsg::Recheck if self.replanning => Task::none(),
+            WMsg::Recheck => {
+                self.notice = None;
+                self.replan(self.answer(COMPOSITOR).to_string())
             }
             WMsg::Planned(r) => {
                 self.steps = Some(r);
@@ -874,9 +960,10 @@ impl Wizard {
             .into()
     }
 
-    /// Mise en page à la taille de la fenêtre : large, les questions (ou les
-    /// étapes) à gauche et le terminal à droite ; étroite, une seule colonne,
-    /// le terminal sous les questions.
+    /// Mise en page à la taille de la fenêtre : large, les étapes à gauche et
+    /// l'étape en cours à droite, avec le terminal à côté de l'avancement ;
+    /// étroite, une seule colonne. La mise à jour n'a pas d'étapes à choisir :
+    /// son avancement à gauche, le terminal à droite.
     fn view_layout(&self, size: Size) -> Element<'_, WMsg> {
         let narrow = size.width < STACK_BELOW;
         let pad = if size.width < 760.0 {
@@ -886,18 +973,44 @@ impl Wizard {
         } else {
             28.0
         };
+        let cols = if narrow { 1 } else { 2 };
+        let run = self.stage == Stage::Run;
         let body: Element<'_, WMsg> = match self.stage {
-            Stage::Page(i) => self.view_page(i),
+            Stage::Page(i) => self.view_page(i, cols),
             Stage::Summary => self.view_summary(),
             Stage::Run => self.view_run(),
         };
         // Barre de défilement à côté du contenu, pas par-dessus les cartes.
         let scroll = scrollable(container(body).padding([4, 2]).width(Length::Fill)).spacing(6);
-        if !narrow {
+        if narrow {
+            // Le terminal lancé partage la hauteur avec l'avancement.
+            let scroll = scroll.height(if self.term.is_some() {
+                Length::FillPortion(3)
+            } else {
+                Length::Fill
+            });
+            let head = match &self.update {
+                Some(target) => self.view_update_header(target.as_deref(), true),
+                None => self.view_steps_row(),
+            };
+            let mut col = column![head, scroll];
+            if run {
+                col = col.push(self.view_terminal(true));
+            }
+            return col
+                .push(self.view_footer(true))
+                .spacing(if size.height < 600.0 { 10 } else { 14 })
+                .padding(pad)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into();
+        }
+        let scroll = scroll.height(Length::Fill);
+        if let Some(target) = &self.update {
             let left_w = (size.width * 0.5 - pad).clamp(LEFT_MIN, LEFT_MAX);
             let left = column![
-                self.view_header(false),
-                scroll.height(Length::Fill),
+                self.view_update_header(target.as_deref(), false),
+                scroll,
                 self.view_footer(false),
             ]
             .spacing(18)
@@ -907,24 +1020,225 @@ impl Wizard {
                 .padding(pad)
                 .into();
         }
-        // Une colonne : le terminal lancé partage la hauteur avec les
-        // questions ; avant, seule la commande s'affiche, à sa hauteur.
-        let scroll = scroll.height(if self.term.is_some() {
-            Length::FillPortion(3)
+        let main: Element<'_, WMsg> = if run {
+            let left_w = ((size.width - RAIL) * 0.36).clamp(280.0, 360.0);
+            row![container(scroll).width(left_w), self.view_terminal(false)]
+                .spacing(20)
+                .height(Length::Fill)
+                .into()
         } else {
-            Length::Fill
-        });
-        column![
-            self.view_header(true),
-            scroll,
-            self.view_terminal(true),
-            self.view_footer(true),
+            scroll.into()
+        };
+        row![
+            self.view_rail(size.height),
+            column![main, self.view_footer(false)]
+                .spacing(18)
+                .padding(pad)
+                .width(Length::Fill)
         ]
-        .spacing(if size.height < 600.0 { 10 } else { 14 })
-        .padding(pad)
-        .width(Length::Fill)
-        .height(Length::Fill)
         .into()
+    }
+
+    /// Noms des étapes : les pages, le récapitulatif, l'installation.
+    fn step_names(&self) -> Vec<&'static str> {
+        let mut names: Vec<&'static str> =
+            self.pages.iter().map(|(d, _)| PAGES[*d].label).collect();
+        names.push("Récapitulatif");
+        names.push("Installation");
+        names
+    }
+
+    fn step_done(&self, k: usize) -> bool {
+        k != self.at() && k < self.reached.max(self.at())
+    }
+
+    /// Une étape vue se rouvre, sauf une fois l'installation lancée.
+    fn step_open(&self, k: usize) -> bool {
+        self.stage != Stage::Run && k != self.at() && k <= self.reached
+    }
+
+    /// Trait éteint de la colonne : rond à venir, liaison.
+    fn faint(&self) -> Color {
+        design::mix(self.bg, self.fg, 0.34)
+    }
+
+    /// Rond d'une étape : son numéro, une coche une fois faite, une étoile pour
+    /// l'installation.
+    fn view_dot(&self, k: usize, last: bool) -> Element<'_, WMsg> {
+        let current = k == self.at();
+        let done = self.step_done(k);
+        let accent = self.accent;
+        let ink = if current {
+            design::on_accent(accent, self.fg, self.bg)
+        } else if done {
+            self.fg
+        } else {
+            self.dim()
+        };
+        let edge = if current || done {
+            accent
+        } else {
+            self.faint()
+        };
+        let mark = if done {
+            "✔".to_string()
+        } else if last {
+            "★".to_string()
+        } else {
+            (k + 1).to_string()
+        };
+        container(text(mark).size(15).font(self.title_font).color(ink))
+            .center(DOT)
+            .style(move |_| container::Style {
+                background: current.then(|| accent.into()),
+                border: Border::default().rounded(DOT / 2.0).width(2.0).color(edge),
+                ..Default::default()
+            })
+            .into()
+    }
+
+    /// Trait entre deux étapes, allumé jusqu'à la plus avancée.
+    fn view_link(
+        &self,
+        k: usize,
+        width: impl Into<Length>,
+        height: impl Into<Length>,
+    ) -> Element<'_, WMsg> {
+        let color = if k < self.reached.max(self.at()) {
+            self.accent
+        } else {
+            self.faint()
+        };
+        container(Space::new().width(width).height(height))
+            .style(move |_| container::Style {
+                background: Some(color.into()),
+                ..Default::default()
+            })
+            .into()
+    }
+
+    /// Bouton sans fond autour d'une étape ; le survol l'éclaire à peine.
+    fn step_button<'a>(&self, k: usize, content: Element<'a, WMsg>) -> button::Button<'a, WMsg> {
+        let fg = self.fg;
+        button(content)
+            .padding(0)
+            .on_press_maybe(self.step_open(k).then_some(WMsg::Goto(k)))
+            .style(move |_, status| button::Style {
+                background: matches!(status, button::Status::Hovered)
+                    .then(|| Color { a: 0.06, ..fg }.into()),
+                text_color: fg,
+                border: Border::default().rounded(DOT / 2.0),
+                ..Default::default()
+            })
+    }
+
+    fn view_rail(&self, height: f32) -> Element<'_, WMsg> {
+        let names = self.step_names();
+        let n = names.len();
+        let gap = ((height - 150.0 - n as f32 * DOT) / (n as f32 - 1.0)).clamp(4.0, 30.0);
+        let todo = self
+            .plan
+            .checks
+            .iter()
+            .filter(|c| c.state == CheckState::Todo)
+            .count();
+        let mut col = column![
+            text(crate::tr!("Installation de Kinesis"))
+                .size(18)
+                .font(self.title_font)
+        ];
+        if let Some(b) = self.view_badge() {
+            col = col.push(Space::new().height(8)).push(b);
+        }
+        col = col.push(Space::new().height(22));
+        for (k, name) in names.into_iter().enumerate() {
+            let current = k == self.at();
+            let mut label = column![
+                text(name)
+                    .size(15)
+                    .font(if current { self.title_font } else { self.font })
+                    .color(if current || self.step_done(k) {
+                        self.fg
+                    } else {
+                        self.dim()
+                    })
+            ];
+            if k == 0 && todo > 0 && self.stage != Stage::Run && self.answer("deps") == "1" {
+                label = label.push(
+                    text(crate::tr!("{n} à installer", n = todo))
+                        .size(12)
+                        .font(self.font)
+                        .color(self.dim()),
+                );
+            }
+            let line = row![self.view_dot(k, k + 1 == n), label]
+                .spacing(14)
+                .align_y(Alignment::Center);
+            col = col.push(self.step_button(k, line.into()).width(Length::Fill));
+            if k + 1 < n {
+                col = col.push(row![
+                    Space::new().width((DOT - 2.0) / 2.0),
+                    self.view_link(k, 2.0, gap)
+                ]);
+            }
+        }
+        let back = design::mix(self.bg, self.fg, 0.07);
+        container(col)
+            .width(RAIL)
+            .height(Length::Fill)
+            .padding([28, 22])
+            .style(move |_| container::Style {
+                background: Some(back.into()),
+                ..Default::default()
+            })
+            .into()
+    }
+
+    /// Fenêtre étroite : les ronds en ligne, le nom de l'étape dessous.
+    fn view_steps_row(&self) -> Element<'_, WMsg> {
+        let names = self.step_names();
+        let (n, at) = (names.len(), self.at());
+        let mut dots = row![].align_y(Alignment::Center);
+        for k in 0..n {
+            dots = dots.push(self.step_button(k, self.view_dot(k, k + 1 == n)));
+            if k + 1 < n {
+                dots = dots.push(self.view_link(k, Length::Fill, 2.0));
+            }
+        }
+        let name = text(crate::tr!(
+            "Étape {n} sur {t} : {s}",
+            n = at + 1,
+            t = n,
+            s = crate::i18n::tr(names[at])
+        ))
+        .size(14)
+        .font(self.font);
+        let mut col = column![dots, name].spacing(8);
+        if let Some(b) = self.view_badge() {
+            col = col.push(b);
+        }
+        col.into()
+    }
+
+    /// En simulation, dit que rien n'est installé.
+    fn view_badge(&self) -> Option<Element<'_, WMsg>> {
+        self.dry_run.then(|| {
+            container(
+                text(crate::tr!("Simulation : rien ne sera installé"))
+                    .size(12)
+                    .font(self.font)
+                    .color(crate::ui::tone::warning()),
+            )
+            .padding([4, 10])
+            .style(move |_| container::Style {
+                border: Border::default()
+                    .rounded(design::SMALL_RADIUS)
+                    .width(1.0)
+                    .color(crate::ui::tone::warning()),
+                ..Default::default()
+            })
+            .into()
+        })
     }
 
     /// Le terminal d'install.sh une fois lancé ; avant, la commande que les
@@ -1059,70 +1373,6 @@ impl Wizard {
         }
     }
 
-    fn view_header(&self, narrow: bool) -> Element<'_, WMsg> {
-        if let Some(target) = &self.update {
-            return self.view_update_header(target.as_deref(), narrow);
-        }
-        let mut names: Vec<&'static str> =
-            self.pages.iter().map(|(d, _)| PAGES[*d].label).collect();
-        names.push("Récapitulatif");
-        names.push("Avancement");
-        let at = match self.stage {
-            Stage::Page(i) => i,
-            Stage::Summary => self.pages.len(),
-            Stage::Run => self.pages.len() + 1,
-        };
-        let (accent, dim, line, fg) = (self.accent, self.dim(), self.line(), self.fg);
-        let on_accent = design::on_accent(accent, fg, self.bg);
-        let mut chips = row![].spacing(6).align_y(Alignment::Center);
-        for (k, n) in names.into_iter().enumerate() {
-            let current = k == at;
-            chips = chips.push(
-                container(text(n).size(12).font(self.font).color(if current {
-                    on_accent
-                } else if k < at {
-                    fg
-                } else {
-                    dim
-                }))
-                .padding([4, 10])
-                .style(move |_| container::Style {
-                    background: current.then(|| accent.into()),
-                    border: Border::default()
-                        .rounded(design::SMALL_RADIUS)
-                        .width(if current { 0.0 } else { 1.0 })
-                        .color(line),
-                    ..Default::default()
-                }),
-            );
-        }
-        let badge = self.dry_run.then(|| {
-            container(
-                text(crate::tr!("Simulation : rien ne sera installé"))
-                    .size(12)
-                    .font(self.font)
-                    .color(crate::ui::tone::warning()),
-            )
-            .padding([4, 10])
-            .style(move |_| container::Style {
-                border: Border::default()
-                    .rounded(design::SMALL_RADIUS)
-                    .width(1.0)
-                    .color(crate::ui::tone::warning()),
-                ..Default::default()
-            })
-            .into()
-        });
-        let title = self.title_line(
-            crate::tr!("Installation de Kinesis").to_string(),
-            badge,
-            narrow,
-        );
-        column![title, chips.wrap()]
-            .spacing(if narrow { 8 } else { 12 })
-            .into()
-    }
-
     /// En-tête de la fenêtre de mise à jour : son titre, la version visée.
     fn view_update_header(&self, target: Option<&str>, narrow: bool) -> Element<'_, WMsg> {
         let badge = self.dry_run.then(|| {
@@ -1168,6 +1418,10 @@ impl Wizard {
             Stage::Page(i) => {
                 r = r.push(self.button(crate::tr!("Annuler"), Some(WMsg::Close), false));
                 r = r.push(self.notice_text(notice));
+                if self.pages[i].0 == 0 {
+                    let again = (!self.replanning).then_some(WMsg::Recheck);
+                    r = r.push(self.button(crate::tr!("Vérifier à nouveau"), again, false));
+                }
                 if i > 0 {
                     r = r.push(self.button(crate::tr!("Retour"), Some(WMsg::Back), false));
                 }
@@ -1249,23 +1503,99 @@ impl Wizard {
             .into()
     }
 
-    fn view_page(&self, i: usize) -> Element<'_, WMsg> {
+    fn view_page(&self, i: usize, cols: usize) -> Element<'_, WMsg> {
         let (def, ids) = &self.pages[i];
+        let first = *def == 0;
         let def = &PAGES[*def];
         let mut col = column![
-            text(def.label).size(20).font(self.title_font),
-            text(def.summary).size(14).font(self.font).color(self.dim()),
+            column![
+                text(def.label).size(24).font(self.title_font),
+                text(def.summary).size(14).font(self.font).color(self.dim()),
+            ]
+            .spacing(6)
         ]
-        .spacing(10);
-        for id in ids {
-            if let Some(c) = self.plan.choice(id) {
-                col = col.push(Space::new().height(6)).push(self.view_choice(c));
+        .spacing(18);
+        if first && !self.plan.checks.is_empty() {
+            col = col.push(self.view_checks(cols));
+        }
+        // Les cartes courtes côte à côte ; une liste d'options prend la largeur.
+        let mut short = Vec::new();
+        for c in ids.iter().filter_map(|id| self.plan.choice(id)) {
+            if c.state == State::Offered && c.kind != Kind::Bool {
+                if !short.is_empty() {
+                    col = col.push(grid(std::mem::take(&mut short), cols));
+                }
+                col = col.push(self.view_choice(c, cols));
+            } else {
+                short.push(self.view_choice(c, cols));
             }
+        }
+        if !short.is_empty() {
+            col = col.push(grid(short, cols));
         }
         col.into()
     }
 
-    fn view_choice<'a>(&'a self, c: &'a Choice) -> Element<'a, WMsg> {
+    /// Ce que le plan dit de ce poste : ses contrôles, et ce qui manque.
+    fn view_checks(&self, cols: usize) -> Element<'_, WMsg> {
+        let dim = self.dim();
+        let line = |mark: &'static str, color: Color, c: &ip::Check| {
+            row![
+                text(mark).size(13).font(self.font).color(color).width(18),
+                text(c.label.clone())
+                    .size(14)
+                    .font(self.font)
+                    .width(Length::Fill),
+                text(c.detail.clone()).size(13).font(self.font).color(dim),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center)
+        };
+        let title = |t: &'static str| text(t).size(15).font(self.title_font);
+        let mut here = column![title(crate::tr!("Ce poste"))].spacing(8);
+        let mut missing = column![title(crate::tr!("À installer"))].spacing(8);
+        let (mut todo, mut bad) = (0, 0);
+        for c in &self.plan.checks {
+            match c.state {
+                CheckState::Ok => here = here.push(line("✔", crate::ui::tone::success(), c)),
+                CheckState::Bad => {
+                    bad += 1;
+                    here = here.push(line("✖", crate::ui::tone::danger(), c));
+                }
+                CheckState::Todo => {
+                    todo += 1;
+                    missing = missing.push(line("●", self.accent, c));
+                }
+            }
+        }
+        if bad > 0 {
+            here = here.push(
+                text(crate::tr!(
+                    "L'installation s'arrêterait sur ce point, avant toute modification."
+                ))
+                .size(12)
+                .font(self.font)
+                .color(crate::ui::tone::warning()),
+            );
+        }
+        let note = if todo == 0 {
+            crate::tr!("Rien : tout ce qu'il faut est déjà là.")
+        } else if self.answer("deps") == "1" {
+            crate::tr!("Installés au début de l'installation, avec votre mot de passe.")
+        } else {
+            crate::tr!("Laissés de côté : la compilation peut s'arrêter sans eux.")
+        };
+        missing = missing.push(text(note).size(12).font(self.font).color(dim));
+        grid(
+            vec![
+                self.card(here.into(), false),
+                self.card(missing.into(), false),
+            ],
+            cols,
+        )
+    }
+
+    fn view_choice<'a>(&'a self, c: &'a Choice, cols: usize) -> Element<'a, WMsg> {
         let v = self.answer(&c.id).to_string();
         let dim = self.dim();
         let head = |c: &'a Choice| {
@@ -1312,7 +1642,7 @@ impl Wizard {
                 )
             }
             (State::Offered, Kind::Enum) => {
-                let mut col = column![head(c)].spacing(8);
+                let mut options = Vec::new();
                 for o in &c.options {
                     let selected = o.value == v;
                     let offered = o.state == State::Offered;
@@ -1340,7 +1670,7 @@ impl Wizard {
                     .align_y(Alignment::Center);
                     let (accent, line, back) = (self.accent, self.line(), self.card_bg());
                     let fg = self.fg;
-                    col = col.push(
+                    options.push(
                         button(body)
                             .width(Length::Fill)
                             .padding([10, 14])
@@ -1367,10 +1697,11 @@ impl Wizard {
                                         .color(if selected { accent } else { line }),
                                     ..Default::default()
                                 }
-                            }),
+                            })
+                            .into(),
                     );
                 }
-                col.into()
+                column![head(c), grid(options, cols)].spacing(8).into()
             }
             (State::Offered, Kind::Text) => {
                 let list: Vec<Suggestion> = c
@@ -1489,7 +1820,7 @@ impl Wizard {
         };
         column![
             text(crate::tr!("Récapitulatif"))
-                .size(20)
+                .size(24)
                 .font(self.title_font),
             self.card(rows.into(), false),
             steps,
@@ -1680,6 +2011,23 @@ impl Wizard {
     }
 }
 
+/// Cartes sur `cols` colonnes de même largeur.
+fn grid<'a>(items: Vec<Element<'a, WMsg>>, cols: usize) -> Element<'a, WMsg> {
+    let mut col = column![].spacing(10);
+    let mut items = items.into_iter().peekable();
+    while items.peek().is_some() {
+        let mut line = row![].spacing(10);
+        for _ in 0..cols.max(1) {
+            line = line.push(match items.next() {
+                Some(e) => container(e).width(Length::Fill),
+                None => container(Space::new()).width(Length::Fill),
+            });
+        }
+        col = col.push(line);
+    }
+    col.into()
+}
+
 /// Sortie d'install.sh, lue dans un fil à part et regroupée sur quelques
 /// millisecondes (un écran redessiné au plus ~60 fois par seconde).
 fn pty_output() -> impl iced::futures::Stream<Item = WMsg> {
@@ -1759,16 +2107,23 @@ fn sample_plan() -> Plan {
         "option\tlang\ten\toffered\tEnglish\t",
         "choice\tkeyboard\ttext\toffered\tfr\t--keyboard\tClavier de la session (et de l'écran de connexion)\tdisposition[:variante] xkb, ex. pt, de:nodeadkeys",
         "option\tkeyboard\tfr\toffered\tFrançais (AZERTY)\t",
-        "choice\thyprfiles\tbool\toffered\t1\t--hyprfiles|--no-hyprfiles\tHyprFiles, le gestionnaire de fichiers\tpaquet hyprfiles",
-        "choice\thyprterm\tbool\toffered\t1\t--hyprterm|--no-hyprterm\tHyprTerm, le terminal\tpaquet hyprterm",
-        "choice\thyprperf\tbool\toffered\t1\t--hyprperf|--no-hyprperf\tHyprPerf, le moniteur système\tpaquet hyprperf",
-        "choice\thyprstore\tbool\toffered\t1\t--hyprstore|--no-hyprstore\tHyprStore, le centre logiciel\tpaquet hyprstore",
-        "choice\thyprnote\tbool\toffered\t1\t--hyprnote|--no-hyprnote\tHyprNote, le bloc-notes\tpaquet hyprnote",
-        "choice\thyprcalc\tbool\toffered\t1\t--hyprcalc|--no-hyprcalc\tHyprCalc, la calculatrice\tpaquet hyprcalc",
-        "choice\thyprdisk\tbool\toffered\t1\t--hyprdisk|--no-hyprdisk\tHyprDisk, l'analyseur de disques\tpaquet hyprdisk",
+        "choice\thyprfiles\tbool\toffered\t1\t--hyprfiles|--no-hyprfiles\tKFiles, le gestionnaire de fichiers\tpaquet hyprfiles",
+        "choice\thyprterm\tbool\toffered\t1\t--hyprterm|--no-hyprterm\tKTerm, le terminal\tpaquet hyprterm",
+        "choice\thyprperf\tbool\toffered\t1\t--hyprperf|--no-hyprperf\tKPerf, le moniteur système\tpaquet hyprperf",
+        "choice\thyprstore\tbool\toffered\t1\t--hyprstore|--no-hyprstore\tKStore, le centre logiciel\tpaquet hyprstore",
+        "choice\thyprnote\tbool\toffered\t1\t--hyprnote|--no-hyprnote\tKNotes, le bloc-notes\tpaquet hyprnote",
+        "choice\thyprcalc\tbool\toffered\t1\t--hyprcalc|--no-hyprcalc\tKCalc, la calculatrice\tpaquet hyprcalc",
+        "choice\thyprdisk\tbool\toffered\t1\t--hyprdisk|--no-hyprdisk\tKDisk, l'analyseur de disques\tpaquet hyprdisk",
         "choice\tlyra\tbool\tkept\t1\t--lyra|--no-lyra\tLYRA, l'assistante IA\tdéjà installée",
         "choice\tmymfa\tbool\toffered\t0\t--mymfa|--no-mymfa\tmyMFA, le trousseau (mots de passe, codes 2FA)\tdépôt public GitHub",
         "choice\tfingerprint\tbool\tunavailable\t0\t--fingerprint|--no-fingerprint\tDéverrouiller au doigt\taucun lecteur détecté",
+        "check\tarch\tok\tArchitecture\tx86_64",
+        "check\tsession\tok\tSession utilisateur\twayland",
+        "check\tpm\tok\tGestionnaire de paquets\tpacman",
+        "check\trust\tok\tRust\t1.99.1 (≥ 1.99)",
+        "check\tdisk\tok\tEspace libre\t557 Gio (4 requis)",
+        "check\tprereq\ttodo\tbase-devel\t",
+        "check\tprereq\ttodo\twayland\t",
         "step\tpreflight\t🔎\tContrôles préalables",
         "step\trelease\t🏷\tRelease",
         "step\tbinary\t📥\tBinaire",
@@ -2028,12 +2383,11 @@ mod tests {
         for c in &p.choices {
             assert_eq!(all.iter().filter(|id| ***id == c.id).count(), 1, "{}", c.id);
         }
-        // Les dépendances dès la première page, avec le compositeur dont elles
-        // dépendent.
-        assert_eq!(pg[0].1, ["compositor", "deps", "optional_deps"]);
-        assert_eq!(pg[1].1, ["mode"]);
+        // Les prérequis dès la première page.
+        assert_eq!(pg[0].1, ["deps", "optional_deps"]);
+        assert_eq!(pg[1].1, ["compositor", "mode"]);
         assert_eq!(pg.last().unwrap().1, ["futur"]);
-        // Sans choix des réglages ni futur : la page « Installation » disparaît.
+        // Sans choix des réglages ni futur : la page « Démarrage et raccourcis » disparaît.
         let p = plan();
         let pg = pages(&p);
         assert_eq!(pg.len(), 5);
@@ -2117,6 +2471,56 @@ mod tests {
         assert_eq!(w.answer("compositor"), "hyprland");
         assert_eq!(w.notice.as_deref(), Some("panne"));
         assert!(!w.replanning);
+    }
+
+    /// Étapes à gauche (MLG-833) : on rouvre celles déjà vues, pas les autres.
+    #[test]
+    fn etapes_rouvertes_d_un_clic() {
+        let mut w = preview_state(false);
+        let _ = w.update(WMsg::Goto(3));
+        assert_eq!(w.stage, Stage::Page(0), "pas encore vue");
+        for _ in 0..3 {
+            let _ = w.update(WMsg::Next);
+        }
+        let _ = w.update(WMsg::Goto(1));
+        assert_eq!(w.stage, Stage::Page(1));
+        assert!(w.step_done(0) && w.step_done(2) && !w.step_done(1) && !w.step_done(3));
+        assert!(w.step_open(3) && !w.step_open(4));
+        let _ = w.update(WMsg::Goto(3));
+        assert_eq!(w.stage, Stage::Page(3));
+        // Une réponse refusée retient la page vers l'avant, pas vers l'arrière.
+        let _ = w.update(WMsg::Goto(2));
+        let _ = w.update(WMsg::Set("keyboard".into(), String::new()));
+        let _ = w.update(WMsg::Goto(3));
+        assert_eq!(w.stage, Stage::Page(2));
+        assert!(w.notice.is_some());
+        let _ = w.update(WMsg::Goto(0));
+        assert_eq!(w.stage, Stage::Page(0));
+        // Installation lancée : plus de retour.
+        let mut w = preview_state(true);
+        let _ = w.update(WMsg::Goto(0));
+        let _ = w.update(WMsg::Back);
+        assert_eq!(w.stage, Stage::Run);
+        assert!((0..w.step_names().len()).all(|k| !w.step_open(k)));
+    }
+
+    /// « Vérifier à nouveau » relit le plan ; un autre compositeur qui change
+    /// les prérequis le dit.
+    #[test]
+    fn prerequis_relus() {
+        let mut w = preview_state(false);
+        let _ = w.update(WMsg::Recheck);
+        assert!(w.replanning);
+        let mut p = plan();
+        p.checks.retain(|c| c.state != CheckState::Todo);
+        let _ = w.update(WMsg::Replanned("kinesis".into(), Ok(p)));
+        assert!(!w.replanning);
+        assert!(w.plan.checks.iter().all(|c| c.state == CheckState::Ok));
+        assert_eq!(w.notice, None, "la page le montre déjà");
+        let _ = w.update(WMsg::Next);
+        let _ = w.update(WMsg::Set("compositor".into(), "hyprland".into()));
+        let _ = w.update(WMsg::Replanned("hyprland".into(), Ok(plan())));
+        assert!(w.notice.is_some());
     }
 
     #[test]
