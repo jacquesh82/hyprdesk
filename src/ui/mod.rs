@@ -2090,18 +2090,20 @@ impl App {
         }
         // Aperçu et tests : lancés depuis une session Hyprland, ils y
         // chargeraient le plugin, que le démon n'attend pas et laisserait.
-        // Sans greffon, rien à compiler ni à charger.
-        if self.preview || !crate::compositeur::actuel().greffons() {
+        if self.preview {
             return Task::none();
         }
         let bars = crate::window_profile::prefs(&self.cfg).bars;
         // Recompilé dès que Hyprland est mis à jour, sauf chemin réglé ; rien
         // tant que le plein bureau n'a pas servi (le style par défaut a des
         // barres, même pour qui reste en mosaïque).
+        // Sans greffon, rien à compiler.
         crate::hyprbars_build::watch(
-            bars && (self.hyprbars_on
-                || self.cfg.general.hyprbars
-                || self.cfg.general.window_profile.full_desktop())
+            crate::compositeur::actuel().greffons()
+                && bars
+                && (self.hyprbars_on
+                    || self.cfg.general.hyprbars
+                    || self.cfg.general.window_profile.full_desktop())
                 && self.cfg.general.hyprbars_path.trim().is_empty(),
         );
         // Plugin global : chargé dès qu'un écran est en plein bureau.
@@ -2136,12 +2138,7 @@ impl App {
         };
         let done = crate::hyprbars::ORDER.run(move || {
             if want {
-                let path = crate::hyprbars::find_or_build(&custom)?;
-                if reload {
-                    crate::hyprbars::unload(&custom, blur_optimizations)?;
-                }
-                crate::hyprbars::load(&path)?;
-                let r = crate::hyprbars::add_buttons(look, fg, bg);
+                let r = crate::hyprbars::show(&custom, reload, blur_optimizations, look, fg, bg);
                 crate::hyprbars::set_tags(&tag, &[], true);
                 r
             } else {

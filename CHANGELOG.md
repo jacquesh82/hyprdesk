@@ -10,6 +10,12 @@ and this project adheres to
 
 ### Fixed
 
+- **Title bars in the Windows 11 and macOS styles on Kinesis** — the desktop
+  only knew the Hyprbars plugin, which Kinesis does not load, so windows had no
+  title bar and Settings hid the choice. Kinesis now draws them in the chosen
+  style: signs on the right for Windows 11, lights on the left for macOS. It
+  needs a Kinesis with title bar button styles, which also resizes windows by
+  their edges.
 - **Installing Kinesis from source no longer closes `/usr`** — extracting the
   archive as root set `/usr` and its folders to mode 700 for a moment. If the
   install stopped right then, no program could start for ordinary users, `sudo`

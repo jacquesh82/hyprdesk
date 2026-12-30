@@ -7690,6 +7690,8 @@
 "la dernière utilisée prend le clavier" = "the last one used takes the keyboard"
 "Régler le focus dans Bureau" = "Set the focus in Desktop"
 "Barres de titre (plugin Hyprbars)" = "Title bars (Hyprbars plugin)"
+"Barres de titre" = "Title bars"
+"Barres de titre en plein bureau" = "Title bars in full desktop"
 "Hyprbars n'est pas encore compilé : hyprdesk le fait au premier plein bureau (il faut git, make, g++ et les en-têtes de Hyprland). Le reste du style s'applique sans lui." = "Hyprbars is not built yet: hyprdesk builds it at the first full desktop (needs git, make, g++ and Hyprland's headers). The rest of the style applies without it."
 "Bords : redimensionner, aimanter, ancrer à la souris" = "Edges: resize, snap together, snap with the mouse"
 "Posé en entrant en plein bureau, rendu en sortant. Le focus et les bords sont des options globales de Hyprland : tant qu'un écran est en plein bureau, ils valent aussi pour un écran voisin en mosaïque." = "Applied when entering full desktop, given back when leaving. Focus and edges are global Hyprland options: while one screen is in full desktop, they also apply to a tiled screen next to it."
