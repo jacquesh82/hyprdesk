@@ -37,6 +37,11 @@ pub struct Preferences {
     /// tout le document illisible. Absent avec un hyprdesk plus ancien.
     #[serde(default)]
     pub window_profile: Option<String>,
+    /// « Mouvement réduit » choisi par l'utilisateur. Un pack peut aussi le
+    /// demander : [`crate::motion::reduced`] réunit les deux. Absent avec un
+    /// hyprdesk plus ancien.
+    #[serde(default)]
+    pub reduced_motion: bool,
 }
 
 fn yes() -> bool {

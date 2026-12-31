@@ -337,6 +337,7 @@ mod tests {
                 icons_stamp: 0,
                 smartui_pack: false,
                 window_profile: None,
+                reduced_motion: false,
             }),
             generation: 7,
             ..Desktop::default()

@@ -23,8 +23,10 @@
 //! les clients comparent la révision avant de redessiner.
 
 pub mod desktop;
+pub mod motion;
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -100,6 +102,16 @@ pub struct Fonts {
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 pub struct Design {
     pub typography: Option<Typography>,
+    #[serde(default)]
+    pub motion: Option<Motion>,
+}
+
+/// Mouvement du pack ; le choix de l'utilisateur s'y ajoute (voir
+/// [`motion`]).
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct Motion {
+    #[serde(default)]
+    pub reduced: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
@@ -274,62 +286,78 @@ impl ThemeClient {
             .filter(|d| !d.as_os_str().is_empty())
             .map(Path::to_path_buf)
             .unwrap_or_else(|| PathBuf::from("."));
-        std::fs::create_dir_all(&dir)
-            .map_err(|e| Error::Watch(format!("{} ({e})", dir.display())))?;
-        let name = self.path.file_name().map(|n| n.to_os_string());
-        let (tx, rx) = mpsc::channel();
-        let mut watcher = notify::recommended_watcher(
-            move |event: std::result::Result<notify::Event, notify::Error>| {
-                // Seuls les événements qui touchent la palette réveillent le
-                // fil de lecture ; c'est lui qui déduplique par révision.
-                let Ok(event) = event else { return };
-                if matches!(event.kind, notify::EventKind::Access(_)) {
-                    return;
-                }
-                if event
-                    .paths
-                    .iter()
-                    .any(|p| p.file_name().map(|n| n.to_os_string()) == name)
-                {
-                    let _ = tx.send(());
-                }
-            },
-        )
-        .map_err(|e| Error::Watch(e.to_string()))?;
-        watcher
-            .watch(&dir, notify::RecursiveMode::NonRecursive)
-            .map_err(|e| Error::Watch(e.to_string()))?;
+        let name = self
+            .path
+            .file_name()
+            .map(|n| n.to_os_string())
+            .unwrap_or_default();
         let path = self.path.clone();
         let mut last = self.palette().ok();
-        let handle = std::thread::Builder::new()
-            .name("hyprdesk-theme-client".to_string())
-            .spawn(move || {
-                // Bloquant : aucun réveil tant que rien ne change ; la perte
-                // du watcher ferme le canal et termine le fil.
-                while rx.recv().is_ok() {
-                    // Antirebond : le fichier est souvent touché plusieurs
-                    // fois de suite (écriture temporaire, renommage).
-                    loop {
-                        match rx.recv_timeout(Duration::from_millis(100)) {
-                            Ok(()) => continue,
-                            Err(mpsc::RecvTimeoutError::Timeout) => break,
-                            Err(mpsc::RecvTimeoutError::Disconnected) => return,
-                        }
-                    }
-                    if let Ok(palette) = read_palette(&path)
-                        && last.as_ref() != Some(&palette)
-                    {
-                        callback(&palette);
-                        last = Some(palette);
-                    }
-                }
-            })
-            .map_err(|e| Error::Watch(e.to_string()))?;
-        Ok(Watcher {
-            handle: Some(handle),
-            watcher: Some(watcher),
+        follow(&dir, vec![name], move || {
+            if let Ok(palette) = read_palette(&path)
+                && last.as_ref() != Some(&palette)
+            {
+                callback(&palette);
+                last = Some(palette);
+            }
         })
     }
+}
+
+/// Suit des fichiers de `dir` (créé au besoin) : `changed` est appelé sur un
+/// fil à part, une fois par rafale d'écritures.
+fn follow(
+    dir: &Path,
+    names: Vec<OsString>,
+    mut changed: impl FnMut() + Send + 'static,
+) -> Result<Watcher> {
+    std::fs::create_dir_all(dir).map_err(|e| Error::Watch(format!("{} ({e})", dir.display())))?;
+    let (tx, rx) = mpsc::channel();
+    let mut watcher = notify::recommended_watcher(
+        move |event: std::result::Result<notify::Event, notify::Error>| {
+            // Seuls les événements qui touchent ces fichiers réveillent le
+            // fil de lecture ; c'est lui qui écarte ce qui n'a pas changé.
+            let Ok(event) = event else { return };
+            if matches!(event.kind, notify::EventKind::Access(_)) {
+                return;
+            }
+            if event
+                .paths
+                .iter()
+                .filter_map(|p| p.file_name())
+                .any(|n| names.iter().any(|name| name == n))
+            {
+                let _ = tx.send(());
+            }
+        },
+    )
+    .map_err(|e| Error::Watch(e.to_string()))?;
+    watcher
+        .watch(dir, notify::RecursiveMode::NonRecursive)
+        .map_err(|e| Error::Watch(e.to_string()))?;
+    let handle = std::thread::Builder::new()
+        .name("hyprdesk-theme-client".to_string())
+        .spawn(move || {
+            // Bloquant : aucun réveil tant que rien ne change ; la perte
+            // du watcher ferme le canal et termine le fil.
+            while rx.recv().is_ok() {
+                // Antirebond : le fichier est souvent touché plusieurs
+                // fois de suite (écriture temporaire, renommage).
+                loop {
+                    match rx.recv_timeout(Duration::from_millis(100)) {
+                        Ok(()) => continue,
+                        Err(mpsc::RecvTimeoutError::Timeout) => break,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                    }
+                }
+                changed();
+            }
+        })
+        .map_err(|e| Error::Watch(e.to_string()))?;
+    Ok(Watcher {
+        handle: Some(handle),
+        watcher: Some(watcher),
+    })
 }
 
 fn read_palette(path: &Path) -> Result<Palette> {
