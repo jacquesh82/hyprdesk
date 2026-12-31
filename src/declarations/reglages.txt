@@ -136,6 +136,9 @@ gestures.workspace_swipe_use_r gestures.all_numbers logique
 gestures.scrolling.move_snap_to_grid gestures.snap_to_columns logique
 input.touchpad.flip_x touchpad.flip_x logique
 input.touchpad.flip_y touchpad.flip_y logique
+input.touchdevice.enabled touchscreen.enabled logique
+input.touchdevice.output touchscreen.output tel
+input.touchdevice.transform touchscreen.transform tel
 xwayland.force_zero_scaling xwayland.raw_pixels logique
 misc.vrr display.vrr tel
 misc.focus_on_activate windows.focus_on_request logique

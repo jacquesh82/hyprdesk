@@ -32,6 +32,11 @@ pub struct Video {
     pub error: Option<String>,
     /// Rectangle global où la fenêtre a été posée en dernier.
     pub placed: Option<(i32, i32, i32, i32)>,
+    /// En coulisses : aucune zone ne la montre (`panorama::coulisses`).
+    pub hidden: bool,
+    /// Un trajet est en route (adoption, pose, coulisses) : le suivant attend
+    /// sa fin, pour ne pas le doubler.
+    pub moving: bool,
     /// Fenêtre active avant le lancement (le clavier lui est rendu).
     pub focus_back: Option<String>,
     pub borrowed: Option<crate::panorama::capture::Borrowed>,
@@ -354,6 +359,10 @@ impl App {
     /// fenêtre ramenée dans la zone d'accueil du côte à côte).
     pub(super) fn panorama_surface_holes(&self, s: &Surf, geo: &Geo) -> Vec<Rect> {
         let mut holes = Vec::new();
+        // Un panneau couvre la surface : ses fenêtres sont en coulisses.
+        if self.panorama_covered(&s.key) {
+            return holes;
+        }
         if self.panorama_video_host() == Some(s.id)
             && self
                 .panorama
@@ -443,6 +452,25 @@ impl App {
             Some(src) => src.framed(zone),
             None => zone,
         })
+    }
+
+    /// Un panneau est ouvert par-dessus toute la surface (gestionnaire des
+    /// tâches, notifications, réglages d'un module). Les fenêtres étant
+    /// au-dessus du Panorama, celles qu'il tient le cacheraient.
+    pub(super) fn panorama_covered(&self, key: &str) -> bool {
+        let p = &self.panorama;
+        p.tasks.as_ref().is_some_and(|t| t.key == key)
+            || p.notifs.as_deref() == Some(key)
+            || p.module_sheet.as_ref().is_some_and(|(k, _)| k == key)
+    }
+
+    /// `pip_target`, si rien ne couvre la surface qui montre la vidéo.
+    fn pip_shown(&self) -> Option<(i32, i32, i32, i32)> {
+        let host = self.panorama_video_host()?;
+        let covered = self
+            .panorama_surf(host)
+            .is_some_and(|s| self.panorama_covered(&s.key));
+        (!covered).then(|| self.pip_target()).flatten()
     }
 
     /// Zone Vidéo du premier écran Panorama qui en montre une (sinon celle
@@ -583,7 +611,7 @@ impl App {
         }
         let target = self.pip_target();
         // Fenêtre empruntée rendue seulement quand plus aucun Panorama ne
-        // s'affiche : une page sans lecteur la garde sous la surface (le son
+        // s'affiche : une page sans lecteur la garde en coulisses (le son
         // continue, la pastille « en cours » le dit) et le retour à la page
         // du lecteur la remontre.
         if target.is_none()
@@ -597,19 +625,45 @@ impl App {
             tasks.push(self.panorama_close_video());
         }
         tasks.push(self.panorama_side_sync(surfs.is_empty()));
-        if let Some(v) = self.panorama.video.as_mut()
-            && let (Some(addr), Some(rect)) = (v.address.clone(), target)
+        let shown = self.pip_shown();
+        let Some(v) = self.panorama.video.as_mut().filter(|v| !v.moving) else {
+            return Task::batch(tasks);
+        };
+        let Some(addr) = v.address.clone() else {
+            return Task::batch(tasks);
+        };
+        if let Some(rect) = shown
             && v.placed != Some(rect)
         {
             v.placed = Some(rect);
+            v.hidden = false;
+            v.moving = true;
             let borrowed = v.borrowed.clone();
             tasks.push(Task::perform(
                 async move {
                     tokio::task::spawn_blocking(move || match borrowed {
                         Some(b) => b.place(rect),
-                        None => {
-                            video::anchor(&addr, rect).and_then(|_| crate::hypr::place(&addr, rect))
-                        }
+                        None => crate::panorama::coulisses::show(&addr, rect)
+                            .and_then(|()| video::anchor(&addr, rect))
+                            .and_then(|()| crate::hypr::place(&addr, rect)),
+                    })
+                    .await
+                    .unwrap_or_else(|e| Err(e.to_string()))
+                },
+                |r| wrap(PMsg::VideoPlaced(r)),
+            ));
+        } else if shown.is_none() && !v.hidden && !surfs.is_empty() {
+            // Le Panorama est sous les fenêtres : sans zone, elle resterait
+            // devant la page affichée.
+            v.placed = None;
+            v.hidden = true;
+            v.moving = true;
+            let borrowed = v.borrowed.clone();
+            tasks.push(Task::perform(
+                async move {
+                    tokio::task::spawn_blocking(move || match borrowed {
+                        Some(b) => b.hide(),
+                        None => crate::panorama::coulisses::hide(&addr),
                     })
                     .await
                     .unwrap_or_else(|e| Err(e.to_string()))
@@ -635,8 +689,8 @@ impl App {
             PMsg::Profile(id) => {
                 self.panorama.last_press = Some(std::time::Instant::now());
                 // Changer de profil ne ferme pas la lecture : la vidéo reste
-                // dans le Panorama (lecteur du profil Musique, ou cachée sous
-                // un profil sans lecteur, pastille « en cours »). Seuls
+                // dans le Panorama (lecteur du profil Musique, ou en coulisses
+                // sous un profil sans lecteur, pastille « en cours »). Seuls
                 // « Fermer » ou une autre source l'arrêtent.
                 self.panorama.cinema = None;
                 self.panorama.cinema_busy = false;
@@ -726,9 +780,10 @@ impl App {
                 let back = v.focus_back.clone();
                 // Posée là où la zone l'attend (ou sur place si la zone n'est
                 // pas visible), puis le clavier rendu à la fenêtre d'avant.
-                let rect = self.pip_target();
+                let rect = self.pip_shown();
                 if let Some(v) = self.panorama.video.as_mut() {
                     v.placed = rect;
+                    v.moving = true;
                 }
                 Task::batch([Task::perform(
                     async move {
@@ -771,6 +826,8 @@ impl App {
                                 known: Vec::new(),
                                 error: None,
                                 placed: None,
+                                hidden: false,
+                                moving: false,
                                 focus_back: None,
                             });
                         }
@@ -1020,18 +1077,19 @@ impl App {
                     tracing::warn!("Panorama : capture : {e}");
                     return self.panorama_close_video();
                 }
-                if let Some(b) = self
-                    .panorama
-                    .video
-                    .as_mut()
-                    .and_then(|v| v.borrowed.as_mut())
-                {
-                    b.confirm_transfer();
+                if let Some(v) = self.panorama.video.as_mut() {
+                    v.moving = false;
+                    if let Some(b) = v.borrowed.as_mut() {
+                        b.confirm_transfer();
+                    }
                 }
                 Task::none()
             }
             PMsg::VideoFound(None) => Task::none(),
             PMsg::VideoPlaced(r) => {
+                if let Some(v) = self.panorama.video.as_mut() {
+                    v.moving = false;
+                }
                 if let Err(e) = r {
                     tracing::warn!("{}", crate::tr!("Panorama : vidéo : {e}", e = e.clone()));
                     if let Some(v) = self.panorama.video.as_mut() {
@@ -1178,6 +1236,8 @@ impl App {
                         .to_string(),
                     ),
                     placed: None,
+                    hidden: false,
+                    moving: false,
                     focus_back: None,
                 });
             return Task::none();
@@ -1203,6 +1263,8 @@ impl App {
             known,
             error: None,
             placed: None,
+            hidden: false,
+            moving: false,
             focus_back: self.active_window.as_ref().map(|(a, _)| a.clone()),
         });
         self.panorama.last_press = Some(std::time::Instant::now());
@@ -1316,7 +1378,7 @@ impl App {
         let Some(v) = self.panorama.video.as_ref() else {
             return Task::none();
         };
-        let (Some(addr), Some(rect)) = (v.address.clone(), self.pip_target()) else {
+        let (Some(addr), Some(rect)) = (v.address.clone(), self.pip_shown()) else {
             return Task::none();
         };
         let borrowed = v.borrowed.clone();
@@ -1397,6 +1459,8 @@ impl App {
             known: Vec::new(),
             error: None,
             placed: None,
+            hidden: false,
+            moving: false,
             focus_back: None,
             borrowed: Some(b.clone()),
         };
@@ -1430,6 +1494,7 @@ impl App {
         };
         if let Some(v) = self.panorama.video.as_mut() {
             v.placed = Some(rect);
+            v.moving = true;
         }
         self.panorama.capture_busy = true;
         self.panorama.last_press = Some(std::time::Instant::now());
@@ -3043,8 +3108,8 @@ mod capture_tests {
         assert!(video.rect.y > col.rect.y && video.rect.x >= col.rect.x);
         assert!(video.rect.x + video.rect.w <= col.rect.x + col.rect.w + 0.5);
         assert!((video.rect.w / video.rect.h - 16.0 / 9.0).abs() < 0.01);
-        // Page Fenêtres du bloc : la vidéo reste en cours, cachée sous le
-        // Panorama (pas rendue) ; retour aux touches, retour à la colonne.
+        // Page Fenêtres du bloc : la vidéo reste en cours, en
+        // coulisses (pas rendue) ; retour aux touches, retour à la colonne.
         let _ = app.panorama_update(PMsg::ShortcutsPage(1));
         assert!(app.panorama.video.is_some());
         assert!(app.pip_target().is_none());
@@ -3153,6 +3218,53 @@ mod capture_tests {
             "sortie de plein écran après transfert confirmé"
         );
         assert!(app.panorama.capture_host.is_none());
+    }
+
+    /// Le Panorama est sous les fenêtres : la vidéo qu'aucune zone ne montre
+    /// part en coulisses, et un seul trajet est en route à la fois.
+    #[test]
+    fn hidden_video_goes_backstage_and_comes_back() {
+        assert_eq!(
+            super::super::SURFACE_LAYER,
+            iced_layershell::reexport::Layer::Bottom
+        );
+        let mut app = app();
+        {
+            let c = &mut std::sync::Arc::make_mut(&mut app.cfg).general.panorama;
+            c.layout = Layout::Dashboard;
+            c.design.set("shortcut_profile", "system").unwrap();
+        }
+        let _ = app.panorama_update(snapshot());
+        let state = |app: &App| {
+            let v = app.panorama.video.as_ref().unwrap();
+            (v.hidden, v.moving, v.placed.is_some())
+        };
+        assert_eq!(state(&app), (false, true, true), "adoption en route");
+        // Page sans lecteur pendant l'adoption : elle attend sa fin.
+        let _ = app.panorama_update(PMsg::ShortcutsPage(1));
+        assert_eq!(state(&app), (false, true, true));
+        let _ = app.panorama_update(PMsg::CapturePlaced("0x42".into(), Ok(())));
+        assert_eq!(state(&app), (true, true, false), "en coulisses");
+        let _ = app.panorama_update(PMsg::VideoPlaced(Ok(())));
+        assert_eq!(state(&app), (true, false, false));
+        let _ = app.panorama_update(PMsg::ShortcutsPage(0));
+        assert_eq!(state(&app), (false, true, true), "revenue à sa zone");
+        let _ = app.panorama_update(PMsg::VideoPlaced(Ok(())));
+        // Volet des notifications ouvert : la vidéo le couvrirait.
+        let s = app.panorama_surfs().remove(0);
+        assert_eq!(
+            app.panorama_surface_holes(&s, &app.panorama_geo(&s)).len(),
+            1
+        );
+        let _ = app.panorama_update(PMsg::Notifs(Some(s.key.clone())));
+        assert_eq!(state(&app), (true, true, false));
+        assert!(
+            app.panorama_surface_holes(&s, &app.panorama_geo(&s))
+                .is_empty()
+        );
+        let _ = app.panorama_update(PMsg::VideoPlaced(Ok(())));
+        let _ = app.panorama_update(PMsg::Notifs(None));
+        assert_eq!(state(&app), (false, true, true));
     }
 
     #[test]

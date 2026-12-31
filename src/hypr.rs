@@ -131,7 +131,7 @@ pub fn parse_active_window(payload: &str) -> Option<(String, String)> {
 /// par nom : un espace créé numériquement puis renommé (« code » pour
 /// l'id 2) ne répond pas à son nom — Hyprland fabrique alors un clone vide
 /// du même nom. Le nom est donc résolu en id avant l'appel.
-fn workspace_dispatch_arg(target: &str) -> String {
+pub(crate) fn workspace_dispatch_arg(target: &str) -> String {
     if target.starts_with('+') || target.starts_with('-') {
         return format!("\"{}\"", ipc::lua_escape(target));
     }

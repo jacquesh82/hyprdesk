@@ -1,7 +1,9 @@
 //! Panorama (MLG-164) : surface plein écran tactile des écrans bandeau.
 //!
-//! - une surface layer-shell par écran au rôle Panorama (calque Top, jamais
-//!   de focus clavier : toucher le Panorama ne prend pas le clavier à la
+//! - une surface layer-shell par écran au rôle Panorama, sous les fenêtres
+//!   (calque Bottom) : aucune ne peut se perdre derrière elle, et celles qui
+//!   arrivent sur l'écran en repartent (`degage`). Jamais de focus clavier :
+//!   toucher le Panorama ne prend pas le clavier à la
 //!   fenêtre de l'écran principal — sauf le temps de saisir un réglage de
 //!   module, appui long sur une tuile : Entrée le rend) ;
 //! - des pages qu'on fait glisser (`swipe`), au doigt ou à la souris ;
@@ -40,6 +42,8 @@ use crate::panorama::layout::{self, Orientation, Zones};
 use crate::ui::{App, Msg, color};
 use crate::widgets::media::Status;
 
+/// Calque de la surface : au-dessus du fond d'écran, sous les fenêtres.
+const SURFACE_LAYER: Layer = Layer::Bottom;
 /// Poignée de l'écran escamoté.
 const HANDLE_W: u32 = 180;
 const HANDLE_H: u32 = 26;
@@ -131,6 +135,8 @@ pub(in crate::ui) fn preview_video(name: &str) -> panes::Video {
         known: Vec::new(),
         error: None,
         placed: None,
+        hidden: false,
+        moving: false,
         focus_back: None,
         borrowed: None,
     }
@@ -436,6 +442,8 @@ pub enum PMsg {
     SideTaken(Instant, bool, Result<crate::panorama::guest::Guest, String>),
     /// Fin d'une pose ou d'une restitution de la fenêtre invitée.
     SideDone(Result<(), String>),
+    /// La fenêtre invitée est posée, ou en coulisses.
+    SidePlaced(Result<(), String>),
     /// Préréglage de la zone d'accueil (rang 0 à 4) : appuyé (true) ou relâché.
     SidePreset(usize, bool),
     /// Fin du délai d'appui long : (rang, appui).
@@ -968,7 +976,10 @@ impl App {
             tasks.push(Task::done(Msg::NewLayerShell {
                 settings: NewLayerShellSettings {
                     size: Some(size),
-                    layer: Layer::Top,
+                    // Sous les fenêtres : aucune ne passe derrière. La vidéo
+                    // et la fenêtre invitée se posent donc par-dessus leur
+                    // zone, et vont en coulisses quand elle ne se voit pas.
+                    layer: SURFACE_LAYER,
                     anchor,
                     exclusive_zone: Some(if exclusive > 0 { exclusive as i32 } else { -1 }),
                     keyboard_interactivity: KeyboardInteractivity::None,
@@ -2064,6 +2075,7 @@ impl App {
             | PMsg::TerminalReady(..)
             | PMsg::SideTaken(..)
             | PMsg::SideDone(_)
+            | PMsg::SidePlaced(_)
             | PMsg::SidePreset(..)
             | PMsg::SideHold(..)
             | PMsg::SideEdit(_)

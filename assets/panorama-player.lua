@@ -10,6 +10,9 @@ P.timer = hl.timer(function()
         local ok, live = pcall(function()
             local w = hl.get_window("address:" .. addr)
             if not w or now > r.until_time then return false end
+            -- En coulisses : aucune zone ne la montre, plus rien à tenir.
+            local ws = w.workspace and w.workspace.name or ""
+            if ws:sub(1, 8) == "special:" then return false end
             local tagged = false
             for _, tag in pairs(w.tags or {}) do
                 if tag == "hyprdesk-pip" then tagged = true end
