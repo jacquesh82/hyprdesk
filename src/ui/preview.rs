@@ -45,7 +45,7 @@ struct Preview {
     dialogue: super::filechooser::Dialogue,
 }
 
-const SCENES: [&str; 263] = [
+const SCENES: [&str; 264] = [
     "desktop",
     "typography",
     "icons",
@@ -158,6 +158,7 @@ const SCENES: [&str; 263] = [
     "bar-menu-workspaces",
     "bar-menu-window",
     "bar-menu-help",
+    "bar-menu-desktop",
     "bar-menu-global",
     "bar-bottom",
     "bar-overflow",
@@ -769,7 +770,7 @@ impl Preview {
                 monitor: crate::i18n::tr("APERÇU").into(),
                 windows: if id == 1 { 2 } else { 0 },
                 fullscreen: false,
-                layout: String::new(),
+                layout: "master".into(),
             })
             .collect();
         if let Ok(name) = std::env::var("HYPRDESK_PREVIEW_THEME") {
@@ -4272,6 +4273,21 @@ impl Preview {
                 );
                 let _ = self.app.refresh_popover_anchor();
             }
+            // Menu du module « bureau » : modes et rangements, ceux en place
+            // cochés. Ancré au module, comme son clic.
+            if SCENES[self.scene] == "bar-menu-desktop" {
+                let monitor = self.app.bar_surfaces[&self.bar].monitor.clone();
+                let entries = super::plugins::bar::menus::desktop_entries(&self.app, &monitor);
+                let _ = self.app.open_popover(
+                    self.bar,
+                    "desktop".into(),
+                    popover::Kind::Menu {
+                        entries,
+                        source: popover::MenuSource::Module,
+                    },
+                );
+                let _ = self.app.refresh_popover_anchor();
+            }
             // Menu « Aide » ouvert (HIG MENU-05) : le champ de recherche en
             // tête, l'aide du shell, « À propos de hyprdesk ». Même idiome :
             // icône résolue tout de suite, ancre provisoire (quatrième titre).
@@ -4949,6 +4965,47 @@ impl Preview {
                 ratio,
             })
             .collect();
+            // Les tuiles d'une seule mesure ; la température de la carte
+            // graphique manque, comme sur un poste qui ne la donne pas : sa
+            // case reste vide et les suivantes s'affichent.
+            let one = |label: &str, value: String, ratio: Option<f32>| crate::widgets::SysLine {
+                label: label.into(),
+                value,
+                ratio,
+            };
+            self.app.panorama.sys_ids = [
+                ("cpu", one("CPU", "12 %".into(), Some(0.12))),
+                (
+                    "ram",
+                    one("RAM", format!("6.4 {gib} / 32.0 {gib}"), Some(0.2)),
+                ),
+                ("gpu", one("GPU", "35 %".into(), Some(0.35))),
+                (
+                    "vram",
+                    one("VRAM", format!("1.3 {gib} / 8.0 {gib}"), Some(0.16)),
+                ),
+                ("cpu_temp", one("CPU °C", "47.4 °C".into(), Some(0.47))),
+                (
+                    "disk",
+                    one("/", format!("128.0 {gib} / 512.0 {gib}"), Some(0.25)),
+                ),
+                (
+                    "load",
+                    one(crate::i18n::tr("Charge"), "0.42 0.38 0.35".into(), None),
+                ),
+            ]
+            .map(|(id, line)| (id.to_string(), line))
+            .into();
+            for line in self.app.panorama.sys_ids.values() {
+                if let Some(v) = line.ratio {
+                    self.app.panorama.history.insert(
+                        line.label.clone(),
+                        (0..60)
+                            .map(|n| (v + ((n as f32 * 0.31).sin() * 0.08)).clamp(0.0, 1.0))
+                            .collect(),
+                    );
+                }
+            }
             let preset = SCENES[self.scene].trim_start_matches("panorama-");
             if crate::panorama::design::PRESETS.contains(&preset) {
                 let c = &mut Arc::make_mut(&mut self.app.cfg).general.panorama;
@@ -5638,6 +5695,13 @@ impl Preview {
                     popover::Request::Calendar => popover::Kind::Calendar,
                     popover::Request::Widget(id) => popover::Kind::Widget(id),
                     popover::Request::Workspaces => popover::Kind::Workspaces,
+                    popover::Request::Desktop => popover::Kind::Menu {
+                        entries: super::plugins::bar::menus::desktop_entries(
+                            &self.app,
+                            &self.app.bar_surfaces[&self.bar].monitor,
+                        ),
+                        source: popover::MenuSource::Module,
+                    },
                     popover::Request::Overflow => {
                         popover::Kind::Overflow(self.app.bar_overflow_items(self.bar))
                     }

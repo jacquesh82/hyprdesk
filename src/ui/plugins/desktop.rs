@@ -351,9 +351,13 @@ impl App {
             // Focus, barres de titre et opacité du voile : un seul repli, au
             // bas de l'onglet (MLG-620).
             self.adv("Focus, barres de titre et voile du mode verre", || column![
-            // Un greffon : rien là où le compositeur n'en charge pas.
-            greffons.then(|| self.field(
-                "Barres de titre Hyprbars en plein bureau (plugin Hyprland)",
+            // Dessinées par le compositeur, ou par le greffon Hyprbars.
+            (greffons || crate::compositeur::actuel().barres_de_titre()).then(|| self.field(
+                if greffons {
+                    "Barres de titre Hyprbars en plein bureau (plugin Hyprland)"
+                } else {
+                    "Barres de titre en plein bureau"
+                },
                 "hyprbars",
                 self.focusable(self.toggle(crate::window_profile::prefs(&self.cfg).bars).on_toggle(|v| wrap(Msg::Hyprbars(v)))),
             )),

@@ -43,6 +43,8 @@ pub enum Request {
     Calendar,
     Widget(String),
     Workspaces,
+    /// Mode du bureau et rangement des fenêtres de l'écran.
+    Desktop,
     Overflow,
     /// Menu d'un widget Lua : sa fonction `menu`, et l'id du widget à rafraîchir après une action.
     LuaMenu {

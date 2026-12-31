@@ -48,6 +48,13 @@ end)()"#,
     )
 }
 
+/// Un geste à la fois : une mise en coulisses en route ne doit pas emporter
+/// une fenêtre déjà rendue (elle n'a alors plus son étiquette).
+fn geste() -> std::sync::MutexGuard<'static, ()> {
+    static GESTE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    GESTE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 impl Guest {
     /// État de la fenêtre `address` dans la liste des clients de Hyprland.
     pub fn read(clients: &Value, address: &str) -> Option<Guest> {
@@ -112,8 +119,16 @@ impl Guest {
 
     /// Nouvelle place (zones inversées, écran tourné).
     pub fn place(&self, rect: (i32, i32, i32, i32)) -> Result<(), String> {
+        let _geste = geste();
+        super::coulisses::show(&self.address, rect)?;
         super::video::anchor(&self.address, rect)?;
         crate::hypr::place(&self.address, rect)
+    }
+
+    /// En coulisses : aucune zone ne la montre.
+    pub fn hide(&self) -> Result<(), String> {
+        let _geste = geste();
+        super::coulisses::hide(&self.address)
     }
 
     /// Renouvelle le bail du cadre.
@@ -124,9 +139,11 @@ impl Guest {
     /// Rend la fenêtre telle qu'elle était ; va au bout même si une étape
     /// échoue (la fenêtre a pu être fermée entre-temps).
     pub fn restore(&self) -> Result<(), String> {
+        let _geste = geste();
         let a = ipc::lua_escape(&self.address);
         let results = [
             super::video::unanchor(&self.address),
+            super::coulisses::give_back(&self.address, &self.workspace),
             self.tag(&format!("-{}", super::video::TAG)),
             self.tag(&format!("-{}", super::capture::TAG)),
             self.tag(&format!("-{TAG}")),

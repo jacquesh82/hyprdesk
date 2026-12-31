@@ -94,6 +94,9 @@ Les alias donnent la même commande.
 | `tour` | Réglages, sur la visite guidée |
 | `wizard` | assistant de configuration |
 | `color-test` | mire plein écran des couleurs (ouvre ou ferme) |
+| `screen-match` | assistant d'alignement et de couleurs de deux écrans voisins (ouvre ou ferme) |
+| `screen-match <référence> <écran>` | le même, sur ces deux écrans |
+| `screen-match off` | le ferme |
 
 ### 4.3 Panorama, notifications, trousseau
 

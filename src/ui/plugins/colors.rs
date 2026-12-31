@@ -117,14 +117,14 @@ fn handle((w, h, px): crate::colors::Rgba) -> image::Handle {
 
 impl App {
     /// Réglages voulus de tous les écrans (Réglages, sinon configuration).
-    fn colors_map(&self) -> BTreeMap<String, Adjust> {
+    pub(in crate::ui) fn colors_map(&self) -> BTreeMap<String, Adjust> {
         self.settings
             .screen_colors
             .clone()
             .unwrap_or_else(|| self.cfg.general.screen_colors.clone())
     }
 
-    fn colors_of(&self, monitor: &str) -> Adjust {
+    pub(in crate::ui) fn colors_of(&self, monitor: &str) -> Adjust {
         self.colors_map().get(monitor).cloned().unwrap_or_default()
     }
 
@@ -171,6 +171,19 @@ impl App {
             }
             status
         }
+    }
+
+    /// Pose et garde les réglages de plusieurs écrans d'un coup.
+    pub(in crate::ui) fn colors_replace<const N: usize>(
+        &mut self,
+        reglages: [(String, Adjust); N],
+    ) -> Task<UiMsg> {
+        let mut map = self.colors_map();
+        map.extend(reglages);
+        map.retain(|_, a| !a.is_default());
+        self.settings.screen_colors = Some(map);
+        self.colors_curves();
+        self.commit()
     }
 
     /// Courbes de l'écran choisi, redessinées.

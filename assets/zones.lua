@@ -1,3 +1,4 @@
+-- @source zones.lua (zones d'écran, bureau Kinesis)
 -- hyprdesk : zones d'écran (MLG-172).
 -- Un écran découpé en zones (1×2, 1×3, 2×2, 3×3) : chaque fenêtre pavée garde
 -- sa zone ; maximiser ou mettre en plein écran ne couvre que sa zone

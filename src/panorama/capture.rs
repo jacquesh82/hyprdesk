@@ -137,7 +137,7 @@ fn full(c: &Value) -> bool {
 /// Au démarrage : une fenêtre capturée par une session précédente de
 /// hyprdesk (marque encore posée) est libérée de ses marques et de son
 /// ancrage, pour que la surveillance la reprenne comme une nouvelle (sinon
-/// elle resterait cachée sous le Panorama, ni reprise ni rendue).
+/// elle resterait en coulisses, ni reprise ni rendue).
 pub fn release_stale() -> usize {
     let Ok(v) = ipc::query_json("clients") else {
         return 0;
@@ -157,6 +157,7 @@ pub fn release_stale() -> usize {
         .unwrap_or_default();
     for a in &stale {
         let _ = super::video::unanchor(a);
+        let _ = super::coulisses::bring_out(a);
         for tag in [TAG, super::video::TAG] {
             let _ = ipc::dispatch(&format!(
                 "hl.dsp.window.tag({{ tag = \"-{tag}\", window = \"address:{}\" }})",
@@ -503,8 +504,17 @@ impl Borrowed {
         if self.cancelled.load(std::sync::atomic::Ordering::SeqCst) {
             return Ok(());
         }
+        super::coulisses::show(&self.address, rect)?;
         super::video::anchor(&self.address, rect)?;
         crate::hypr::place(&self.address, rect)
+    }
+    /// En coulisses : aucune zone ne la montre.
+    pub fn hide(&self) -> Result<(), String> {
+        let _guard = self.mutation.lock().map_err(|e| e.to_string())?;
+        if self.cancelled.load(std::sync::atomic::Ordering::SeqCst) {
+            return Ok(());
+        }
+        super::coulisses::hide(&self.address)
     }
     pub fn restore(&self) -> Result<(), String> {
         self.cancel();
@@ -518,6 +528,7 @@ impl Borrowed {
         // Continuer la restitution même si l'une des commandes échoue.
         let results = [
             super::video::unanchor(&self.address),
+            super::coulisses::give_back(&self.address, &self.workspace),
             self.tag(&format!("-{}", super::video::TAG)),
             self.tag(&format!("-{TAG}")),
             self.fullscreen(0, 0),

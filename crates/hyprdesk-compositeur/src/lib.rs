@@ -84,6 +84,13 @@ impl Compositeur {
         self == Compositeur::Hyprland
     }
 
+    /// Il dessine lui-même les barres de titre et leurs boutons
+    /// (`decoration.title_bar` de `kinesis.config`), là où Hyprland attend le
+    /// greffon Hyprbars.
+    pub fn barres_de_titre(self) -> bool {
+        self == Compositeur::Kinesis
+    }
+
     /// Le ménage de sa configuration sait la relire et la corriger. Celle de
     /// Kinesis n'est pas `hyprland.lua` : on ne saurait pas dire si une
     /// correction l'abîme.

@@ -22,7 +22,7 @@ use crate::config::{BarItem, BarPosition, RenderState, Rgba, WidgetKind};
 use crate::ui::design;
 use crate::ui::plugins::bar::popover::{self, Request};
 use crate::ui::{App, IconImg, Msg, color, format_now};
-use crate::{control, hypr, widgets};
+use crate::{hypr, widgets};
 
 /// Graisse des libellés de la barre, que suivent les glyphes voisins
 /// (HIG ICO-12).
@@ -39,42 +39,57 @@ pub const DESKTOP_WINDOWS_ICON: &str = "hyprdesk-desktop-windows-symbolic";
 /// Icône du bureau masqué (no-desktop), dessinée par hyprdesk.
 pub const DESKTOP_OFF_ICON: &str = "hyprdesk-desktop-off-symbolic";
 
-/// Rangements proposés par la barre : (nom, icône, infobulle).
-const LAYOUTS: &[(&str, &str, &str)] = &[
-    (
-        "dwindle",
-        "hyprdesk-plan-dwindle-symbolic",
-        "chaque fenêtre partage la place de la précédente",
-    ),
-    (
-        "master",
-        "hyprdesk-plan-master-symbolic",
-        "une grande fenêtre, les autres à côté",
-    ),
-    (
-        "scrolling",
-        "hyprdesk-plan-scrolling-symbolic",
-        "une bande de colonnes qui défile",
-    ),
-    (
-        "monocle",
-        "hyprdesk-plan-monocle-symbolic",
-        "une fenêtre à la fois",
-    ),
-    (
-        crate::compositeur::PLAN_LIBRE,
-        "hyprdesk-plan-free-symbolic",
-        "canevas sans bords, les fenêtres s'aimantent",
-    ),
+/// Un rangement que montre la barre.
+pub(in crate::ui) struct Plan {
+    /// Nom que lui donne le compositeur.
+    pub name: &'static str,
+    pub icon: &'static str,
+    pub label: &'static str,
+    pub detail: &'static str,
+}
+
+/// Rangements proposés par la barre, dans l'ordre de son menu.
+pub(in crate::ui) const PLANS: &[Plan] = &[
+    Plan {
+        name: "dwindle",
+        icon: "hyprdesk-plan-dwindle-symbolic",
+        label: "Dwindle",
+        detail: "chaque fenêtre partage la place de la précédente",
+    },
+    Plan {
+        name: "master",
+        icon: "hyprdesk-plan-master-symbolic",
+        label: "Master",
+        detail: "une grande fenêtre, les autres à côté",
+    },
+    Plan {
+        name: "scrolling",
+        icon: "hyprdesk-plan-scrolling-symbolic",
+        label: "Scrolling",
+        detail: "une bande de colonnes qui défile",
+    },
+    Plan {
+        name: "monocle",
+        icon: "hyprdesk-plan-monocle-symbolic",
+        label: "Monocle",
+        detail: "une seule fenêtre à la fois, en grand",
+    },
+    Plan {
+        name: crate::compositeur::PLAN_LIBRE,
+        icon: "hyprdesk-plan-free-symbolic",
+        label: "Libre",
+        detail: "canevas sans bords, les fenêtres s'aimantent",
+    },
 ];
 
-/// Le rangement après celui en cours, en boucle ; le premier s'il est inconnu.
-pub(in crate::ui) fn next_layout<'a>(known: &[&'a str], here: Option<&str>) -> &'a str {
-    let next = known
-        .iter()
-        .position(|n| Some(*n) == here)
-        .map_or(0, |i| i + 1);
-    known[next % known.len()]
+/// Icône et libellé d'un mode du bureau, dans la barre et son menu.
+pub(in crate::ui) fn mode_look(mode: crate::ui::DesktopMode) -> (&'static str, &'static str) {
+    use crate::ui::DesktopMode as M;
+    match mode {
+        M::NoDesktop => (DESKTOP_OFF_ICON, "Fenêtres seules"),
+        M::LauncherOnly => (DESKTOP_WINDOWS_ICON, "Lanceur seul"),
+        M::FullDesktop => ("user-desktop-symbolic", "Bureau complet"),
+    }
 }
 
 /// Losange « fenêtre urgente » dessiné par hyprdesk, à côté du numéro d'un
@@ -1518,11 +1533,7 @@ impl App {
                     !self.bar_item_is_launcher(item)
                         && !matches!(
                             item,
-                            BarItem::Menus
-                                | BarItem::Workspaces
-                                | BarItem::Window
-                                | BarItem::Desktop
-                                | BarItem::Tray
+                            BarItem::Menus | BarItem::Workspaces | BarItem::Window | BarItem::Tray
                         )
                 })
                 .collect();
@@ -1797,8 +1808,8 @@ impl App {
             .is_some_and(|m| m.height > m.width)
     }
 
-    /// Cette barre, large de `full`, ne tient plus sur son écran, et y replier
-    /// les rangements lui rendrait de la place.
+    /// Cette barre, large de `full`, ne tient plus sur son écran, et y retirer
+    /// le nom du rangement lui rendrait de la place.
     pub(in crate::ui) fn bar_folds_layouts(&self, id: Id, full: u32) -> bool {
         let Some(s) = self.bar_surfaces.get(&id) else {
             return false;
@@ -1911,11 +1922,7 @@ impl App {
                     .map(|it| {
                         !matches!(
                             it,
-                            BarItem::Menus
-                                | BarItem::Workspaces
-                                | BarItem::Window
-                                | BarItem::Desktop
-                                | BarItem::Tray
+                            BarItem::Menus | BarItem::Workspaces | BarItem::Window | BarItem::Tray
                         )
                     })
                     .collect(),
@@ -2307,6 +2314,7 @@ impl App {
             // Le titre de la fenêtre active n'est qu'un libellé : ses
             // commandes sont au menu « Fenêtres », comme sur macOS.
             BarItem::Volume => open("volume", Request::Volume),
+            BarItem::Desktop => open("desktop", Request::Desktop),
             // Sans niveau sur cet écran, le module n'est pas affiché.
             BarItem::Brightness => {
                 self.light.level_for(monitor?)?;
@@ -2424,155 +2432,49 @@ impl App {
                     .center_y(Length::Fill)
                     .into()
             }
-            // Interrupteur à trois états : no-desktop, launcher-only,
-            // full-desktop ; le mode en cours en couleur d'accent, un clic
-            // sur un autre y passe. À côté, les rangements que connaît le
-            // compositeur ; sans la place de tous, celui en cours seul, un
-            // clic passe au suivant.
+            // Ce qui est en place, et rien d'autre : l'icône du mode du bureau,
+            // puis l'icône et le nom du rangement. Les choix, chacun avec son
+            // nom, sont dans le menu qu'ouvre un clic. Sans la place, le nom
+            // se retire.
             BarItem::Desktop => {
-                use crate::ui::DesktopMode as M;
-                // Le mode de cet écran (celui du workspace qu'il affiche) ;
-                // un clic le change pour cet écran.
-                let mode = self.monitor_mode(&monitor);
-                let fgc = color(base, alpha);
-                // Continuité : ni piste ni accent, la barre reste unie ; le
-                // mode en cours garde une touche neutre, comme un menu ouvert.
-                let uni = style == crate::config::BarStyle::Continuite;
-                let accent = if uni {
-                    Color {
-                        a: 0.18 * alpha,
-                        ..fgc
+                // Le mode de cet écran (celui du workspace qu'il affiche).
+                let (mode_icon, mode_name) = mode_look(self.monitor_mode(&monitor));
+                let mode_name = crate::i18n::tr(mode_name);
+                let mut content = row![
+                    self.icon_named_weighted(mode_icon, isz, fg, LABEL_WEIGHT)
+                        .unwrap_or_else(|| self.label(mode_name, size, fg))
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center);
+                let mut tip = mode_name.to_string();
+                let here = self
+                    .layout_on(&monitor)
+                    .filter(|_| !bar.position.vertical() && !self.bar_layouts().is_empty());
+                if let Some(here) = here {
+                    let plan = PLANS.iter().find(|p| p.name == here);
+                    // Un rangement à soi n'a que son nom.
+                    let name = plan.map_or(here, |p| crate::i18n::tr(p.label));
+                    let icon =
+                        plan.and_then(|p| self.icon_named_weighted(p.icon, isz, fg, LABEL_WEIGHT));
+                    let folded = compact || self.bar_layouts_folded.contains(&bar_id);
+                    let named = !folded || icon.is_none();
+                    content = content.push(Space::new().width(2)).push(icon);
+                    if named {
+                        content = content.push(self.label(name.to_string(), size, fg));
                     }
-                } else {
-                    color(pal.accent, alpha)
-                };
-                let on_accent = if uni {
-                    fg
-                } else {
-                    design::on_accent(accent, color(pal.fg, alpha), color(pal.bg, alpha))
-                };
-                let h = (bar.height as f32 * 0.66).round();
-                let seg =
-                    |active: bool, name: &'static str, icon: &str, msg: Msg, tip: &'static str| {
-                        let tint = if active { on_accent } else { fg };
-                        let glyph = self.icon_named(icon, isz * 0.9, tint).unwrap_or_else(|| {
-                            self.label(name.chars().take(1).collect::<String>(), size, tint)
-                        });
-                        iced::widget::tooltip(
-                            motion::press(
-                                button(
-                                    container(glyph)
-                                        .center_x(Length::Fill)
-                                        .center_y(Length::Fill),
-                                )
-                                .width(h * 1.25)
-                                .height(h)
-                                .padding(0)
-                                .on_press(Msg::On(monitor.clone(), Box::new(msg)))
-                                .style(move |_, st| {
-                                    button::Style {
-                                        background: if active {
-                                            Some(Background::Color(accent))
-                                        } else if matches!(st, button::Status::Hovered) {
-                                            Some(Background::Color(Color {
-                                                a: 0.14 * alpha,
-                                                ..fgc
-                                            }))
-                                        } else {
-                                            None
-                                        },
-                                        text_color: tint,
-                                        border: Border::default().rounded(h / 2.0),
-                                        ..Default::default()
-                                    }
-                                }),
-                                self.bar_duration(90),
-                            ),
-                            container(
-                                text(crate::tr!("{m} — {t}", m = name, t = crate::i18n::tr(tip)))
-                                    .font(self.font)
-                                    .size(crate::ui::tokens::ts(12.0)),
-                            )
-                            .padding([4, 8])
-                            .style(move |_| container::Style {
-                                background: Some(Background::Color(color(pal.bg, 0.96))),
-                                border: Border::default().rounded(8),
-                                text_color: Some(fgc),
-                                ..Default::default()
-                            }),
-                            if bar.position == BarPosition::Top {
-                                tooltip::Position::Bottom
-                            } else {
-                                tooltip::Position::Top
-                            },
-                        )
-                    };
-                let track = |segments: Element<'a, Msg>| {
-                    container(segments)
-                        .padding(2)
-                        .style(move |_| container::Style {
-                            background: (!uni).then_some(Background::Color(Color {
-                                a: 0.10 * alpha,
-                                ..fgc
-                            })),
-                            border: Border::default().rounded(h / 2.0 + 2.0),
-                            ..Default::default()
-                        })
-                };
-                let desk = |m: M, icon: &str, cmd: control::Command, tip: &'static str| {
-                    seg(mode == m, m.as_str(), icon, Msg::Control(cmd), tip)
-                };
-                let desks = track(
-                    row![
-                        desk(
-                            M::NoDesktop,
-                            DESKTOP_OFF_ICON,
-                            control::Command::Hide,
-                            "bureau masqué"
-                        ),
-                        desk(
-                            M::LauncherOnly,
-                            DESKTOP_WINDOWS_ICON,
-                            control::Command::LauncherOnly,
-                            "fenêtres et lanceur"
-                        ),
-                        desk(
-                            M::FullDesktop,
-                            "user-desktop-symbolic",
-                            control::Command::Show,
-                            "bureau complet"
-                        ),
-                    ]
-                    .spacing(2)
-                    .align_y(Alignment::Center)
-                    .into(),
-                );
-                let known = self.bar_layouts();
-                if bar.position.vertical() || known.is_empty() {
-                    return desks.into();
+                    tip = crate::tr!("{m} — {t}", m = tip, t = name);
                 }
-                let here = self.layout_on(&monitor);
-                let folded = compact || self.bar_layouts_folded.contains(&bar_id);
-                let mut plans = row![].spacing(2).align_y(Alignment::Center);
-                if folded {
-                    let shown = here.filter(|h| known.contains(h)).unwrap_or(known[0]);
-                    if let Some((name, icon, _)) = LAYOUTS.iter().find(|l| l.0 == shown) {
-                        let msg = Msg::SetLayout(next_layout(known, here).to_string());
-                        let tip = "un clic passe au rangement suivant";
-                        plans = plans.push(seg(false, name, icon, msg, tip));
-                    }
-                }
-                for (name, icon, tip) in LAYOUTS {
-                    if !folded && known.contains(name) {
-                        let msg = Msg::SetLayout(name.to_string());
-                        plans = plans.push(seg(here == Some(*name), name, icon, msg, tip));
-                    }
-                }
-                let plans = track(plans.into());
-                row![desks, plans]
-                    .spacing(6)
-                    .align_y(Alignment::Center)
-                    .into()
+                self.module(
+                    bar,
+                    alpha,
+                    content.into(),
+                    self.bar_item_press(bar_id, item),
+                    None,
+                    None,
+                    None,
+                    (!open).then_some(tip),
+                    open,
+                )
             }
             BarItem::Volume => {
                 let label = match self.volume {

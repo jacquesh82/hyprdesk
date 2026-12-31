@@ -8,6 +8,8 @@ use crate::i18n::text;
 use iced::widget::{Space, button, column, container, mouse_area, pick_list, radio, row};
 use iced::{Alignment, Border, Color, Element, Length, Task};
 
+pub(in crate::ui) mod accord;
+
 use super::super::panel::{PanelMsg, SliderLook, SliderSpec, beside_slider};
 use super::super::{App, Msg as UiMsg, color};
 use super::{PluginInfo, PluginMsg};
@@ -82,11 +84,58 @@ const MAP_W: f32 = 420.0;
 const MAP_H: f32 = 210.0;
 
 /// Géométrie du plan pour ces écrans actifs.
-fn geometry(on: &[&Screen]) -> Geom {
+/// Place des écrans désactivés sur le plan : en rang à droite des écrans
+/// actifs. Leur position et parfois leur taille rapportées ne valent rien.
+fn parked(screens: &[Screen]) -> Vec<(&Screen, crate::accord::Rect)> {
+    const GAP: i32 = 200;
+    let on = || screens.iter().filter(|s| s.enabled);
+    let mut x = on().map(|s| s.x + s.logical().0).max().unwrap_or(-GAP) + GAP;
+    let y = on().map(|s| s.y).min().unwrap_or(0);
+    screens
+        .iter()
+        .filter(|s| !s.enabled)
+        .map(|s| {
+            let (mut w, mut h) = s.logical();
+            if w <= 0 || h <= 0 {
+                (w, h) = (1920, 1080);
+            }
+            let r = (x, y, w, h);
+            x += w + GAP;
+            (s, r)
+        })
+        .collect()
+}
+
+/// Libellé d'une tuile ramené à sa taille. Chaque ligne : (caractères,
+/// corps). Rend le facteur à appliquer au corps et le nombre de lignes
+/// gardées : les dernières sautent avant que le texte devienne illisible.
+fn fit(lines: &[(usize, f32)], w: f32, h: f32) -> (f32, usize) {
+    /// Sous ce facteur, mieux vaut une ligne de moins.
+    const MIN: f32 = 0.75;
+    let mut n = lines.len();
+    loop {
+        let kept = &lines[..n];
+        let height: f32 = kept.iter().map(|(_, size)| size * 1.3).sum();
+        let width = kept
+            .iter()
+            .map(|(chars, size)| *chars as f32 * size * 0.62)
+            .fold(1.0, f32::max);
+        let f = (h / height.max(1.0)).min(w / width).min(1.0);
+        if f >= MIN || n <= 1 {
+            return (f, n);
+        }
+        n -= 1;
+    }
+}
+
+fn geometry(screens: &[Screen]) -> Geom {
     let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-    for s in on {
+    let on = screens.iter().filter(|s| s.enabled).map(|s| {
         let (w, h) = s.logical();
-        let (x, y) = (s.x as f32, s.y as f32);
+        (s.x, s.y, w, h)
+    });
+    for (x, y, w, h) in on.chain(parked(screens).into_iter().map(|(_, r)| r)) {
+        let (x, y) = (x as f32, y as f32);
         (x0, y0, x1, y1) = (
             x0.min(x),
             y0.min(y),
@@ -94,7 +143,7 @@ fn geometry(on: &[&Screen]) -> Geom {
             y1.max(y + h as f32),
         );
     }
-    if on.is_empty() {
+    if screens.is_empty() {
         return Geom {
             k: 1.0,
             ..Default::default()
@@ -131,6 +180,8 @@ pub enum Msg {
     ScreensDetect,
     /// Affiche le numéro et le nom de chaque écran, sur l'écran lui-même.
     Identify,
+    /// Accord de deux écrans d'après une photo.
+    Accord(accord::Msg),
     /// Fin de l'identification (génération).
     IdentifyEnd(u64),
     /// Garder la disposition appliquée (écrite dans monitors.lua).
@@ -284,11 +335,12 @@ impl App {
             );
         }
 
-        // Plan des écrans actifs, à l'échelle ; un clic sélectionne, un
+        // Plan des écrans, à l'échelle (les désactivés à part, estompés) ; un
+        // clic sélectionne, un
         // glissé déplace (aimanté aux voisins ; Maj : sans aimant, MLG-147).
         let on: Vec<&Screen> = l.iter().filter(|s| s.enabled).collect();
         let drag = self.panel.as_ref().and_then(|p| p.screens.drag.clone());
-        let geom = drag.as_ref().map_or_else(|| geometry(&on), |d| d.geom);
+        let geom = drag.as_ref().map_or_else(|| geometry(l), |d| d.geom);
         let rect = |s: &Screen| {
             let (w, h) = s.logical();
             let (x, y) = match &drag {
@@ -309,28 +361,13 @@ impl App {
             x0: gx0,
             y0: gy0,
         } = geom;
-        let tiles: Vec<Element<'_, UiMsg>> = on
+        let mut tiles: Vec<Element<'_, UiMsg>> = on
             .iter()
             .map(|s| {
                 let (x, y, w, h) = rect(s);
                 let selected = s.name == sel;
                 let main = primary.as_deref() == Some(s.name.as_str());
                 let number = l.iter().position(|o| o.name == s.name).map_or(0, |i| i + 1);
-                let mut label = column![
-                    text(format!("{number} · {}", s.name))
-                        .font(self.font)
-                        .size(crate::ui::tokens::ts(13.0))
-                ]
-                .align_x(Alignment::Center)
-                .spacing(2);
-                if main {
-                    label = label.push(
-                        text("★ principal")
-                            .font(self.font)
-                            .size(crate::ui::tokens::ts(12.0))
-                            .color(accent),
-                    );
-                }
                 // Cotes de l'écran : pixels dans son sens d'affichage (la taille
                 // d'image à préparer), échelle, position dans la disposition.
                 let (pw, ph) = if s.transform % 2 == 1 {
@@ -343,26 +380,21 @@ impl App {
                 } else {
                     String::new()
                 };
-                label = label
-                    .push(
-                        text(format!("{pw} × {ph}{scale}"))
-                            .font(self.font)
-                            .size(crate::ui::tokens::ts(12.0))
-                            .color(dim),
-                    )
-                    .push(
-                        text(format!("{}, {}", s.x, s.y))
-                            .font(self.font)
-                            .size(crate::ui::tokens::ts(12.0))
-                            .color(dim),
-                    );
+                let mut lines = vec![(format!("{number} · {}", s.name), 13.0, None)];
+                if main {
+                    lines.push(("★ principal".into(), 12.0, Some(accent)));
+                }
+                lines.push((format!("{pw} × {ph}{scale}"), 12.0, Some(dim)));
+                lines.push((format!("{}, {}", s.x, s.y), 12.0, Some(dim)));
+                let (tw, th) = ((w * k - 4.0).max(24.0), (h * k - 4.0).max(24.0));
+                let label = self.screen_label(lines, tw, th);
                 let moving = drag.as_ref().is_some_and(|d| d.name == s.name);
                 let tile = mouse_area(
                     container(label)
                         .center(Length::Fill)
-                        .width((w * k - 4.0).max(24.0))
-                        .height((h * k - 4.0).max(24.0))
-                        .padding(4)
+                        .width(tw)
+                        .height(th)
+                        .padding(2)
                         .style(move |_| container::Style {
                             background: Some(
                                 Color {
@@ -396,6 +428,52 @@ impl App {
                     .into()
             })
             .collect();
+        // Écrans désactivés : estompés, à droite ; un clic ouvre leurs
+        // réglages, où les réactiver.
+        for (s, (x, y, w, h)) in parked(l) {
+            let selected = s.name == sel;
+            let number = l.iter().position(|o| o.name == s.name).map_or(0, |i| i + 1);
+            let lines = vec![
+                (format!("{number} · {}", s.name), 13.0, Some(dim)),
+                (crate::i18n::tr("désactivé").to_string(), 12.0, Some(dim)),
+            ];
+            let (tw, th) = (
+                (w as f32 * k - 4.0).max(24.0),
+                (h as f32 * k - 4.0).max(24.0),
+            );
+            let tile = mouse_area(
+                container(self.screen_label(lines, tw, th))
+                    .center(Length::Fill)
+                    .width(tw)
+                    .height(th)
+                    .padding(2)
+                    .style(move |_| container::Style {
+                        background: Some(Color { a: 0.03, ..fg }.into()),
+                        border: Border::default()
+                            .rounded(6)
+                            .width(if selected { 2 } else { 1 })
+                            .color(if selected {
+                                accent
+                            } else {
+                                Color { a: 0.18, ..fg }
+                            }),
+                        ..Default::default()
+                    }),
+            )
+            .interaction(iced::mouse::Interaction::Pointer)
+            .on_press(wrap(Msg::ScreenSelect(s.name.clone())));
+            tiles.push(
+                container(tile)
+                    .padding(iced::Padding {
+                        left: ox + (x as f32 - gx0) * k + 2.0,
+                        top: oy + (y as f32 - gy0) * k + 2.0,
+                        ..iced::Padding::ZERO
+                    })
+                    .width(MAP_W)
+                    .height(MAP_H)
+                    .into(),
+            );
+        }
         let map = mouse_area(
             container(iced::widget::Stack::with_children(tiles))
                 .width(MAP_W)
@@ -435,7 +513,7 @@ impl App {
             .width((span_w * k).max(40.0)),
         )
         .padding(iced::Padding {
-            left: ox,
+            left: ox + (x0 - gx0) * k,
             ..iced::Padding::ZERO
         });
         let vdim = container(
@@ -456,7 +534,7 @@ impl App {
             .height((span_h * k).max(40.0)),
         )
         .padding(iced::Padding {
-            top: oy,
+            top: oy + (y0 - gy0) * k,
             ..iced::Padding::ZERO
         });
         let map = column![
@@ -568,6 +646,16 @@ impl App {
                             .padding([5, 12])
                             .on_press(wrap(Msg::ScreensAuto))
                         ),
+                        // Assistant : photo des écrans, position et couleurs.
+                        self.focusable(
+                            button(
+                                text("Alignement et couleurs automatiques")
+                                    .font(self.font)
+                                    .size(crate::ui::tokens::ts(13.0))
+                            )
+                            .padding([5, 12])
+                            .on_press(wrap(Msg::Accord(accord::Msg::Ouvrir(None))))
+                        ),
                         self.focusable(
                             button(
                                 text("Détecter")
@@ -608,7 +696,8 @@ impl App {
                             .is_some()
                         ),
                     ]
-                    .spacing(10),
+                    .spacing(10)
+                    .wrap(),
                 );
             return col.into();
         }
@@ -1043,6 +1132,33 @@ impl App {
         col.into()
     }
 
+    /// Libellé d'une tuile du plan, à la taille de la tuile (`fit`).
+    fn screen_label<'a>(
+        &self,
+        lines: Vec<(String, f32, Option<Color>)>,
+        w: f32,
+        h: f32,
+    ) -> Element<'a, UiMsg> {
+        let sizes: Vec<(usize, f32)> = lines
+            .iter()
+            .map(|(t, size, _)| (t.chars().count(), crate::ui::tokens::ts(*size)))
+            .collect();
+        // Moins le liseré et la marge intérieure.
+        let (f, n) = fit(&sizes, w - 6.0, h - 6.0);
+        let mut label = column![].align_x(Alignment::Center);
+        for ((content, _, ink), (_, size)) in lines.into_iter().zip(sizes).take(n) {
+            let mut line = text(content)
+                .font(self.font)
+                .size(size * f)
+                .wrapping(iced::widget::text::Wrapping::None);
+            if let Some(ink) = ink {
+                line = line.color(ink);
+            }
+            label = label.push(line);
+        }
+        label.into()
+    }
+
     /// Découpage de l'écran en zones : boutons 1 | 1×2 | 1×3 | 2×2 | 3×3, part
     /// de la zone 1, schéma de l'écran découpé.
     fn screen_zones_view(&self, s: &Screen) -> Element<'_, UiMsg> {
@@ -1394,6 +1510,7 @@ impl App {
         // Demandés aussi par le programme des Réglages, tiroir fermé.
         match msg {
             Msg::Identify => return self.identify_screens(),
+            Msg::Accord(m) => return self.accord_update(m),
             Msg::Refused(e) => {
                 // Kinesis prend tout ou rien : il n'y a rien à rétablir.
                 if crate::declarations::ici() {
@@ -1499,7 +1616,7 @@ impl App {
                 self.edit_screens(move |l, _| crate::screens::auto_arrange(l, primary.as_deref()))
             }
             Msg::ScreensDetect => Self::detect_screens(),
-            Msg::Identify | Msg::IdentifyEnd(_) | Msg::Refused(_) => Task::none(),
+            Msg::Identify | Msg::Accord(_) | Msg::IdentifyEnd(_) | Msg::Refused(_) => Task::none(),
             Msg::MapMove(p) => {
                 panel.screens.cursor = p;
                 let Some(d) = panel.screens.drag.as_mut() else {
@@ -1522,8 +1639,7 @@ impl App {
                 Task::none()
             }
             Msg::DragStart(name) => {
-                let on: Vec<&Screen> = self.screens.iter().filter(|s| s.enabled).collect();
-                let geom = geometry(&on);
+                let geom = geometry(&self.screens);
                 let Some(s) = self.screens.iter().find(|s| s.name == name) else {
                     return Task::none();
                 };
@@ -2110,5 +2226,27 @@ impl iced::widget::canvas::Program<UiMsg> for Guides {
             }
         }
         vec![f.into_geometry()]
+    }
+}
+
+#[cfg(test)]
+mod plan_tests {
+    use super::fit;
+
+    const LINES: [(usize, f32); 3] = [(12, 13.0), (16, 12.0), (7, 12.0)];
+
+    #[test]
+    fn a_large_tile_keeps_every_line_at_full_size() {
+        assert_eq!(fit(&LINES, 200.0, 100.0), (1.0, 3));
+    }
+
+    #[test]
+    fn a_flat_tile_shrinks_then_drops_the_last_lines() {
+        let (f, n) = fit(&LINES, 120.0, 24.0);
+        assert_eq!(n, 1);
+        assert!(f <= 1.0 && 13.0 * 1.3 * f <= 24.0);
+        let (f, n) = fit(&LINES, 120.0, 30.0);
+        assert_eq!(n, 2);
+        assert!((13.0 + 12.0) * 1.3 * f <= 30.0 + 0.01);
     }
 }

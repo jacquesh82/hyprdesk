@@ -10,6 +10,27 @@ and this project adheres to
 
 ### Fixed
 
+- **Title bars in the Windows 11 and macOS styles on Kinesis** — the desktop
+  only knew the Hyprbars plugin, which Kinesis does not load, so windows had no
+  title bar and Settings hid the choice. Kinesis now draws them in the chosen
+  style: signs on the right for Windows 11, lights on the left for macOS. It
+  needs a Kinesis with title bar button styles, which also resizes windows by
+  their edges.
+- **Touch reaches the Panorama under Kinesis** — the screen chosen for the
+  touchscreen was dropped on the way to Kinesis, which would have used the first
+  monitor instead. It needs a Kinesis that reads touchscreens.
+- **Each screen has its own layout again** — picked in the bar under Kinesis, a
+  layout changed on every screen. It now changes on the screen of that bar, and
+  is kept. Settings → Layouts has a list per screen, to change it or to go back
+  to the default one.
+- **The Panorama is below the windows** — it was above them, so a window that
+  reached its screen vanished behind it. Nothing can be behind it now. A video
+  or a guest window that no zone shows (another page, a panel open over it)
+  waits in a hidden workspace, its sound goes on, and it comes back with its
+  zone.
+- **Panorama keeps its page dots in the Shortcuts profile** — the page selector
+  at the bottom centre was hidden there, which left no visible way to the other
+  pages. It now shows under the module strip.
 - **Installing Kinesis from source no longer closes `/usr`** — extracting the
   archive as root set `/usr` and its folders to mode 700 for a moment. If the
   install stopped right then, no program could start for ordinary users, `sudo`
@@ -21,6 +42,11 @@ and this project adheres to
 
 ### Added
 
+- **Panorama moves** — cards come in one after the other when the page changes,
+  the notifications drawer and the now-playing pill slide in, values and the
+  digital clock roll from one figure to the next, gauges follow with a spring.
+  Lists show placeholders while they load, and layouts, sorting and music tabs
+  are segmented selectors. Reduced motion turns the movement off.
 - **The setup window opens on a Prerequisites step** — it shows the state of the
   computer, what is missing and the optional dependencies, with a button to check
   again. The steps are now numbered in a column on the left: a step already seen
@@ -65,13 +91,14 @@ and this project adheres to
   follow the same rule. Screen colors work there; the night light widget is not
   offered, because it drives hyprsunset, which only works on Hyprland. Widgets
   can read `hd.compositor` (MLG-800).
-- **Window layouts in the bar** — next to the three desktop modes, one button per
-  layout the compositor knows: dwindle, master, scrolling and monocle, plus the
-  boundless canvas (`free`) on Kinesis. The current one is highlighted, per
-  screen. On Hyprland it is the same setting as Settings → Layouts, and the
-  buttons go away when that plugin is off; a workspace with its own layout keeps
-  it. When the bar runs out of room, they fold into one button showing the
-  current layout, and a click moves to the next one (MLG-818).
+- **Desktop mode and window layout in the bar** — one button shows what is in
+  place on this screen: the icon of the desktop mode, then the icon and name of
+  the layout. A click opens a menu where every choice has its name: the three
+  desktop modes, and each layout the compositor knows (dwindle, master, scrolling
+  and monocle, plus the boundless canvas, `free`, on Kinesis). On Hyprland the
+  layout is the same setting as Settings → Layouts, and it leaves the bar when
+  that plugin is off; a workspace with its own layout keeps it. When the bar runs
+  out of room, the layout name goes first (MLG-818).
 - **Settings stay in front and move by their header** — the window opens
   floating, centered, above the others and on every workspace, and is dragged by
   its header. The dialogs it opens come in front of it (MLG-820).
@@ -201,6 +228,19 @@ and this project adheres to
   Folders you never set use the default view. *Sort and filter* resets the view
   of the folder; Settings forgets them all or turns this off (MLG-783).
 
+- **Automatic align & color** — a window across two screens can break into a
+  step, or change tint, when the layout and the panels disagree. The new button
+  in Settings → Screens, next to “Automatic layout”, opens an assistant: choose
+  the two screens, point your phone at the code, and take one photo of the test
+  chart shown on both. hyprdesk measures the offset along the shared edge and the
+  colour difference, shows them, and applies them if you agree; position and
+  colours can then be touched up by eye, or put back. The page the phone opens is
+  served by your computer on the local network only, while the assistant is open
+  and behind a code drawn each time; the photo stays in memory. No phone: choose a photo, or adjust by eye. Also
+  `hyprdesk screen-match`. Colours need gamma tables: with `AQ_NO_ATOMIC=1`,
+  Hyprland has none, so only the position changes and the assistant says why
+  (MLG-827).
+
 ### Changed
 
 - **Installer: the Kinesis name, a clearer mode, missing dependencies up front**
@@ -214,6 +254,9 @@ and this project adheres to
   programs are named in the preflight checks and on the first page of the
   assistant, before anything changes; the terminal assistant asks about the
   optional ones there (MLG-829).
+- **Screens plan** — disabled screens are drawn too, dimmed, to the right of the
+  active ones; a click opens their settings. Each screen's label shrinks to fit
+  its tile, and drops its last lines on a very flat one (MLG-826).
 - **One name: the applications are now `kinesis-…`** — the programs of the seven
   stand-alone applications change prefix: `kinesis-scout` (HyprFiles),
   `kinesis-term` (HyprTerm), `kinesis-perfmon` (HyprPerf), `kinesis-store`

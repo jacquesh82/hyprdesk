@@ -562,6 +562,36 @@ pub struct Tiling {
     pub options: BTreeMap<String, OptValue>,
 }
 
+/// Règle qui vise les workspaces d'un écran : la clé de `Tiling::workspaces`
+/// du rangement choisi pour lui dans la barre.
+pub fn screen_key(monitor: &str) -> String {
+    format!("m[{monitor}]")
+}
+
+impl Tiling {
+    /// Layouts par workspace, dans l'ordre des règles : la dernière qui convient
+    /// l'emporte, donc ceux des écrans d'abord, puis ceux des workspaces.
+    fn rules(&self) -> impl Iterator<Item = (&String, &String)> {
+        let of_screen = |w: &str| w.starts_with("m[");
+        let (screens, own): (Vec<_>, Vec<_>) =
+            self.workspaces.iter().partition(|(w, _)| of_screen(w));
+        screens.into_iter().chain(own)
+    }
+
+    /// Ce que la barre règle même quand le paquet Layouts est coupé : le
+    /// rangement de chaque écran.
+    pub fn screens_only(&self) -> Tiling {
+        let mut t = Tiling::default();
+        t.workspaces.extend(
+            self.workspaces
+                .iter()
+                .filter(|(w, _)| w.starts_with("m["))
+                .map(|(w, l)| (w.clone(), l.clone())),
+        );
+        t
+    }
+}
+
 /// Layouts demandés par hyprdesk : le layout par défaut et ceux des
 /// workspaces (celui de hyprland.lua s'y ajoute, lu dans Hyprland).
 pub fn in_use(t: &Tiling) -> Vec<String> {
@@ -575,6 +605,7 @@ pub fn in_use(t: &Tiling) -> Vec<String> {
 /// Nom accepté : layout intégré, personnalisé de hyprdesk, ou `lua:<nom>`.
 pub fn valid_name(name: &str) -> bool {
     BUILTIN.iter().any(|(n, _)| *n == name)
+        || name == crate::compositeur::PLAN_LIBRE
         || CUSTOM.iter().any(|c| c.name == name)
         || name
             .strip_prefix("lua:")
@@ -641,7 +672,7 @@ pub fn file_lua(t: &Tiling) -> String {
     if !opts.is_empty() {
         lua += &format!("hl.config({})\n", crate::hyprset::nested(&opts));
     }
-    for (ws, l) in &t.workspaces {
+    for (ws, l) in t.rules() {
         lua += &format!(
             "hl.workspace_rule({{ workspace = \"{}\", layout = \"{}\" }})\n",
             hyprpanel_core::ipc::lua_escape(ws),
@@ -679,7 +710,7 @@ pub fn apply_lua(t: &Tiling) -> String {
             );
         }
     }
-    for (ws, l) in &t.workspaces {
+    for (ws, l) in t.rules() {
         lua += &format!(
             "pcall(function() table.insert(__hyprdesk_tiling, hl.workspace_rule({{ workspace = \"{}\", layout = \"{}\" }})) end)\n",
             hyprpanel_core::ipc::lua_escape(ws),
@@ -756,6 +787,7 @@ mod tests {
     fn noms_et_lua() {
         assert!(valid_name("master") && valid_name("grid") && valid_name("lua:mien"));
         assert!(!valid_name("nimporte") && !valid_name("lua:") && !valid_name("lua:a\"b"));
+        assert!(valid_name("free"), "le plan libre de Kinesis");
         assert_eq!(hypr_name("grid"), "lua:hyprdesk-grid");
         assert_eq!(hypr_name("lua:mien"), "lua:mien");
         let mut t = Tiling {
@@ -786,6 +818,18 @@ mod tests {
         assert!(lua.contains(
             "__hyprdesk_tiling_keys = \"dwindle.preserve_split general.layout master.mfact master.orientation ws:3\""
         ));
+        // Le layout d'un workspace l'emporte sur celui de son écran : après lui.
+        t.workspaces.insert(screen_key("DP-4"), "scrolling".into());
+        t.workspaces.insert("name:web".into(), "master".into());
+        for lua in [apply_lua(&t), file_lua(&t)] {
+            let place = |s: &str| lua.find(s).unwrap_or_else(|| panic!("{s} : {lua}"));
+            let screen = place(r#"workspace = "m[DP-4]", layout = "scrolling""#);
+            assert!(screen < place(r#"workspace = "3""#));
+            assert!(screen < place(r#"workspace = "name:web""#));
+        }
+        let bar = t.screens_only();
+        assert_eq!(bar.workspaces.len(), 1);
+        assert!(bar.layout.is_none() && bar.options.is_empty());
         // Chaque option désigne bien une option de Hyprland, et se vérifie.
         for o in OPTIONS {
             assert!(SECTIONS.contains(&o.section), "{}", o.path());

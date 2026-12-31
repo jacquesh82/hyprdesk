@@ -64,6 +64,9 @@ pub enum Msg {
 pub fn effective(cfg: &Config) -> Tiling {
     if cfg.plugin_on(INFO.id) {
         cfg.general.tiling.clone()
+    } else if crate::compositeur::actuel().retient_le_rangement() {
+        // La barre propose les rangements même sans le paquet.
+        cfg.general.tiling.screens_only()
     } else {
         Tiling::default()
     }
@@ -237,13 +240,26 @@ impl App {
         } else {
             1
         };
-        let rows = names.chunks(per_row).map(|pair| {
-            row(pair.iter().map(|ws| {
+        // Les écrans d'abord : ce que règle aussi le menu de la barre.
+        names.retain(|w| !w.starts_with("m["));
+        let mut screens: Vec<String> = self.monitors.iter().map(|m| m.name.clone()).collect();
+        screens.sort();
+        let key = |m: &String| (tiling::screen_key(m), m.clone());
+        let screens: Vec<(String, String)> = screens.iter().map(key).collect();
+        let names: Vec<(String, String)> = names
+            .into_iter()
+            .map(|w| {
+                let label = crate::tr!("Workspace {ws}", ws = w);
+                (w, label)
+            })
+            .collect();
+        let line = |pair: &[(String, String)]| {
+            row(pair.iter().map(|(ws, label)| {
                 let now = t.workspaces.get(ws).cloned();
                 let sel = ws_choices.iter().find(|c| c.value == now).cloned();
                 let w = ws.clone();
                 row![
-                    text(crate::tr!("Workspace {ws}", ws = ws))
+                    text(label.clone())
                         .font(self.font)
                         .size(crate::ui::tokens::ts(13.0))
                         .width(label_w)
@@ -263,7 +279,9 @@ impl App {
             }))
             .spacing(16)
             .into()
-        });
+        };
+        let rows: Vec<Element<'_, UiMsg>> = names.chunks(per_row).map(line).collect();
+        let screen_rows: Vec<Element<'_, UiMsg>> = screens.chunks(per_row).map(line).collect();
         column![
             self.section("Layout par défaut"),
             self.field("Layout des workspaces", "layout", default_pick),
@@ -274,6 +292,12 @@ impl App {
                      fenêtre à la fois, en plein écran."
                 )
                 .into()
+            ),
+            self.section("Par écran"),
+            self.field(
+                "Layout de chaque écran",
+                "layout_workspaces",
+                column(screen_rows).spacing(8)
             ),
             self.section("Par workspace"),
             self.field(
