@@ -1776,6 +1776,14 @@ pub static KEYS: &[Key] = keys![
             s.panorama = Some(p); Ok(())
         },
         |s| { if let Some(p) = s.panorama.as_mut() { let d = crate::panorama::design::Design::default(); let _ = p.design.set("metrics", &d.get("metrics").unwrap_or_default()); } };
+    "panorama.design.indicators", "panorama", "cpu,cpu_hist,cpu_temp,load,gpu,gpu_hist,gpu_temp,vram,net,net_hist,net_up,ram,swap,top,disk_io,uptime,kperf — page Système (-disk:<dossier> retire un disque)",
+        |c| c.general.panorama.design.get("indicators").unwrap_or_default(),
+        |s, v, c| {
+            let mut p = s.panorama.clone().unwrap_or_else(|| c.general.panorama.clone());
+            p.design.set("indicators", v)?;
+            s.panorama = Some(p); Ok(())
+        },
+        |s| { if let Some(p) = s.panorama.as_mut() { let d = crate::panorama::design::Design::default(); let _ = p.design.set("indicators", &d.get("indicators").unwrap_or_default()); } };
     "panorama.design.history_seconds", "panorama", "15..600 — durée de l’historique des courbes",
         |c| c.general.panorama.design.get("history_seconds").unwrap_or_default(),
         |s, v, c| {

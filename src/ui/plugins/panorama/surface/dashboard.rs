@@ -524,6 +524,11 @@ impl App {
             }
         };
         let audio = d.shortcut_profile == "audio";
+        // Profil Vidéo : les plateformes sont au milieu, ou dans la colonne de
+        // la lecture en cours.
+        if d.shortcut_profile == "video" && !self.panorama.framing {
+            return self.panorama_video_column(size, target);
+        }
         let radio_tab = audio && self.panorama.music_tab == "radio";
         // Musique : onglets Playlist et Webradio ; Vidéo : un titre.
         let mut head = if audio {
@@ -1263,6 +1268,21 @@ impl App {
             .spacing(gap)
             .padding(8)
             .into();
+        }
+        if d.shortcut_profile == "video"
+            && let Some(keys) = self.panorama_video_keys(
+                Size::new(
+                    size.width - 16.0,
+                    size.height - 16.0 - seg_h - PAGER - 2.0 * gap,
+                ),
+                gap,
+                target,
+            )
+        {
+            return column![tabs, paging(keys), pager]
+                .spacing(gap)
+                .padding(8)
+                .into();
         }
         // La télécommande garde son pavé de trois colonnes.
         let columns = (d.shortcut_columns as usize).max(1);

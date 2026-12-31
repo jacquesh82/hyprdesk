@@ -4099,7 +4099,9 @@ impl App {
                     .filter(|w| crate::widgets::controls::SOURCES.contains(&w.type_id.as_str())),
             );
         }
-        if (self.bar_has(&config::BarItem::Volume) || controls_visible)
+        if (self.bar_has(&config::BarItem::Volume)
+            || controls_visible
+            || self.panorama_volume_shown())
             && !bar::VOLUME_WATCH.load(std::sync::atomic::Ordering::Relaxed)
             && !self.pending_widgets.contains("bar:volume")
             && self

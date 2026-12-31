@@ -195,6 +195,18 @@ l'écran voisin. Un appui à côté de la vidéo, ou sur la croix, rend la
 composition. Fermer la vidéo, ouvrir une autre source ou changer de profil la
 rend aussi.
 
+## Profil Vidéo
+
+- **À gauche**, les commandes : reculer, lire, avancer ; le volume, sur une
+  barre à tirer ; suivant et côte à côte ; l'interrupteur qui ramène ici les
+  vidéos du navigateur en PiP ou en plein écran. Si la place manque, la grille
+  des touches les remplace.
+- **Au milieu**, tant que rien ne joue, les plateformes en grandes tuiles.
+- **À droite**, l'envoi depuis le téléphone. Le code à scanner ne s'affiche
+  qu'après un appui et s'efface au bout de trois minutes : qui le scanne pilote
+  le lecteur. Pendant une lecture, la colonne montre ce qui joue, **Mode
+  Cinéma**, **Fermer** et les autres plateformes.
+
 ## Styles des widgets
 
 - Horloge : `digital`, `flip`, `analog`, avec secondes et date indépendantes.
@@ -202,6 +214,13 @@ rend aussi.
   `uptime`, `cpu_temp`, `gpu_temp`. Les températures viennent de hwmon ; un
   capteur absent affiche **—**. Aucun chiffre n'est inventé. Les courbes
   conservent 15 à 600 relevés d'une seconde lorsque Panorama est affiché.
+- Page Système (`perf`) : un bloc par sujet — processeur, carte graphique,
+  réseau, mémoire, stockage — et les blocs montrés se partagent tout l'écran.
+  Le bouton aux curseurs ouvre le choix de ce qui s'affiche ; le même choix est
+  dans Réglages → Panorama → Style. Un appui sur un bloc (sauf Réseau) ouvre
+  le gestionnaire des tâches, trié sur cette mesure. La valeur d'une courbe se
+  lit sous la souris. Les disques branchés s'affichent d'eux-mêmes ; `-disk:/dossier`
+  en retire un. Une ancienne page Système non retouchée devient celle-ci.
 - Média : `standard`, `vinyl`, `compact`. Le lecteur et la pochette viennent de
   MPRIS ; les boutons pilotent le lecteur en cours.
 - Calendrier : mois courant, date du jour mise en évidence.
@@ -237,6 +256,7 @@ hd.config({ panorama = {
     date = true,
     system_style = "graphs",
     metrics = "cpu,ram,cpu_temp,gpu_temp",
+    indicators = "cpu,cpu_hist,cpu_temp,gpu,gpu_hist,ram,top,uptime,kperf",
     history_seconds = 120,
     media_style = "vinyl",
     shortcut_columns = 4,

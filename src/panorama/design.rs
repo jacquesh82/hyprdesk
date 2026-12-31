@@ -51,23 +51,27 @@ impl Page {
         }
     }
 
-    /// Page Système : le plus de mesures possible, en graphiques.
+    /// Page Système : les indicateurs choisis (`indicators`), sur tout l'écran.
     pub fn system() -> Page {
+        Page {
+            name: "Système".into(),
+            tiles: vec![Tile::new(super::perf::ID, 0.0, 0.0, 1.0, 1.0)],
+        }
+    }
+
+    /// L'ancienne page Système : huit courbes en deux rangées, enregistrée
+    /// telle quelle avec d'autres pages. Elle devient la nouvelle.
+    fn old_system() -> Vec<Tile> {
         let ids = [
             "cpu", "ram", "gpu", "vram", "cpu_temp", "gpu_temp", "disk", "load",
         ];
-        let tiles = ids
-            .iter()
+        ids.iter()
             .enumerate()
             .map(|(i, id)| {
                 let (c, r) = ((i % 4) as f32, (i / 4) as f32);
                 Tile::new(&format!("metric:{id}"), c * 0.25, r * 0.5, 0.25, 0.5)
             })
-            .collect();
-        Page {
-            name: "Système".into(),
-            tiles,
-        }
+            .collect()
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -323,6 +327,7 @@ impl Tile {
             && self.widget != "playlist"
             && self.widget != "updates"
             && self.widget != "modules"
+            && self.widget != super::perf::ID
             && metric_of(&self.widget).is_none()
             && !self
                 .widget
@@ -552,6 +557,8 @@ pub struct Design {
     pub date: bool,
     pub system_style: String,
     pub metrics: String,
+    /// Indicateurs de la page Système (`super::perf`).
+    pub indicators: String,
     pub history_seconds: f32,
     pub media_style: String,
     pub shortcut_columns: f32,
@@ -588,6 +595,7 @@ impl Default for Design {
             shortcut_columns: 4.0,
             shortcut_profile: "system".into(),
             metrics: "cpu,ram,disk,load,uptime".into(),
+            indicators: super::perf::DEFAULT.into(),
             tiles: vec![
                 Tile::new("clock", 0.0, 0.0, 0.25, 1.0),
                 Tile::new("media", 0.27, 0.0, 0.46, 1.0),
@@ -733,6 +741,7 @@ impl Design {
             "system_style" => &self.system_style,
             "media_style" => &self.media_style,
             "metrics" => &self.metrics,
+            "indicators" => &self.indicators,
             "shortcut_profile" => &self.shortcut_profile,
             _ => return None,
         })
@@ -806,14 +815,18 @@ impl Design {
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .collect();
-                if ids.is_empty() || ids.len() > 8 || ids.iter().any(|id| !METRICS.contains(id)) {
+                if ids.is_empty()
+                    || ids.len() > METRICS.len()
+                    || ids.iter().any(|id| !METRICS.contains(id))
+                {
                     return Err(
-                        "Mesures : cpu, ram, gpu, vram, disk, load, uptime, cpu_temp, gpu_temp (1 à 8)."
+                        "Mesures : cpu, ram, gpu, vram, disk, load, uptime, cpu_temp, gpu_temp (1 à 9)."
                             .into(),
                     );
                 }
                 self.metrics = ids.join(",");
             }
+            "indicators" => self.indicators = super::perf::parse(value)?,
             "wallpaper" => self.wallpaper = value.trim().into(),
             "font_family" => self.font_family = value.trim().into(),
             "background" | "foreground" | "accent" => {
@@ -877,10 +890,12 @@ impl Design {
         let wallpaper = self.wallpaper.clone();
         let shortcuts = self.shortcuts.clone();
         let profile = self.shortcut_profile.clone();
+        let indicators = self.indicators.clone();
         *self = Self::default();
         self.wallpaper = wallpaper;
         self.shortcuts = shortcuts;
         self.shortcut_profile = profile;
+        self.indicators = indicators;
         self.preset = id.into();
         if id == "cinematic" {
             return Ok(());
@@ -950,6 +965,7 @@ const TEXTS: &[&str] = &[
     "system_style",
     "media_style",
     "metrics",
+    "indicators",
     "shortcut_profile",
 ];
 const NUMBERS: &[&str] = &[
@@ -1106,6 +1122,9 @@ pub fn pages_from_lua(l: &Table) -> mlua::Result<Vec<Page>> {
                 page.validate().map_err(err)?;
                 // Jamais deux zones l'une sur l'autre à l'écran.
                 separate(&mut page.tiles);
+                if page.tiles == Page::old_system() {
+                    page.tiles = Page::system().tiles;
+                }
                 out.push(page);
             }
             _ => return Err(err("panorama.pages : page { name, tiles } attendue.".into())),
@@ -1349,8 +1368,29 @@ mod tests {
     }
 
     #[test]
+    fn l_ancienne_page_systeme_devient_la_nouvelle() {
+        let lua = mlua::Lua::new();
+        let read = |pages: &[Page]| {
+            let t: Table = lua.load(pages_lua(pages)).eval().unwrap();
+            pages_from_lua(&t).unwrap()
+        };
+        let old = Page {
+            name: "Mes mesures".into(),
+            tiles: Page::old_system(),
+        };
+        let mut other = old.clone();
+        other.tiles.pop();
+        let got = read(&[old, Page::system(), other.clone()]);
+        assert_eq!(got[0].name, "Mes mesures");
+        assert_eq!(got[0].tiles, Page::system().tiles);
+        assert_eq!(got[1], Page::system());
+        assert_eq!(got[2], other, "une page retouchée reste comme elle est");
+    }
+
+    #[test]
     fn bad_values_are_rejected() {
         for src in [
+            "{ indicators = 'cpu,typo' }",
             "{ padding = -1 }",
             "{ text_scale = 0 }",
             "{ accent = 'purple' }",

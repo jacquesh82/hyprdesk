@@ -118,8 +118,11 @@ enum VideoState<'a> {
     Hole,
     /// La vidéo est dans une autre zone.
     Elsewhere,
-    /// Aucune vidéo, plateformes listées à côté : le mode d'emploi.
+    /// Aucune vidéo, sources listées à côté : le mode d'emploi.
     Guide,
+    /// Aucune vidéo, profil Vidéo : les plateformes sur toute la zone,
+    /// qui prend (`true`, portrait) ou non la largeur de l'écran.
+    Platforms(bool),
 }
 
 impl App {
@@ -1100,6 +1103,7 @@ impl App {
             }
             PMsg::CastCard(on) => {
                 self.panorama.cast_card = on;
+                self.panorama.cast_at = on.then(std::time::Instant::now);
                 self.panorama.last_press = Some(std::time::Instant::now());
                 Task::none()
             }
@@ -2262,6 +2266,9 @@ impl App {
                 iced::Size::new(content.w, content.h),
                 p.index.is_none(),
             ),
+            crate::panorama::perf::ID => {
+                self.panorama_perf(s, iced::Size::new(content.w, content.h), geo.target)
+            }
             "clock" => self.panorama_clock(&z, fg),
             "playlist" => self.panorama_playlist(iced::Size::new(content.w, content.h), geo.target),
             "hue" => self.panorama_hue(iced::Size::new(content.w, content.h), geo.target),
@@ -2301,13 +2308,16 @@ impl App {
                 )
             }
             "video" => {
-                // La liste des plateformes est déjà à l'écran : le lecteur
-                // explique comment s'en servir au lieu de la répéter.
+                // Profil Vidéo : les plateformes ici, la colonne à côté dit
+                // comment envoyer une vidéo. Profil Musique : la liste est à
+                // côté, le lecteur explique comment s'en servir.
                 let listed = geo.panes.iter().any(|q| q.widget == "playlist");
+                let video = self.cfg.general.panorama.design.shortcut_profile == "video";
                 let state = match &self.panorama.video {
                     _ if video_at != Some(p.rect) => VideoState::Elsewhere,
                     Some(v) if v.address.is_some() => VideoState::Hole,
                     Some(v) if v.error.is_none() => VideoState::Opening(&v.name),
+                    _ if listed && video => VideoState::Platforms(content.w >= s.w - 0.5),
                     _ if listed => VideoState::Guide,
                     _ => VideoState::Tiles,
                 };
@@ -2316,7 +2326,10 @@ impl App {
                 // ici : ils doublaient ceux du carrousel, juste dessous au
                 // centre (MLG-613). Une vidéo qui arrive reprend toute la
                 // zone.
-                if !matches!(state, VideoState::Guide | VideoState::Tiles) {
+                if !matches!(
+                    state,
+                    VideoState::Guide | VideoState::Tiles | VideoState::Platforms(_)
+                ) {
                     self.panorama_video(&z, content, state, fg)
                 } else {
                     let page = usize::from(self.panorama_player_news());
@@ -2711,6 +2724,15 @@ impl App {
                     .color(dim)
                     .into(),
             ),
+            VideoState::Platforms(across) => self.panorama_platforms(
+                iced::Size::new(area.w, area.h),
+                z.target,
+                across,
+                self.panorama
+                    .video
+                    .as_ref()
+                    .and_then(|v| v.error.as_deref()),
+            ),
             VideoState::Guide => {
                 let error = self.panorama.video.as_ref().and_then(|v| v.error.clone());
                 let size = (z.unit * 0.05).clamp(13.0, 22.0);
@@ -2950,7 +2972,7 @@ impl App {
 static CAST_QR: std::sync::Mutex<Option<(std::time::Instant, String, image::Handle)>> =
     std::sync::Mutex::new(None);
 
-fn cast_qr() -> Option<(String, image::Handle)> {
+pub(super) fn cast_qr() -> Option<(String, image::Handle)> {
     let mut g = CAST_QR.lock().ok()?;
     if let Some((at, url, h)) = g.as_ref()
         && at.elapsed() < Duration::from_secs(30)
@@ -2970,6 +2992,19 @@ fn cast_qr() -> Option<(String, image::Handle)> {
 }
 
 impl App {
+    /// Le code affiché depuis trop longtemps s'efface : qui le scanne pilote
+    /// le lecteur.
+    pub(super) fn panorama_code_expires(&mut self) {
+        if self
+            .panorama
+            .cast_at
+            .is_some_and(|t| t.elapsed() >= super::video::CODE_SHOWN)
+        {
+            self.panorama.cast_card = false;
+            self.panorama.cast_at = None;
+        }
+    }
+
     /// Carte « Téléphone » de la zone vidéo : QR code de la page du cast,
     /// mode d'emploi, état du serveur (MLG-217, MLG-218).
     fn panorama_cast_card(&self, z: &layout::Zones, area: Rect, fg: Color) -> Element<'_, Msg> {

@@ -27,6 +27,7 @@
 ---@field date? boolean
 ---@field system_style? "cards"|"gauges"|"graphs"
 ---@field metrics? string
+---@field indicators? string
 ---@field history_seconds? integer
 ---@field media_style? "standard"|"vinyl"|"compact"
 ---@field shortcut_profile? "video"|"audio"|"system"

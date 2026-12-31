@@ -45,7 +45,7 @@ struct Preview {
     dialogue: super::filechooser::Dialogue,
 }
 
-const SCENES: [&str; 271] = [
+const SCENES: [&str; 274] = [
     "desktop",
     "typography",
     "icons",
@@ -260,6 +260,9 @@ const SCENES: [&str; 271] = [
     "panorama-streamdeck-vide",
     "panorama-streamdeck-bande",
     "panorama-streamdeck-reglages",
+    "panorama-indicateurs",
+    "panorama-plateformes",
+    "panorama-lecture",
     "panorama-config-style",
     "panorama-config-composition",
     "panorama-config-shortcuts",
@@ -4999,7 +5002,7 @@ impl Preview {
             });
             self.app.sizes.insert(self.desktop, self.size);
             let page = match SCENES[self.scene] {
-                "panorama-system" => 1,
+                "panorama-system" | "panorama-indicateurs" => 1,
                 "panorama-clock" => 2,
                 "panorama-video" => 3,
                 _ => 0,
@@ -5104,6 +5107,22 @@ impl Preview {
             for shortcut in &self.app.cfg.general.panorama.design.shortcuts.clone() {
                 let icon = self.app.builtin_icon(&shortcut.icon);
                 self.app.named_icons.insert(shortcut.icon.clone(), icon);
+            }
+            // Page Système et choix de ses indicateurs ; profil Vidéo, sans rien
+            // de lancé puis pendant une lecture.
+            panorama::perf::demo(&mut self.app);
+            self.app.panorama.perf.editing = SCENES[self.scene] == "panorama-indicateurs";
+            if matches!(
+                SCENES[self.scene],
+                "panorama-plateformes" | "panorama-lecture"
+            ) {
+                let c = &mut Arc::make_mut(&mut self.app.cfg).general.panorama;
+                c.layout = Layout::Dashboard;
+                c.design.shortcut_profile = "video".into();
+                self.app.volume = Some((0.42, false));
+                if SCENES[self.scene] == "panorama-lecture" {
+                    self.app.panorama.video = Some(panorama::preview_video("Netflix"));
+                }
             }
             // Webradio : profil Musique, onglet Webradio, une radio qui se
             // connecte et une recherche par genre (Panorama et Réglages).
