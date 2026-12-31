@@ -20,6 +20,11 @@ and this project adheres to
 - **The Panorama's curves cost less** — they were redrawn 30 times a second for
   figures that change once a second, even with the session locked. They now
   glide at 10 images a second, and stop when nobody can see the screen.
+- **Closing Settings gives the whole screen back** — on Kinesis, changing the
+  layout or the universe of a screen while the Settings or assistant drawer was
+  open left its room reserved after it closed: windows stopped short of the
+  right side. Closing the drawer without changing anything could also lose the
+  layout and the universe of the screen.
 - **The Panorama's System page tells the truth from the start** — its curves
   began at zero, and the programs using the most memory showed names such as
   `session-30` or `python3`. The desktop now counts as one line, and services
