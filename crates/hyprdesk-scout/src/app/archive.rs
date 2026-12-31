@@ -4,7 +4,6 @@
 use super::*;
 use crate::archive_content::{self, Listing};
 use crate::browser::{ArchiveAction, ArchiveNotice, ArchiveState, ArchiveView};
-use std::sync::atomic::AtomicBool;
 
 /// Échec d'une lecture : verrouillée (et si le mot de passe était faux), ou
 /// l'erreur de l'outil.
@@ -54,12 +53,14 @@ impl App {
             async move {
                 tokio::task::spawn_blocking(move || {
                     let password = Some(password.get()).filter(|p| !p.is_empty());
-                    archive_content::list(&path, password, &AtomicBool::new(false)).map_err(|e| {
-                        (
-                            crate::archive::locked(&e).map(|lock| lock.wrong),
-                            e.to_string(),
-                        )
-                    })
+                    archive_content::list(&path, password, &crate::fs::Signal::default()).map_err(
+                        |e| {
+                            (
+                                crate::archive::locked(&e).map(|lock| lock.wrong),
+                                e.to_string(),
+                            )
+                        },
+                    )
                 })
                 .await
                 .unwrap_or_else(|e| Err((None, e.to_string())))

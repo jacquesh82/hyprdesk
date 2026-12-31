@@ -459,6 +459,9 @@ fn glyph<'a>(name: &'static str, edge: f32, color: Color) -> El<'a> {
             "M9 18V6l11-3v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zm11-2a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"
         }
         "play" => "M4 5h16v14H4zm6 4 5 3-5 3z",
+        "pause" => "M8 5v14m8-14v14",
+        "resume" => "M7 4.5 19 12 7 19.5z",
+        "stop" => "M6 6h12v12H6z",
         "activity" => "M3 13h4l3-7 4 12 3-5h4",
         // Prise de glissé : six points (MLG-563).
         "grip" => "M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01",

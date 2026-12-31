@@ -7,6 +7,7 @@ use crate::{
     operations::{self, Collision, Operation},
     preview,
 };
+use std::time::Duration;
 use std::{
     ffi::OsString,
     fs,
@@ -1273,6 +1274,172 @@ fn transfers_report_bytes() {
         |progress| reports.push(progress),
     );
     assert_eq!(reports.last().unwrap().total_bytes, 0);
+}
+
+/// Un fichier creux ne compte que pour ses données : c'est ce que le disque
+/// lit et écrit.
+#[test]
+fn a_sparse_file_counts_for_its_data() {
+    use std::os::unix::fs::{FileExt, MetadataExt};
+    let root = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let source = root.path().join("disque.img");
+    let file = std::fs::File::create(&source).unwrap();
+    file.write_all_at(&vec![7; 1 << 20], 0).unwrap();
+    file.set_len(256 << 20).unwrap();
+    file.sync_all().unwrap();
+    let used = file.metadata().unwrap().blocks() * 512;
+    if used >= 256 << 20 {
+        eprintln!("This file system has no sparse files");
+        return;
+    }
+    let destination = root.path().join("destination");
+    std::fs::create_dir(&destination).unwrap();
+    let mut reports = Vec::new();
+    operations::execute(
+        Operation::Transfer {
+            sources: vec![source],
+            destination,
+            cut: false,
+            collision: Collision::Stop,
+        },
+        &Cancel::default(),
+        |progress| reports.push(progress),
+    );
+    let last = reports.last().unwrap();
+    assert_eq!((last.bytes, last.total_bytes), (used, used));
+}
+
+/// Vers un autre volume, la comparaison se voit et compte dans la barre.
+/// Suspendue, elle n'avance plus et la source reste ; arrêtée pendant la
+/// pause, rien n'est laissé à l'arrivée.
+#[test]
+fn a_cross_volume_move_pauses_resumes_and_stops() {
+    use crate::operations::Phase;
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
+    for (phase, stop) in [
+        (Phase::Copy, false),
+        (Phase::Check, false),
+        (Phase::Copy, true),
+        (Phase::Check, true),
+    ] {
+        let Some((origin, destination)) = two_volumes() else {
+            return;
+        };
+        let source = origin.path().join("machines");
+        std::fs::create_dir(&source).unwrap();
+        for index in 0..4 {
+            std::fs::write(
+                source.join(format!("{index}.img")),
+                vec![index + 1; 4 << 20],
+            )
+            .unwrap();
+        }
+        let cancel = Cancel::default();
+        let count = AtomicUsize::new(0);
+        let reports = Mutex::new(Vec::new());
+        let outcome = std::thread::scope(|scope| {
+            let work = scope.spawn(|| {
+                operations::execute(
+                    Operation::Transfer {
+                        sources: vec![source.clone()],
+                        destination: destination.path().to_path_buf(),
+                        cut: true,
+                        collision: Collision::Stop,
+                    },
+                    &cancel,
+                    |progress| {
+                        let first = count.load(Ordering::SeqCst) == 0;
+                        if first && progress.phase == phase {
+                            cancel.pause(true);
+                            count.fetch_add(1, Ordering::SeqCst);
+                        }
+                        reports.lock().unwrap().push(progress);
+                    },
+                )
+            });
+            while count.load(Ordering::SeqCst) == 0 {
+                assert!(!work.is_finished());
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            std::thread::sleep(Duration::from_millis(150));
+            let seen = reports.lock().unwrap().len();
+            std::thread::sleep(Duration::from_millis(400));
+            assert_eq!(reports.lock().unwrap().len(), seen, "{phase:?}");
+            assert!(!work.is_finished());
+            assert_eq!(std::fs::read_dir(&source).unwrap().count(), 4);
+            assert!(!destination.path().join("machines").exists());
+            if stop {
+                cancel.store(true, Ordering::SeqCst);
+            } else {
+                cancel.pause(false);
+            }
+            work.join().unwrap()
+        });
+        let left = std::fs::read_dir(destination.path()).unwrap().count();
+        assert_eq!(outcome.cancelled, stop, "{:?}", outcome.errors);
+        assert_eq!(source.exists(), stop);
+        assert_eq!(left, usize::from(!stop));
+        if stop {
+            assert_eq!(std::fs::read_dir(&source).unwrap().count(), 4);
+            continue;
+        }
+        let reports = reports.into_inner().unwrap();
+        let total = 16 << 20;
+        assert!(reports.iter().any(|p| p.phase == Phase::Check));
+        assert!(reports.iter().any(|p| p.phase == Phase::Finish));
+        assert!(
+            reports
+                .windows(2)
+                .all(|pair| pair[0].share() <= pair[1].share())
+        );
+        let last = reports.last().unwrap();
+        assert_eq!((last.bytes, last.checked), (total, total));
+        assert_eq!((last.total_bytes, last.total_checked), (total, total));
+    }
+}
+
+/// Un outil lancé pour une opération (cp, 7z, tar) s'arrête vraiment
+/// pendant la pause, puis repart.
+#[test]
+fn a_pause_holds_the_tool() {
+    let root = tempfile::tempdir().unwrap();
+    let log = root.path().join("log");
+    let mut command = std::process::Command::new("sh");
+    command
+        .args(["-c", "while :; do echo x >> \"$0\"; sleep 0.01; done"])
+        .arg(&log);
+    let size = || std::fs::metadata(&log).map_or(0, |meta| meta.len());
+    let wait = |more_than: u64| {
+        let start = std::time::Instant::now();
+        while size() <= more_than {
+            assert!(start.elapsed().as_secs() < 10);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let signal = Cancel::default();
+    let mut tool = crate::archive::Tool::spawn(&mut command).unwrap();
+    wait(0);
+    signal.pause(true);
+    assert!(tool.poll(&signal).unwrap().is_none());
+    std::thread::sleep(Duration::from_millis(100));
+    let held = size();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(size(), held);
+    signal.pause(false);
+    assert!(tool.poll(&signal).unwrap().is_none());
+    wait(held);
+    // Arrêté en pleine pause.
+    signal.pause(true);
+    tool.poll(&signal).unwrap();
+    signal.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert!(tool.poll(&signal).is_err());
+    drop(tool);
+    let stopped = size();
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(size(), stopped);
 }
 
 #[test]

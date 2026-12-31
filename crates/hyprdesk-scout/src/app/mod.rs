@@ -1630,7 +1630,7 @@ impl App {
             }
             Message::JobProgress(id, progress) => {
                 if let Some(job) = self.jobs.iter_mut().find(|job| job.id == id) {
-                    job.progress = progress;
+                    job.advance(progress);
                 }
             }
             Message::NetworkReady(id, job, result) => {
@@ -2044,7 +2044,7 @@ impl App {
                 let result = match event {
                     crate::admin::Event::Progress(progress) => {
                         if let Some(job) = self.jobs.iter_mut().find(|job| job.id == job_id) {
-                            job.progress = progress;
+                            job.advance(progress);
                         }
                         // Premier avancement : sudo a accepté, le dialogue se
                         // ferme et la barre prend le relais.
@@ -2426,7 +2426,7 @@ impl App {
             }
             return Task::none();
         }
-        if self.browsers.len() == 1 && self.active_job.is_some() {
+        if self.browsers.len() == 1 && self.jobs.iter().any(|job| self.running(job)) {
             if let Some(browser) = self.browsers.get_mut(&id) {
                 browser.status = Some(
                     self.lang
@@ -3216,24 +3216,27 @@ impl App {
     }
 
     fn enqueue(&mut self, operation: Operation) -> Task<Message> {
-        let total = operation.len();
-        if total == 0 {
+        if operation.len() == 0 {
             return Task::none();
         }
         let id = self.id();
-        self.jobs.push_back(Job {
-            id,
-            total,
-            progress: operations::Progress::default(),
-            cancel: Cancel::default(),
-            outcome: None,
-            operation,
-            privileged: false,
-        });
+        self.jobs.push_back(Job::new(id, operation, false));
         while self.jobs.len() > 36 && self.jobs.front().is_some_and(|job| job.outcome.is_some()) {
             self.jobs.pop_front();
         }
         self.start_job()
+    }
+
+    /// En cours : ni finie, ni dans la file d'attente.
+    pub fn running(&self, job: &Job) -> bool {
+        job.outcome.is_none() && (job.privileged || Some(job.id) == self.active_job)
+    }
+
+    fn running_job(&mut self, id: u64) -> Option<&mut Job> {
+        let active = self.active_job;
+        self.jobs.iter_mut().find(|job| {
+            job.id == id && job.outcome.is_none() && (job.privileged || Some(id) == active)
+        })
     }
 
     fn start_job(&mut self) -> Task<Message> {

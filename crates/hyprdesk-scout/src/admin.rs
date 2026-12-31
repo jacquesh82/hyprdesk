@@ -14,7 +14,7 @@
 use crate::{
     backend::Password,
     fs::Cancel,
-    operations::{self, Collision, Operation, Outcome, Progress},
+    operations::{self, Collision, Operation, Outcome, Phase, Progress},
 };
 use std::{
     ffi::OsString,
@@ -314,13 +314,34 @@ fn parse(mut args: Vec<OsString>) -> Result<Operation, String> {
     Ok(operation)
 }
 
+/// Ordres du parent sur l'entrée standard du processus root : les
+/// caractères de commande d'un terminal, absents d'un mot de passe (celui
+/// que sudo n'aurait pas demandé reste dans le tube).
+const PAUSE: u8 = 0x13;
+const RESUME: u8 = 0x11;
+
+/// Suit les ordres du parent jusqu'à la fin de l'entrée, qui annule.
+fn obey(mut input: impl std::io::Read, signal: &Cancel) {
+    let mut orders = [0; 256];
+    while let Ok(count @ 1..) = input.read(&mut orders) {
+        for order in &orders[..count] {
+            match *order {
+                PAUSE => signal.pause(true),
+                RESUME => signal.pause(false),
+                _ => {}
+            }
+        }
+    }
+    signal.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Le processus root : joue l'opération, écrit son avancement ligne à ligne
-/// (`{"progress":[éléments,octets,total]}`) puis son bilan en JSON. Une
-/// première ligne d'avancement part aussitôt : elle dit au parent que sudo a
-/// accepté le mot de passe. L'entrée standard fermée par le parent annule.
+/// (`{"progress":[éléments,copiés,à copier,comparés,à comparer,étape]}`)
+/// puis son bilan en JSON. Une première ligne d'avancement part aussitôt :
+/// elle dit au parent que sudo a accepté le mot de passe. L'entrée standard
+/// porte la pause et la reprise ; fermée par le parent, elle annule.
 pub fn main(args: Vec<OsString>) -> std::process::ExitCode {
-    use std::io::{Read, Write};
-    use std::sync::atomic::Ordering;
+    use std::io::Write;
     use std::time::{Duration, Instant};
     let operation = match parse(args) {
         Ok(operation) => operation,
@@ -336,13 +357,7 @@ pub fn main(args: Vec<OsString>) -> std::process::ExitCode {
         .is_ok_and(|stat| rustix::fs::FileType::from_raw_mode(stat.st_mode).is_fifo());
     if piped {
         let cancel = cancel.clone();
-        std::thread::spawn(move || {
-            // Ce qui reste du mot de passe ou rien : seule la fin compte.
-            let mut sink = [0; 256];
-            let mut input = std::io::stdin().lock();
-            while matches!(input.read(&mut sink), Ok(n) if n > 0) {}
-            cancel.store(true, Ordering::Relaxed);
-        });
+        std::thread::spawn(move || obey(std::io::stdin().lock(), &cancel));
     }
     let mut out = std::io::stdout().lock();
     let mut line = |progress: Progress| {
@@ -350,17 +365,25 @@ pub fn main(args: Vec<OsString>) -> std::process::ExitCode {
             out,
             "{}",
             serde_json::json!({
-                "progress": [progress.items, progress.bytes, progress.total_bytes]
+                "progress": [
+                    progress.items,
+                    progress.bytes,
+                    progress.total_bytes,
+                    progress.checked,
+                    progress.total_checked,
+                    progress.phase.code(),
+                ]
             })
         );
         let _ = out.flush();
     };
     line(Progress::default());
     let mut last = Instant::now();
-    let mut items = 0;
+    let mut sent = (0, Phase::default());
     let outcome = operations::execute(operation, &cancel, |progress| {
-        if progress.items != items || last.elapsed() >= Duration::from_millis(200) {
-            items = progress.items;
+        let step = (progress.items, progress.phase);
+        if step != sent || last.elapsed() >= Duration::from_millis(200) {
+            sent = step;
             last = Instant::now();
             line(progress);
         }
@@ -393,7 +416,7 @@ struct Report {
 
 #[derive(serde::Deserialize)]
 struct Line {
-    progress: (usize, u64, u64),
+    progress: (usize, u64, u64, u64, u64, u8),
 }
 
 /// Ce que rapporte une reprise en administrateur.
@@ -406,7 +429,7 @@ pub enum Event {
 
 /// Lance la reprise par sudo, le mot de passe sur l'entrée standard, et
 /// rapporte son avancement. `cancel` levé ferme l'entrée du processus root,
-/// qui s'arrête proprement (l'utilisateur ne peut pas lui envoyer de signal).
+/// qui s'arrête proprement ; une pause lui est écrite (l'utilisateur ne peut pas lui envoyer de signal).
 pub fn run(
     operation: Privileged,
     password: Password,
@@ -470,15 +493,24 @@ async fn drive(
     });
     let mut lines = BufReader::new(stdout).lines();
     let mut report = None;
+    let mut held = false;
     let mut tick = tokio::time::interval(std::time::Duration::from_millis(200));
     loop {
         tokio::select! {
             line = lines.next_line() => match line {
                 Ok(Some(line)) => {
-                    if let Ok(Line { progress: (items, bytes, total_bytes) }) =
-                        serde_json::from_str::<Line>(&line)
+                    if let Ok(Line {
+                        progress: (items, bytes, total_bytes, checked, total_checked, phase),
+                    }) = serde_json::from_str::<Line>(&line)
                     {
-                        progress(Event::Progress(Progress { items, bytes, total_bytes }));
+                        progress(Event::Progress(Progress {
+                            items,
+                            bytes,
+                            total_bytes,
+                            checked,
+                            total_checked,
+                            phase: Phase::of(phase),
+                        }));
                     } else if let Ok(value) = serde_json::from_str::<Report>(&line) {
                         report = Some(value);
                     }
@@ -489,6 +521,12 @@ async fn drive(
                 if cancel.load(Ordering::Relaxed) {
                     // Entrée fermée : le processus root lève son annulation.
                     stdin.take();
+                } else if cancel.paused() != held
+                    && let Some(writer) = &mut stdin
+                {
+                    held = !held;
+                    let _ = writer.write_all(&[if held { PAUSE } else { RESUME }]).await;
+                    let _ = writer.flush().await;
                 }
             }
         }
@@ -559,6 +597,34 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn orders_reach_the_root_process() {
+        use std::io::Write;
+        use std::sync::atomic::Ordering;
+        let (input, mut parent) = std::io::pipe().unwrap();
+        let signal = Cancel::default();
+        let child = {
+            let signal = signal.clone();
+            std::thread::spawn(move || obey(input, &signal))
+        };
+        let wait = |done: &dyn Fn() -> bool| {
+            let start = std::time::Instant::now();
+            while !done() {
+                assert!(start.elapsed().as_secs() < 5);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        parent.write_all(b"mot de passe\n").unwrap();
+        parent.write_all(&[PAUSE]).unwrap();
+        wait(&|| signal.paused());
+        parent.write_all(&[RESUME]).unwrap();
+        wait(&|| !signal.paused());
+        assert!(!signal.load(Ordering::Relaxed));
+        drop(parent);
+        child.join().unwrap();
+        assert!(signal.load(Ordering::Relaxed));
     }
 
     #[test]

@@ -63,6 +63,8 @@ Saisissez une recherche puis Entrée pour parcourir le dossier courant et ses so
 
 ## Visite guidée et plugins
 
+**Suivre une copie.** Au bout de la barre de chemin, l’opération en cours montre ce qu’elle fait, sa vitesse et le temps restant, avec **Pause** (puis **Reprendre**) et **Arrêter**. Un clic dessus ouvre **Opérations**, qui ajoute la quantité faite et l’heure de fin estimée. La pause vaut pour les copies, les déplacements et les archives, y compris en administrateur ; elle ne survit pas à la fermeture de KFiles. Vers un autre disque, un déplacement copie, puis relit et compare tout (**Vérification de la copie**) avant de supprimer l’original : le temps restant compte les deux. Arrêté avant cette suppression, il laisse l’original en place et retire la copie commencée.
+
 Les clés et disques USB reconnus par UDisks2 apparaissent dès le branchement dans **Supports amovibles**, une section repliable de la barre latérale. **Monter** ouvre le volume une fois le montage confirmé. L’icône **Démonter** libère le volume et garde son entrée visible jusqu’à son retrait. KFiles utilise l’autorisation système pour ces opérations. Sur une installation autonome, le paquet `udisks2` fournit ce service. [Documentation UDisks2](https://storaged.org/doc/udisks2-api/latest/gdbus-org.freedesktop.UDisks2.Filesystem.html)
 
 Le plugin **Sauvegarde** ajoute aux copies Hyprdesk les fichiers et dossiers choisis avec **Actions → Ajouter à la sauvegarde Hyprdesk**. La liste est accessible dans **Plugins → Sauvegarde → Gérer**. Hyprdesk conserve sa destination, son calendrier et ses exclusions. Une source sélectionnée qui n’est plus accessible reste dans la liste et son absence est signalée lors de la copie.
