@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use iced::widget::{button, column, container, row, text};
 use iced::{Alignment, Border, Element, Length, Size, Task};
 
-use super::super::{App, Msg, PMsg, fx, wrap};
+use super::super::{App, Msg, PMsg, fx, slider_style, touch, wrap};
 use crate::panorama::modules::hue;
 
 /// Relevé des pièces Hue tant que la tuile est à l'écran.
@@ -175,6 +175,7 @@ impl App {
     pub(in crate::ui::plugins::panorama::surface) fn panorama_hue(
         &self,
         size: Size,
+        target: f32,
     ) -> Element<'_, Msg> {
         let (bg, fg, accent) = self.panorama_palette();
         let d = &self.cfg.general.panorama.design;
@@ -281,16 +282,19 @@ impl App {
             let switch_id = r.id.clone();
             let head = row![
                 // Allumer, éteindre la pièce ; toucher son nom fait de même.
-                wonderful_iced::switch(r.on)
-                    .height(26.0)
-                    .on_toggle(move |on| wrap(PMsg::HueSet(switch_id.clone(), Some(on), None)))
-                    .style(move |_| wonderful_iced::switch::Style {
-                        track_off: fx::alpha(fg, 0.25),
-                        track_on: accent,
-                        knob_off: fg,
-                        knob_on: crate::ui::design::on_accent(accent, fg, bg),
-                        focus: accent,
-                    }),
+                touch::reach(
+                    wonderful_iced::switch(r.on)
+                        .height(34.0)
+                        .on_toggle(move |on| wrap(PMsg::HueSet(switch_id.clone(), Some(on), None)))
+                        .style(move |_| wonderful_iced::switch::Style {
+                            track_off: fx::alpha(fg, 0.25),
+                            track_on: accent,
+                            knob_off: fg,
+                            knob_on: crate::ui::design::on_accent(accent, fg, bg),
+                            focus: accent,
+                        }),
+                    target,
+                ),
                 self.panorama_feedback(
                     button(
                         row![
@@ -324,10 +328,9 @@ impl App {
                         _ if r.on => r.bri,
                         _ => 1,
                     };
-                    hue_slider(value, fg, accent, move |v| {
+                    hue_slider(value, fg, accent, target, move |v| {
                         wrap(PMsg::HueDrag(id.clone(), v))
                     })
-                    .width(Length::FillPortion(3))
                 },
             ]
             .spacing(14)
@@ -335,7 +338,7 @@ impl App {
             // Lampes : mini tuiles carrées (ampoule). Survol ou appui : nom
             // et curseur de la lampe sous les tuiles ; appui : allumer,
             // éteindre.
-            let side = 56.0;
+            let side = target;
             let inner = avail - 16.0;
             let cols = ((inner + gap) / (side + gap)).floor().max(1.0) as usize;
             let mut lights = column![].spacing(gap);
@@ -430,12 +433,9 @@ impl App {
                 .spacing(14)
                 .align_y(Alignment::Center);
                 if l.reachable {
-                    detail = detail.push(
-                        hue_slider(value, fg, accent, move |v| {
-                            wrap(PMsg::HueLightDrag(id.clone(), v))
-                        })
-                        .width(Length::FillPortion(3)),
-                    );
+                    detail = detail.push(hue_slider(value, fg, accent, target, move |v| {
+                        wrap(PMsg::HueLightDrag(id.clone(), v))
+                    }));
                 }
                 lights = lights.push(container(detail).padding([4, 6]).clip(true));
             }
@@ -497,34 +497,22 @@ static BULB: std::sync::LazyLock<iced::widget::svg::Handle> = std::sync::LazyLoc
     )
 });
 
-/// Curseur de luminosité (1 à 254) : il suit le doigt, `HueRelease` envoie
+/// Curseur de luminosité (1 à 254), pris sur `reach` de haut : il suit le doigt, `HueRelease` envoie
 /// la valeur au pont au relâcher.
 fn hue_slider<'a>(
     value: u8,
     fg: iced::Color,
     accent: iced::Color,
+    reach: f32,
     on_change: impl Fn(u8) -> Msg + 'a,
-) -> iced::widget::Slider<'a, u8, Msg> {
-    use iced::widget::slider;
-    slider(1..=254u8, value, on_change)
-        .on_release(wrap(PMsg::HueRelease))
-        .height(32)
-        .style(move |_, st| {
-            let hot = matches!(st, slider::Status::Dragged);
-            slider::Style {
-                rail: slider::Rail {
-                    backgrounds: (accent.into(), fx::alpha(fg, 0.18).into()),
-                    width: 6.0,
-                    border: Border::default().rounded(3),
-                },
-                handle: slider::Handle {
-                    shape: slider::HandleShape::Circle {
-                        radius: if hot { 13.0 } else { 11.0 },
-                    },
-                    background: fg.into(),
-                    border_width: 2.0,
-                    border_color: accent,
-                },
-            }
-        })
+) -> Element<'a, Msg> {
+    touch::reach(
+        wonderful_iced::slider(1.0..=254.0, value as f32)
+            .step(1.0)
+            .on_change(move |v| on_change(v as u8))
+            .on_release(wrap(PMsg::HueRelease))
+            .width(Length::FillPortion(3))
+            .style(slider_style(fg, accent)),
+        reach,
+    )
 }

@@ -169,8 +169,12 @@ pub struct Base {
 }
 
 impl Base {
-    /// `None` sur hyprdesk, ou sans Kinesis.
+    /// `None` sur hyprdesk, ou sans Kinesis. Jamais la vraie base dans un
+    /// essai : il se donne la sienne ([`Base::par`]).
     pub fn ouvrir() -> Option<Base> {
+        if cfg!(test) {
+            return None;
+        }
         base::acces().map(Base::par)
     }
 

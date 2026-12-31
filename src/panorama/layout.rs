@@ -33,6 +33,9 @@ pub struct Zones {
     /// Zone presque carrée (une des zones d'un écran partagé) : la pochette
     /// passe au-dessus, le reste dessous.
     pub compact: bool,
+    /// Zone compacte trop basse pour une pochette au-dessus : elle se range à
+    /// gauche du titre, la progression et les commandes gardent la largeur.
+    pub beside: bool,
     /// Longueur de référence des tailles de texte.
     pub unit: f32,
 }
@@ -54,6 +57,10 @@ pub fn split_panes(split: &crate::zones::Split, w: f32, h: f32, gap: f32) -> Vec
 pub const TARGET_MM: f32 = 9.0;
 /// Repli sans taille physique.
 pub const TARGET_PX: f32 = 64.0;
+/// Ce que le lecteur garde sous la pochette, en cibles : le titre, la
+/// progression et les commandes ; sans le titre quand il passe à côté d'elle.
+const MEDIA_ABOVE: f32 = 5.6;
+const MEDIA_BELOW: f32 = 3.9;
 /// En dessous de cette longueur (grand côté) pour la zone principale, la
 /// colonne latérale disparaît.
 const SIDE_MIN_MAIN: f32 = 900.0;
@@ -79,12 +86,18 @@ pub fn zones(w: f32, h: f32, px_per_mm: Option<f32>) -> Zones {
     let long = w.max(h);
     let pad = (short * 0.05).clamp(8.0, 32.0);
     if long / short.max(1.0) < COMPACT_RATIO {
-        // Pochette au-dessus, sur 45 % de la hauteur au plus ; aucune si
-        // elle ne laisse pas la place des commandes (zone basse).
+        // Pochette au-dessus, sur 45 % de la hauteur au plus ; à côté du
+        // titre si elle ne laisse pas la place des commandes ; aucune si le
+        // titre n'en a plus (zone basse ou étroite).
         let t = target(px_per_mm);
         let mut art_side = (w - 2.0 * pad).min(h * 0.45).max(1.0);
-        if art_side < t * 2.2 || h - art_side - 3.0 * pad < t * 4.5 {
-            art_side = 0.0;
+        let mut beside = false;
+        if art_side < t * 2.2 || h - art_side - 3.0 * pad < t * MEDIA_ABOVE {
+            art_side = (h - 3.0 * pad - t * MEDIA_BELOW).min(w * 0.4);
+            beside = art_side >= t * 2.2 && w - art_side - 3.0 * pad >= t * 6.0;
+            if !beside {
+                art_side = 0.0;
+            }
         }
         return Zones {
             orientation,
@@ -95,7 +108,7 @@ pub fn zones(w: f32, h: f32, px_per_mm: Option<f32>) -> Zones {
                 h: art_side,
             },
             main: {
-                let top = if art_side > 0.0 {
+                let top = if art_side > 0.0 && !beside {
                     art_side + 2.0 * pad
                 } else {
                     pad
@@ -111,6 +124,7 @@ pub fn zones(w: f32, h: f32, px_per_mm: Option<f32>) -> Zones {
             target: target(px_per_mm),
             pad,
             compact: true,
+            beside,
             unit: short * 0.75,
         };
     }
@@ -171,6 +185,7 @@ pub fn zones(w: f32, h: f32, px_per_mm: Option<f32>) -> Zones {
         target: target(px_per_mm),
         pad,
         compact: false,
+        beside: false,
         unit: short,
     }
 }
@@ -238,10 +253,16 @@ mod tests {
         // Zone basse (aperçu réduit) : pas de pochette, les commandes d'abord.
         let z = zones(400.0, 300.0, None);
         assert!(z.compact && z.art.w == 0.0 && z.main.h > 250.0);
-        // Une zone du portrait partagé garde ses vraies cibles tactiles :
-        // la pochette cède la place au titre, à la progression et au lecteur.
+        // Une zone du portrait partagé garde ses vraies cibles tactiles : la
+        // pochette passe à côté du titre, la progression et les commandes
+        // gardent la largeur.
         let z = zones(720.0, 566.0, Some(7.4));
-        assert!(z.compact && z.art.w == 0.0 && z.main.h > 500.0);
+        assert!(z.beside && z.art.w >= z.target * 2.2 && z.main.h > 500.0);
+        assert!(z.main.h - z.art.h >= z.target * MEDIA_BELOW);
+        // Moitié d'un Xeneon Edge : une grande pochette, là où il n'y avait
+        // qu'un titre.
+        let z = zones(1256.0, 684.0, Some(2560.0 / 360.0));
+        assert!(z.beside && z.art.w > 250.0);
         // En 2 sur 2560×720 : 1280×720, encore compact (1,78).
         assert!(zones(1280.0, 720.0, None).compact);
         assert!(!zones(2560.0, 720.0, None).compact);
