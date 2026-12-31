@@ -455,9 +455,21 @@ pub enum Message {
     Palette(Box<Palette>),
     Demande(Demande),
     Touche(Key, keyboard::Modifiers),
+    Ouverte(window::Id, Size),
+    /// Échelle de l'écran.
+    Echelle(f32),
     Taille(Size),
     Defile(Defilement),
     Rien,
+}
+
+/// Entrée des cartes, jouée une fois par fenêtre. Ensuite la grille montre ses
+/// cartes telles quelles : défiler en construit sans cesse de nouvelles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Arrivee {
+    Attendue,
+    EnCours,
+    Passee,
 }
 
 pub struct App {
@@ -478,6 +490,8 @@ pub struct App {
     pub taille: Size,
     pub defilement: Defilement,
     generation: u64,
+    /// Première arrivée des applications : les cartes entrent en cascade.
+    pub arrivee: Arrivee,
     /// Indexation du catalogue lancée pour cette lecture.
     indexation: bool,
 }
@@ -508,6 +522,7 @@ impl App {
             taille: Size::new(1200.0, 800.0),
             defilement: Defilement::default(),
             generation: 0,
+            arrivee: Arrivee::Attendue,
             indexation: false,
         };
         let demande = app.appliquer(d);
@@ -606,6 +621,27 @@ impl App {
     }
 
     pub fn update(&mut self, m: Message) -> Task<Message> {
+        self.arrivee = match (&m, self.arrivee) {
+            (Message::Donnees(d), Arrivee::Attendue) if d.applications().next().is_some() => {
+                Arrivee::EnCours
+            }
+            // Autre page, autre liste ou défilement : d'autres cartes.
+            (
+                Message::Page(_)
+                | Message::Retour
+                | Message::Recherche(_)
+                | Message::Effacer
+                | Message::Categorie(_)
+                | Message::Actualiser
+                | Message::Donnees(_)
+                | Message::Demande(_),
+                Arrivee::EnCours,
+            ) => Arrivee::Passee,
+            (Message::Defile(d), Arrivee::EnCours) if d.offset != self.defilement.offset => {
+                Arrivee::Passee
+            }
+            (_, a) => a,
+        };
         match m {
             Message::Page(p) => {
                 self.recherche.clear();
@@ -658,6 +694,11 @@ impl App {
                 self.palette = Some(*p);
             }
             Message::Demande(d) => return self.appliquer(d),
+            Message::Ouverte(id, s) => {
+                self.taille = s;
+                return window::scale_factor(id).map(Message::Echelle);
+            }
+            Message::Echelle(e) => wonderful_iced::capture::set_scale(e),
             Message::Taille(s) => self.taille = s,
             Message::Defile(d) => self.defilement = d,
             Message::Touche(k, mods) => return self.touche(k, mods),
@@ -742,10 +783,10 @@ fn detecter(c: Chemins) -> Task<Message> {
     )
 }
 
-fn evenements(e: Event, statut: event::Status, _: window::Id) -> Option<Message> {
+fn evenements(e: Event, statut: event::Status, id: window::Id) -> Option<Message> {
     match e {
         Event::Window(window::Event::Resized(s)) => Some(Message::Taille(s)),
-        Event::Window(window::Event::Opened { size, .. }) => Some(Message::Taille(size)),
+        Event::Window(window::Event::Opened { size, .. }) => Some(Message::Ouverte(id, size)),
         Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
             // Échap et les raccourcis à modificateur passent même quand le
             // champ de recherche a le focus ; le reste lui appartient.
@@ -883,6 +924,33 @@ mod tests {
             "mots-clés AppStream cherchés"
         );
         assert_eq!(d.applications().count(), 4);
+    }
+
+    #[test]
+    fn les_cartes_n_entrent_en_cascade_qu_une_fois() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = Chemins::sous(dir.path());
+        let pleines = Arc::new(lire(&Registre::demo_seule(), &c));
+        let (mut app, _) = App::boot(c, Demande::default());
+        let _ = app.update(Message::Donnees(Arc::default()));
+        assert_eq!(app.arrivee, Arrivee::Attendue, "rien à faire entrer");
+        let _ = app.update(Message::Donnees(pleines.clone()));
+        assert_eq!(app.arrivee, Arrivee::EnCours);
+        // La page se mesure : elle n'a pas défilé.
+        let mesure = Defilement {
+            offset: 0.0,
+            hauteur: 600.0,
+        };
+        let _ = app.update(Message::Defile(mesure));
+        assert_eq!(app.arrivee, Arrivee::EnCours);
+        let _ = app.update(Message::Defile(Defilement {
+            offset: 40.0,
+            ..mesure
+        }));
+        assert_eq!(app.arrivee, Arrivee::Passee);
+        let _ = app.update(Message::Actualiser);
+        let _ = app.update(Message::Donnees(pleines));
+        assert_eq!(app.arrivee, Arrivee::Passee);
     }
 
     #[test]

@@ -156,7 +156,7 @@ mlua = { version = "0.12", features = ["lua54", "vendored"] }
 hyprpanel-core = { version = "0.1.0", git = "https://github.com/jacquesh82/mindlog.hyprland_tools", rev = "275671f" }
 # Widgets animés pour iced (verre liquide, fondus, nombre roulant, contrôles),
 # communs au bureau et à ses applications ; épinglé sur un commit poussé.
-wonderful_iced = { version = "0.2.0", git = "https://github.com/jacquesh82/wonderful_iced", rev = "1e4f9d2" }
+wonderful_iced = { version = "0.2.1", git = "https://github.com/jacquesh82/wonderful_iced", rev = "1ef063d" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "process", "sync", "fs", "signal"] }
 notify = "8.2"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "ico", "bmp", "gif"] }
