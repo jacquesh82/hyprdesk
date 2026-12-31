@@ -529,9 +529,24 @@ impl App {
         if d.shortcut_profile == "video" && !self.panorama.framing {
             return self.panorama_video_column(size, target);
         }
-        let radio_tab = audio && self.panorama.music_tab == "radio";
+        // Rien ne joue : les services sont au milieu, ici les webradios seules.
+        let idle = self.panorama_music_idle();
+        let radio_tab = idle || (audio && self.panorama.music_tab == "radio");
         // Musique : onglets Playlist et Webradio ; Vidéo : un titre.
-        let mut head = if audio {
+        let mut head = if idle {
+            row![
+                text(crate::i18n::tr("Webradio"))
+                    .size(26.0 * d.text_scale)
+                    .font(iced::Font {
+                        weight: iced::font::Weight::Semibold,
+                        ..self.panorama_font()
+                    })
+                    .color(fg)
+                    .width(Length::Fill)
+            ]
+            .padding([0, 8])
+            .align_y(Alignment::Center)
+        } else if audio {
             row![
                 wonderful_iced::segmented(
                     [crate::i18n::tr("Playlist"), crate::i18n::tr("Webradio")],
@@ -698,46 +713,28 @@ impl App {
         if radio_tab {
             list = self.panorama_radio_list(list, playing, target);
         } else {
-            let sources = self.panorama_sources();
-            // Tuiles carrées d'une cible et demie au moins, autant par rangée
-            // que la largeur le permet ; elles se partagent ce qui reste. La
-            // barre de défilement tient à côté.
-            let aw = (size.width - 16.0 - 10.0).max(1.0);
-            let least = (target * 1.5 * d.text_scale).min(aw);
-            let cols = ((aw + gap) / (least + gap)).floor().max(1.0) as usize;
-            let side = ((aw - gap * (cols - 1) as f32) / cols as f32).min(least * 1.4);
-            // La grille au milieu du bloc : la largeur que les rangées ne
-            // prennent pas se partage des deux côtés ; une dernière rangée
-            // incomplète reste alignée à gauche de la grille.
-            let mut grid = column![].spacing(gap / 2.0);
-            let mut line = row![].spacing(gap);
-            for (i, src) in sources.iter().enumerate() {
-                let on = playing == Some(src.name.as_str());
-                line =
-                    line.push(self.panorama_source_tile(src, on, side, wrap(PMsg::VideoOpen(i))));
-                if (i + 1) % cols == 0 {
-                    grid = grid.push(line);
-                    line = row![].spacing(gap);
-                }
-            }
-            if !sources.len().is_multiple_of(cols) {
-                grid = grid.push(line);
-            }
+            let sources: Vec<_> = self.panorama_sources().into_iter().enumerate().collect();
             if !sources.is_empty() {
-                list = list.push(container(grid).width(Length::Fill).center_x(Length::Fill));
+                let u = (size.height / 680.0).clamp(0.6, 1.4);
+                let area = Size::new(size.width - 16.0, size.height - 16.0 - target - gap);
+                return column![
+                    container(head).height(target),
+                    self.panorama_source_grid(sources, area, target, u, playing)
+                ]
+                .spacing(gap)
+                .padding(8)
+                .into();
             }
-            if sources.is_empty() {
-                list = list.push(
-                    text(crate::i18n::tr(
-                        "Aucune source : ajoutez-en dans Réglages → Panorama.",
-                    ))
-                    .size(crate::ui::tokens::ts(13.0))
-                    .color(fg),
-                );
-            }
+            list = list.push(
+                text(crate::i18n::tr(
+                    "Aucune source : ajoutez-en dans Réglages → Panorama.",
+                ))
+                .size(crate::ui::tokens::ts(15.0))
+                .color(fg),
+            );
         }
         column![
-            container(head).height(target),
+            container(head).height(target).center_y(target),
             iced::widget::scrollable(list)
                 .height(Length::Fill)
                 .direction(iced::widget::scrollable::Direction::Vertical(
@@ -752,6 +749,15 @@ impl App {
         .into()
     }
 
+    /// Profil Musique où rien ne joue : les services occupent le lecteur.
+    pub(super) fn panorama_music_idle(&self) -> bool {
+        let p = &self.panorama;
+        self.cfg.general.panorama.design.shortcut_profile == "audio"
+            && p.radio.is_none()
+            && p.media.is_none()
+            && p.video.as_ref().is_none_or(|v| v.error.is_some())
+    }
+
     /// Onglet Webradio : le service web choisi (s'il y en a un), les
     /// radios favorites, puis la dernière recherche (LYRA : « mets FIP »).
     fn panorama_radio_list<'a>(
@@ -764,8 +770,8 @@ impl App {
         let (_, fg, _) = self.panorama_palette();
         let small = |t: String| {
             text(t)
-                .size(crate::ui::tokens::ts(12.0))
-                .color(fx::alpha(fg, 0.7))
+                .size(crate::ui::tokens::ts(15.0))
+                .color(fx::alpha(fg, 0.78))
         };
         if let Some((_, label, Some(url))) = crate::panorama::radio::service(&c.webradio) {
             let src = crate::panorama::config::Source {
@@ -917,7 +923,7 @@ impl App {
             });
         let mut label = column![
             text(src.name.clone())
-                .size((line_h * 0.26).clamp(12.0, 17.0) * d.text_scale)
+                .size((line_h * 0.31).clamp(12.0, 22.0) * d.text_scale)
                 .color(fg)
                 .wrapping(text::Wrapping::None)
         ];
@@ -935,8 +941,8 @@ impl App {
                 } else {
                     "En cours"
                 }))
-                .size(11.0 * d.text_scale)
-                .color(fx::alpha(fg, 0.7)),
+                .size((line_h * 0.21).clamp(11.0, 15.0) * d.text_scale)
+                .color(fx::alpha(fg, 0.78)),
             );
         }
         let style = move |hot: bool, on: bool| button::Style {
@@ -953,7 +959,7 @@ impl App {
         };
         let main = self.panorama_feedback(
             button(
-                row![icon, label]
+                row![icon, container(label).width(Length::Fill).clip(true)]
                     .spacing(12)
                     .height(Length::Fill)
                     .align_y(Alignment::Center),
@@ -989,78 +995,6 @@ impl App {
         }
     }
 
-    /// Plateforme en petite tuile carrée : son logo au centre, son nom dessous ;
-    /// celle qui joue en évidence.
-    fn panorama_source_tile<'a>(
-        &'a self,
-        src: &crate::panorama::config::Source,
-        on: bool,
-        side: f32,
-        press: Msg,
-    ) -> Element<'a, Msg> {
-        let d = &self.cfg.general.panorama.design;
-        let (bg, fg, accent) = self.panorama_palette();
-        let radius = d.radius.min(side * 0.18);
-        let icon_side = side * 0.5;
-        let icon: Element<'a, Msg> = (!src.icon.is_empty())
-            .then(|| self.icon_named(&src.icon, icon_side, fg))
-            .flatten()
-            .unwrap_or_else(|| {
-                let letter = src
-                    .name
-                    .chars()
-                    .find(|ch| ch.is_alphanumeric())
-                    .map(|ch| ch.to_uppercase().to_string())
-                    .unwrap_or_else(|| "•".into());
-                container(text(letter).size(icon_side * 0.55).color(fg))
-                    .center_x(icon_side)
-                    .center_y(icon_side)
-                    .style(move |_| container::Style {
-                        background: Some(fx::alpha(accent, 0.3).into()),
-                        border: Border::default().rounded(icon_side * 0.24),
-                        ..Default::default()
-                    })
-                    .into()
-            });
-        let name = tile_label(
-            &src.name,
-            side - 2.0 * side * 0.06 - KEY_PAD_X,
-            (side * 0.13).clamp(10.0, 14.0),
-            fg,
-        );
-        self.panorama_feedback(
-            button(
-                container(
-                    column![icon, name]
-                        .spacing(side * 0.06)
-                        .align_x(Alignment::Center),
-                )
-                .center_x(Length::Fill)
-                .center_y(Length::Fill),
-            )
-            .width(side)
-            .height(side)
-            .padding(side * 0.06)
-            .on_press(press)
-            .style(move |_, st| {
-                let hot = on || matches!(st, button::Status::Pressed);
-                button::Style {
-                    background: Some(
-                        fx::alpha(if hot { accent } else { bg }, if hot { 0.45 } else { 0.5 })
-                            .into(),
-                    ),
-                    border: Border {
-                        radius: radius.into(),
-                        width: 1.0,
-                        color: fx::alpha(if on { accent } else { fg }, if on { 0.8 } else { 0.2 }),
-                    },
-                    text_color: fg,
-                    ..Default::default()
-                }
-            }),
-        )
-    }
-
     /// Bloc de raccourcis : sélecteur de profil (vidéo, audio,
     /// télécommande, système) au-dessus des touches du profil choisi.
     /// Bloc des raccourcis de hauteur `h` : place du sélecteur de profils en
@@ -1079,26 +1013,6 @@ impl App {
         let d = &self.cfg.general.panorama.design;
         let (bg, fg, accent) = self.panorama_palette();
         let gap = d.gap.min(20.0);
-        let radius = d.radius.min(16.0);
-        let tile_style = move |on: bool| {
-            move |_: &iced::Theme, st: button::Status| {
-                let hot = on || matches!(st, button::Status::Hovered | button::Status::Pressed);
-                button::Style {
-                    background: Some(
-                        fx::alpha(if hot { accent } else { bg }, if hot { 0.55 } else { 0.6 })
-                            .into(),
-                    ),
-                    border: Border {
-                        radius: radius.into(),
-                        width: 1.0,
-                        color: fx::alpha(if on { accent } else { fg }, if on { 0.8 } else { 0.25 }),
-                    },
-                    text_color: fg,
-                    ..Default::default()
-                }
-            }
-        };
-
         // Sélecteur : icône et nom ; icône seule quand la place manque. La
         // pastille du profil choisi glisse dessous (`segmented`, dont les
         // libellés sont vides), les icônes sont posées par-dessus.
@@ -1227,9 +1141,14 @@ impl App {
             .on_press(wrap(PMsg::Pressed))
             .into()
         };
-        // Média en cours logé sous le sélecteur (zone posée par-dessus) : il
-        // remplace les touches et les points du bloc.
-        if media_h.is_some() && page == 0 {
+        // Média en cours logé sous le sélecteur (zone posée par-dessus) : les
+        // touches prennent ce qui reste dessous, s'il reste de quoi les toucher.
+        let above = media_h.filter(|_| page == 0).map_or(0.0, |h| h + gap);
+        let room = Size::new(
+            size.width - 16.0,
+            size.height - 16.0 - seg_h - gap - above - PAGER - gap,
+        );
+        if above > 0.0 && room.height < target {
             return column![tabs, Space::new().width(Length::Fill).height(Length::Fill)]
                 .spacing(gap)
                 .padding(8)
@@ -1269,119 +1188,125 @@ impl App {
             .padding(8)
             .into();
         }
-        if d.shortcut_profile == "video"
-            && let Some(keys) = self.panorama_video_keys(
-                Size::new(
-                    size.width - 16.0,
-                    size.height - 16.0 - seg_h - PAGER - 2.0 * gap,
-                ),
-                gap,
-                target,
-            )
+        if matches!(d.shortcut_profile.as_str(), "video" | "audio")
+            && let Some(keys) = self.panorama_player_keys(room, gap, target)
         {
             return column![tabs, paging(keys), pager]
                 .spacing(gap)
                 .padding(8)
                 .into();
         }
-        // La télécommande garde son pavé de trois colonnes.
-        let columns = (d.shortcut_columns as usize).max(1);
-        let width = ((size.width - 16.0 - gap * (columns - 1) as f32) / columns as f32).max(28.0);
+        // Profil Système : six touches, larges ; les autres, au nombre de
+        // colonnes réglé, ou moins dans un bloc tout en hauteur.
+        let columns = match d.shortcut_profile.as_str() {
+            "power" if room.width >= target * 4.0 => 2,
+            "power" => 3,
+            _ => key_columns(list.len(), d.shortcut_columns as usize, room, gap),
+        };
+        let width = ((room.width - gap * (columns - 1) as f32) / columns as f32).max(28.0);
         let rows = list.len().div_ceil(columns);
-        // Place des touches : sous le sélecteur, au-dessus des points.
-        // Profil Vidéo : sous les touches, la case qui coupe la
-        // relocalisation des vidéos du navigateur, à gauche (MLG-557).
+        // Profil Vidéo : sous les touches, la case qui coupe la relocalisation
+        // des vidéos du navigateur, à gauche (MLG-557).
         let tick = 17.0 * d.text_scale;
         let no_relocate = (d.shortcut_profile == "video")
             .then(|| self.panorama_no_relocate(tick, target * 0.8, fg, accent));
-        let tick_h = if no_relocate.is_some() {
-            target * 0.8 + gap
-        } else {
-            0.0
-        };
-        let room = size.height - 16.0 - seg_h - gap - PAGER - gap - tick_h;
-        let height = ((room - gap * (rows - 1) as f32) / rows as f32).clamp(40.0, 176.0);
-        // Touches toujours carrées : le plus petit des deux côtés.
-        let side = width.min(height);
-        let (width, height) = (side, side);
+        let free = room.height
+            - if no_relocate.is_some() {
+                target * 0.8 + gap
+            } else {
+                0.0
+            };
+        let height = key_height(free, rows, width, gap, target);
+        let face = width.min(height);
         let mut grid = column![].spacing(gap);
         for (r, chunk) in list.chunks(columns).enumerate() {
             let mut line = row![].spacing(gap);
             for (j, s) in chunk.iter().enumerate() {
+                let rank = r * columns + j;
                 // Lecture / Pause : la touche suit l'état du lecteur.
                 let pause = s.command.trim() == "hyprdesk media play-pause"
                     && (self.panorama.media.as_ref().is_some_and(|m| m.playing)
                         || (self.panorama.radio.is_some() && !self.panorama.radio_paused));
                 // Éteindre, redémarrer : armé par un premier appui.
-                let armed = self.panorama_armed(r * columns + j);
+                let armed = self.panorama_armed(rank);
                 let (name, icon_name) = if pause {
                     (
                         crate::i18n::tr("Pause").to_string(),
-                        "media-playback-pause-symbolic",
+                        "media-playback-pause-symbolic".to_string(),
                     )
                 } else if armed {
-                    (crate::i18n::tr("Confirmer ?").to_string(), s.icon.as_str())
+                    (crate::i18n::tr("Confirmer ?").to_string(), s.icon.clone())
                 } else {
-                    (s.name.clone(), s.icon.as_str())
+                    (s.name.clone(), s.icon.clone())
                 };
-                let icon = self
-                    .icon_named(icon_name, (height * 0.37).min(width * 0.35), fg)
-                    .unwrap_or_else(|| {
-                        text(s.name.chars().next().unwrap_or('·').to_string())
-                            .size(crate::ui::tokens::ts(22.0))
-                            .color(fg)
-                            .into()
-                    });
-                let mut label = column![icon].spacing(5).align_x(Alignment::Center);
-                // Touches basses : l'icône seule. Le nom tient dans la
-                // touche, marges du bouton ôtées (« Veille des écrans »
-                // débordait).
-                if height >= 64.0 {
-                    let max = (width * 0.14).clamp(10.0, 16.0);
-                    let lines = tile_label(&name, width - KEY_PAD_X, max, fg);
-                    // Deux lignes réservées quand la touche en a la place :
-                    // d'une touche à l'autre, l'icône reste à la même hauteur.
-                    let icon_h = (height * 0.37).min(width * 0.35);
-                    let two = max * TWO_LINES;
-                    label = label.push(if icon_h + 5.0 + two + 10.0 <= height {
-                        Element::from(
-                            container(lines)
-                                .height(two)
-                                .align_y(iced::alignment::Vertical::Center),
-                        )
-                    } else {
-                        lines
-                    });
-                }
-                line = line.push(
-                    self.panorama_feedback(
-                        button(
-                            container(label)
-                                .center_x(Length::Fill)
-                                .center_y(Length::Fill),
-                        )
-                        .width(width)
-                        .height(height)
-                        .on_press(wrap(PMsg::Shortcut(r * columns + j)))
-                        .style(tile_style(armed)),
-                    ),
+                let key = self.panorama_wide_key(
+                    |ink| {
+                        let side = face * 0.37;
+                        let icon = self
+                            .icon_named(&icon_name, side, ink)
+                            .or_else(|| {
+                                crate::ui::icons::glyph(
+                                    icon_name.trim_end_matches("-symbolic"),
+                                    side,
+                                    ink,
+                                )
+                            })
+                            .unwrap_or_else(|| {
+                                text(s.name.chars().next().unwrap_or('·').to_string())
+                                    .size(crate::ui::tokens::ts(22.0))
+                                    .color(ink)
+                                    .into()
+                            });
+                        let mut label = column![icon].spacing(5).align_x(Alignment::Center);
+                        // Touches basses : l'icône seule. Le nom tient dans la
+                        // touche, marges ôtées (« Veille des écrans » débordait).
+                        if height >= 64.0 {
+                            let max = (face * 0.14).clamp(10.0, 24.0);
+                            let lines = tile_label(&name, width - KEY_PAD_X, max, ink);
+                            // Deux lignes réservées quand la touche en a la
+                            // place : d'une touche à l'autre, l'icône reste à la
+                            // même hauteur.
+                            let two = max * TWO_LINES;
+                            label = label.push(if side + 5.0 + two + 10.0 <= height {
+                                Element::from(
+                                    container(lines)
+                                        .height(two)
+                                        .align_y(iced::alignment::Vertical::Center),
+                                )
+                            } else {
+                                lines
+                            });
+                        }
+                        label.into()
+                    },
+                    (width.into(), height.into()),
+                    armed,
+                    wrap(PMsg::Shortcut(rank)),
                 );
+                line = line.push(key);
             }
             grid = grid.push(line);
         }
-        let mut col = column![
-            tabs,
-            paging(
-                container(iced::widget::scrollable(grid))
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .center_x(Length::Fill)
-                    .center_y(Length::Fill)
-                    .into()
-            ),
-        ]
-        .spacing(gap)
-        .padding(8);
+        let mut col = column![tabs].spacing(gap).padding(8);
+        if above > 0.0 {
+            col = col.push(Space::new().height(above - gap));
+        }
+        col = col.push(paging(
+            container(
+                iced::widget::scrollable(grid).direction(
+                    iced::widget::scrollable::Direction::Vertical(
+                        iced::widget::scrollable::Scrollbar::new()
+                            .width(4)
+                            .scroller_width(4),
+                    ),
+                ),
+            )
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .into(),
+        ));
         if let Some(tick) = no_relocate {
             col = col.push(tick);
         }
@@ -1667,7 +1592,7 @@ impl App {
         }));
         // La pochette prend la hauteur que les commandes laissent.
         let art = (size.height - 24.0 - side * 1.35 - grip - 24.0).min(size.width * 0.42);
-        let head: Element<'_, Msg> = if m.is_some() && !low && art >= target {
+        let head: Element<'_, Msg> = if !low && art >= target {
             let cover: Element<'_, Msg> = match &self.panorama.cover {
                 Some((_, h)) => image(h.clone())
                     .width(art)
@@ -1702,180 +1627,6 @@ impl App {
     }
 }
 
-impl App {
-    /// Mises à jour du profil Système : état, avancement pendant la mise à
-    /// jour, paquets en attente par source ; Rechercher, Mettre à jour.
-    pub(super) fn panorama_updates(&self, size: Size) -> Element<'_, Msg> {
-        let (bg, fg, accent) = self.panorama_palette();
-        let dim = fx::alpha(fg, 0.6);
-        let u = self.panorama.updates.as_ref();
-        let state = u.map_or("checking", |u| u.state.as_str());
-        let total = u.map_or(0, |u| u.sources.iter().map(|s| s.1.len()).sum::<usize>());
-        let big = (size.height / 16.0).clamp(15.0, 24.0);
-        let small = (big * 0.62).clamp(11.0, 15.0);
-        let pill = move |hot: bool| {
-            move |_: &iced::Theme, st: button::Status| button::Style {
-                background: Some(
-                    fx::alpha(
-                        if hot { accent } else { bg },
-                        if hot || matches!(st, button::Status::Pressed) {
-                            0.6
-                        } else {
-                            0.45
-                        },
-                    )
-                    .into(),
-                ),
-                border: Border {
-                    radius: 10.0.into(),
-                    width: 1.0,
-                    color: fx::alpha(fg, 0.2),
-                },
-                text_color: fg,
-                ..Default::default()
-            }
-        };
-        let busy = matches!(state, "checking" | "running");
-        let action = |label: &str, arg: &'static str, hot: bool, on: bool| {
-            let b = button(text(crate::i18n::tr(label).to_string()).size(small + 1.0))
-                .padding([8, 16])
-                .style(pill(hot));
-            self.panorama_feedback(if on {
-                b.on_press(wrap(PMsg::UpdatesRun(arg)))
-            } else {
-                b
-            })
-        };
-        let title: String = match state {
-            "checking" => crate::i18n::tr("Recherche des mises à jour…").into(),
-            "running" => match u.and_then(|u| u.progress) {
-                Some(p) => crate::tr!("Mise à jour en cours : {p} %", p = p),
-                None => crate::i18n::tr("Mise à jour en cours…").into(),
-            },
-            "failed" => crate::i18n::tr("La dernière mise à jour a échoué").into(),
-            _ if total == 0 => crate::i18n::tr("Le système est à jour").into(),
-            _ => crate::tr!("{n} paquet(s) à mettre à jour", n = total),
-        };
-        let mut head = column![
-            text(title)
-                .size(big)
-                .color(if state == "failed" { accent } else { fg })
-                .wrapping(text::Wrapping::None)
-        ]
-        .spacing(4);
-        // Dernière recherche, ou ce qui se passe pendant la mise à jour.
-        let detail = match u {
-            Some(u) if state == "running" => {
-                let phase = match u.phase.as_str() {
-                    "download" => "téléchargement",
-                    "check" => "vérifications",
-                    "install" => "installation",
-                    "hooks" => "finalisation",
-                    _ => "préparation",
-                };
-                let mut d = format!("{} · {}", u.step, crate::i18n::tr(phase));
-                if let Some(c) = &u.current {
-                    d.push_str(&format!(" : {c}"));
-                }
-                Some(d)
-            }
-            Some(u) if u.checked > 0 => {
-                chrono::DateTime::from_timestamp(u.checked as i64, 0).map(|t| {
-                    crate::tr!(
-                        "Dernière recherche : {t}",
-                        t = t
-                            .with_timezone(&chrono::Local)
-                            .format("%d/%m %H:%M")
-                            .to_string()
-                    )
-                })
-            }
-            _ => None,
-        };
-        if let Some(d) = detail {
-            head = head.push(
-                text(d)
-                    .size(small)
-                    .color(dim)
-                    .wrapping(text::Wrapping::None),
-            );
-        }
-        let mut buttons = row![
-            action("Rechercher", "--refresh", false, !busy),
-            action("Mettre à jour", "--upgrade", true, !busy && total > 0),
-        ]
-        .spacing(8);
-        if state == "failed" {
-            buttons = buttons.push(
-                self.panorama_feedback(
-                    button(text(crate::i18n::tr("Voir le détail").to_string()).size(small + 1.0))
-                        .padding([8, 16])
-                        .style(pill(false))
-                        .on_press(wrap(PMsg::UpdatesRun("--report"))),
-                ),
-            );
-        }
-        let top = row![
-            container(head).width(Length::Fill),
-            buttons.align_y(Alignment::Center)
-        ]
-        .spacing(12)
-        .align_y(Alignment::Center);
-        let mut col = column![top].spacing(10);
-        if state == "running" {
-            // Avancée pas encore connue : la barre va et vient au lieu de
-            // rester à zéro.
-            col = col.push(
-                wonderful_iced::progress(u.and_then(|u| u.progress).map(|p| p as f32 / 100.0))
-                    .thickness(6.0)
-                    .color(accent)
-                    .track(fx::alpha(fg, 0.15)),
-            );
-        }
-        // Paquets par source : nom, puis versions (pacman : « a -> b »).
-        let mut list = column![].spacing(3);
-        for (source, packages) in u.map(|u| u.sources.as_slice()).unwrap_or_default() {
-            if packages.is_empty() {
-                continue;
-            }
-            list = list.push(
-                text(format!("{source} — {}", packages.len()))
-                    .size(small + 1.0)
-                    .color(accent),
-            );
-            for pkg in packages {
-                let (name, versions) = match pkg.split_once(' ') {
-                    Some((n, v)) => (n.to_string(), v.replace(" -> ", " → ")),
-                    None => (pkg.clone(), String::new()),
-                };
-                list = list.push(
-                    row![
-                        text(name)
-                            .size(small)
-                            .color(fg)
-                            .wrapping(text::Wrapping::None)
-                            .width(Length::Fill),
-                        text(versions)
-                            .size(small)
-                            .color(dim)
-                            .wrapping(text::Wrapping::None),
-                    ]
-                    .spacing(12),
-                );
-            }
-        }
-        col = col.push(
-            iced::widget::scrollable(list.padding(iced::Padding::ZERO.right(10)))
-                .height(Length::Fill),
-        );
-        container(col)
-            .padding(14)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into()
-    }
-}
-
 /// Icônes colorées des profils (vidéo, musique, système, raccourcis),
 /// dessinées ici : un carré arrondi en dégradé et un glyphe blanc.
 /// Hauteur du sélecteur de profils d'un bloc haut de `h` : une cible, moins
@@ -1904,6 +1655,40 @@ fn label_size(name: &str, width: f32, max: f32) -> f32 {
         .unwrap_or(1)
         .max(1) as f32;
     (width / (longest * GLYPH)).min(max).max(9.0)
+}
+
+/// Colonnes de la grille : `wanted`, moins tant que les touches seraient bien
+/// plus hautes que larges (portrait) et qu'une colonne de moins tient encore.
+fn key_columns(n: usize, wanted: usize, room: Size, gap: f32) -> usize {
+    let key = |cols: usize| {
+        let rows = n.div_ceil(cols).max(1);
+        (
+            (room.width - gap * (cols - 1) as f32) / cols as f32,
+            (room.height - gap * (rows - 1) as f32) / rows as f32,
+        )
+    };
+    let mut cols = wanted.max(1);
+    while cols > 2 {
+        let (w, h) = key(cols);
+        let (next_w, next_h) = key(cols - 1);
+        if h <= w * 1.5 || next_h < next_w * 0.9 {
+            break;
+        }
+        cols -= 1;
+    }
+    cols
+}
+
+/// Hauteur d'une touche de la grille : les rangées se partagent la place, sans
+/// s'étirer au-delà d'une fois et quart leur largeur. Trop de rangées : elles
+/// gardent de quoi être touchées, et la grille défile.
+fn key_height(free: f32, rows: usize, width: f32, gap: f32, target: f32) -> f32 {
+    let rows = rows.max(1);
+    // Un dixième de point de moins : l'arrondi ne fait pas défiler une
+    // grille qui tient.
+    let fit = (free - gap * (rows - 1) as f32) / rows as f32 - 0.1;
+    let least = (width * 0.7).clamp(target, target * 2.0).min(free.max(1.0));
+    fit.clamp(least, (width * 1.25).max(least))
 }
 
 /// Le libellé d'une tuile du Panorama, sous son icône : centré, coupé aux
@@ -1998,5 +1783,30 @@ mod label_tests {
         let s = label_size("Redémarrage", 60.0, 16.0);
         assert!(s < 16.0 && 11.0 * GLYPH * s <= 60.0 + 0.01);
         assert_eq!(label_size("Anticonstitutionnellement", 30.0, 16.0), 9.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn touches_qui_remplissent_leur_bloc() {
+        // Trois rangées de quatre sur la dalle 2560×720 : toute la hauteur.
+        let h = key_height(530.0, 3, 148.0, 12.0, 67.0);
+        assert!((3.0 * h + 24.0 - 530.0).abs() < 0.5, "{h}");
+        // Peu de touches : elles ne s'étirent pas en colonnes.
+        assert_eq!(key_height(530.0, 1, 148.0, 12.0, 67.0), 185.0);
+        // Trop de rangées : de quoi les toucher, la grille défile.
+        assert!(key_height(530.0, 16, 148.0, 12.0, 67.0) >= 67.0);
+        // Portrait : moins de colonnes, des touches plus grandes ; bandeau : le
+        // nombre réglé.
+        assert_eq!(key_columns(12, 4, Size::new(660.0, 1130.0), 12.0), 3);
+        assert_eq!(key_columns(12, 4, Size::new(627.0, 530.0), 12.0), 4);
+        // Petit bandeau : trois colonnes feraient défiler les huit touches.
+        assert_eq!(key_columns(8, 4, Size::new(252.0, 200.0), 12.0), 4);
+        assert_eq!(key_columns(0, 0, Size::new(627.0, 530.0), 12.0), 1);
+        // Une bande plus basse qu'une touche ne la fait pas déborder.
+        assert!(key_height(40.0, 3, 148.0, 12.0, 67.0) <= 40.0);
     }
 }

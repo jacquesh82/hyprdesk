@@ -118,11 +118,11 @@ enum VideoState<'a> {
     Hole,
     /// La vidéo est dans une autre zone.
     Elsewhere,
-    /// Aucune vidéo, sources listées à côté : le mode d'emploi.
-    Guide,
-    /// Aucune vidéo, profil Vidéo : les plateformes sur toute la zone,
-    /// qui prend (`true`, portrait) ou non la largeur de l'écran.
+    /// Aucune vidéo : les services du profil sur toute la zone, qui prend
+    /// (`true`, portrait) ou non la largeur de l'écran.
     Platforms(bool),
+    /// Profil Musique, un lecteur du bureau : ce qu'il joue, en grand.
+    Playing(bool),
 }
 
 impl App {
@@ -313,9 +313,10 @@ impl App {
         }
     }
 
-    /// Profil Raccourcis : un média en cours (vidéo, radio, musique) prend
-    /// la place des touches, sous le sélecteur de profils, en 16:9 à la
-    /// largeur de la colonne. La page Fenêtres du bloc garde la colonne.
+    /// Profil Raccourcis : un média en cours se loge sous le sélecteur de
+    /// profils, au-dessus des touches — vidéo et radio en 16:9 à la largeur de
+    /// la colonne, un lecteur du bureau en une ligne. La page Fenêtres du bloc
+    /// garde la colonne.
     fn panorama_embed_media(&self, panes: &mut Vec<Pane>, target: f32) {
         let c = &self.cfg.general.panorama;
         if c.design.shortcut_profile != "system" || self.panorama.shortcuts_page != 0 {
@@ -323,7 +324,10 @@ impl App {
         }
         let widget = if self.panorama.video.is_some() || self.panorama.radio.is_some() {
             "video"
-        } else if self.panorama.media.as_ref().is_some_and(|m| m.playing) {
+        } else if self.panorama.media.as_ref().is_some_and(|m| m.playing)
+            // Le module Musique est dans la bande : pas deux fois le même titre.
+            && !c.design.modules().iter().any(|m| m == "media")
+        {
             "media"
         } else {
             return;
@@ -335,14 +339,16 @@ impl App {
         else {
             return;
         };
-        // Sous le sélecteur, sans points de pages : la vidéo est centrée
-        // dans la hauteur qui reste.
+        // Sous le sélecteur ; les touches prennent ce qui reste dessous.
         let (top, _) = self.panorama_shortcuts_frame(col.h, target);
-        let bottom = 8.0;
-        let room_h = (col.h - top - bottom).max(40.0);
-        let w = (col.w - 16.0).max(40.0).min(room_h * 16.0 / 9.0);
-        let h = w * 9.0 / 16.0;
-        let top = top + (room_h - h) / 2.0;
+        let room_h = (col.h - top - 8.0).max(40.0);
+        let full = (col.w - 16.0).max(40.0);
+        let (w, h) = if widget == "media" {
+            (full, (target * 2.0).min(room_h))
+        } else {
+            let w = full.min(room_h * 16.0 / 9.0);
+            (w, w * 9.0 / 16.0)
+        };
         // Une seule zone vidéo : celle de la colonne.
         panes.retain(|p| p.widget != widget);
         panes.push(Pane {
@@ -2281,7 +2287,7 @@ impl App {
             "youtube" => self.panorama_youtube(iced::Size::new(content.w, content.h)),
             "streamdeck" => self.panorama_streamdeck(&s.key, iced::Size::new(content.w, content.h)),
             "quicklook" => self.panorama_quicklook(iced::Size::new(content.w, content.h)),
-            "updates" => self.panorama_updates(iced::Size::new(content.w, content.h)),
+            "updates" => self.panorama_updates(iced::Size::new(content.w, content.h), geo.target),
             "aside" => self.panorama_aside(&s.key, iced::Size::new(content.w, content.h)),
             // Webradio en cours : barre « flux vocal ».
             "video" if self.panorama.radio.is_some() => {
@@ -2309,16 +2315,19 @@ impl App {
             }
             "video" => {
                 // Profil Vidéo : les plateformes ici, la colonne à côté dit
-                // comment envoyer une vidéo. Profil Musique : la liste est à
-                // côté, le lecteur explique comment s'en servir.
+                // comment envoyer une vidéo. Profil Musique : ce qui joue, ou
+                // les services, et les webradios à côté.
                 let listed = geo.panes.iter().any(|q| q.widget == "playlist");
-                let video = self.cfg.general.panorama.design.shortcut_profile == "video";
+                let audio = self.cfg.general.panorama.design.shortcut_profile == "audio";
+                let across = content.w >= s.w - 0.5;
                 let state = match &self.panorama.video {
                     _ if video_at != Some(p.rect) => VideoState::Elsewhere,
                     Some(v) if v.address.is_some() => VideoState::Hole,
                     Some(v) if v.error.is_none() => VideoState::Opening(&v.name),
-                    _ if listed && video => VideoState::Platforms(content.w >= s.w - 0.5),
-                    _ if listed => VideoState::Guide,
+                    _ if listed && audio && self.panorama.media.is_some() => {
+                        VideoState::Playing(across)
+                    }
+                    _ if listed => VideoState::Platforms(across),
                     _ => VideoState::Tiles,
                 };
                 // Sans vidéo, la zone centrale a deux pages : le lecteur et
@@ -2328,7 +2337,7 @@ impl App {
                 // zone.
                 if !matches!(
                     state,
-                    VideoState::Guide | VideoState::Tiles | VideoState::Platforms(_)
+                    VideoState::Playing(_) | VideoState::Tiles | VideoState::Platforms(_)
                 ) {
                     self.panorama_video(&z, content, state, fg)
                 } else {
@@ -2347,27 +2356,9 @@ impl App {
                 }
             }
             // Musique ou vidéo d'un onglet, logée sous le sélecteur du profil
-            // Raccourcis : les commandes, et comment en voir l'image ici.
+            // Raccourcis, au-dessus des touches.
             "media" if p.bare && self.cfg.general.panorama.design.shortcut_profile == "system" => {
-                // Colonne basse : la place va aux commandes.
-                let hint = if content.h < 200.0 { 0.0 } else { 34.0 };
-                column![
-                    self.panorama_compact_media(
-                        iced::Size::new(content.w, (content.h - hint).max(40.0)),
-                        geo.target,
-                    ),
-                    container(
-                        text(crate::i18n::tr(
-                            "Pour voir l'image ici : Picture-in-Picture ou plein écran dans le navigateur.",
-                        ))
-                        .size(crate::ui::tokens::ts(12.0))
-                        .color(Color { a: 0.65, ..fg })
-                    )
-                    .height(hint)
-                    .padding([0, 8])
-                    .center_y(hint)
-                ]
-                .into()
+                self.panorama_media_strip(iced::Size::new(content.w, content.h), geo.target)
             }
             "media" if self.cfg.general.panorama.design.media_style == "vinyl" => {
                 self.panorama_vinyl(iced::Size::new(content.w, content.h), geo.target)
@@ -2713,7 +2704,15 @@ impl App {
                 .center_y(Length::Fill)
                 .into()
         };
-        if self.panorama.cast_card && matches!(state, VideoState::Guide | VideoState::Tiles) {
+        // Profil Vidéo : le code du téléphone est dans la colonne de droite.
+        let video = self.cfg.general.panorama.design.shortcut_profile == "video";
+        if self.panorama.cast_card
+            && match state {
+                VideoState::Tiles => true,
+                VideoState::Platforms(_) | VideoState::Playing(_) => !video,
+                _ => false,
+            }
+        {
             return self.panorama_cast_card(z, area, fg);
         }
         match state {
@@ -2733,72 +2732,8 @@ impl App {
                     .as_ref()
                     .and_then(|v| v.error.as_deref()),
             ),
-            VideoState::Guide => {
-                let error = self.panorama.video.as_ref().and_then(|v| v.error.clone());
-                let size = (z.unit * 0.05).clamp(13.0, 22.0);
-                let step = |n: &'static str, t: &'static str| -> Element<'_, Msg> {
-                    row![
-                        container(text(n).size(size * 0.9).color(fg))
-                            .center_x(size * 1.7)
-                            .center_y(size * 1.7)
-                            .style(move |_| container::Style {
-                                background: Some(fx::alpha(accent, 0.3).into()),
-                                border: Border::default().rounded(size),
-                                ..Default::default()
-                            }),
-                        text(crate::i18n::tr(t))
-                            .size(crate::ui::tokens::ts(size))
-                            .font(self.panorama_font())
-                            .color(dim)
-                            .width(Length::Fill),
-                    ]
-                    .spacing(size * 0.7)
-                    .align_y(Alignment::Center)
-                    .into()
-                };
-                let mut col = column![
-                    text(crate::i18n::tr("Lecteur vidéo"))
-                        .size(size * 1.4)
-                        .font(iced::Font {
-                            weight: iced::font::Weight::Semibold,
-                            ..self.panorama_font()
-                        })
-                        .color(fg),
-                    step(
-                        "1",
-                        "Touchez une plateforme dans la liste Plateformes : elle s'ouvre ici.",
-                    ),
-                    step(
-                        "2",
-                        "Ou, depuis un navigateur, lancez une vidéo en Picture-in-Picture ou en \
-                         plein écran : elle vient se placer ici.",
-                    ),
-                    button(step(
-                        "3",
-                        "Ou depuis le téléphone : touchez ici pour afficher le code à scanner \
-                         (Disney+, HBO Max… par Partager ; YouTube par l'icône cast).",
-                    ))
-                    .padding(0)
-                    .style(|_, _| button::Style::default())
-                    .on_press(wrap(PMsg::CastCard(true))),
-                ]
-                .spacing(size * 0.9)
-                .max_width((area.w * 0.8).max(200.0));
-                if let Some(e) = error {
-                    col = col.push(
-                        text(e)
-                            .size(size * 0.85)
-                            .color(crate::ui::tone::warning())
-                            .font(self.panorama_font()),
-                    );
-                }
-                container(col)
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .center_x(Length::Fill)
-                    .center_y(Length::Fill)
-                    .padding(z.pad)
-                    .into()
+            VideoState::Playing(across) => {
+                self.panorama_music_playing(iced::Size::new(area.w, area.h), z.target, across)
             }
             VideoState::Elsewhere => centered(
                 text(crate::i18n::tr("La vidéo est dans l'autre zone."))

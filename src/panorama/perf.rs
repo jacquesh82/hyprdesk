@@ -226,12 +226,20 @@ pub struct Sampler {
     processes: processus::Sampler,
     top: Vec<(String, u64)>,
     top_at: Option<Instant>,
+    /// Un premier relevé a eu lieu : les suivants ont de quoi comparer.
+    primed: bool,
 }
 
 impl Sampler {
     /// Bloquant. `top` : lire aussi les programmes ; `gpu` : la carte
     /// graphique (`nvidia-smi` est un programme à part).
     pub fn read(&mut self, top: bool, gpu: bool) -> Reading {
+        // Processeur et débits se mesurent entre deux relevés : le premier dit
+        // zéro, et la courbe partait d'un creux qui n'a pas eu lieu.
+        if !std::mem::replace(&mut self.primed, true) {
+            self.system.relever(gpu);
+            std::thread::sleep(Duration::from_millis(250));
+        }
         let r = self.system.relever(gpu);
         if top && self.top_at.is_none_or(|t| t.elapsed() >= TOP_EVERY) {
             self.top = heaviest(
@@ -290,11 +298,19 @@ pub fn mounted() -> Vec<Disk> {
 fn heaviest(procs: &[processus::Proc], windows: &[applications::Fenetre]) -> Vec<(String, u64)> {
     let (apps, background) = applications::regrouper(procs, windows);
     let mut all: Vec<(String, u64)> = Vec::new();
+    let mut add = |name: String, mem: u64| match all.iter_mut().find(|(n, _)| *n == name) {
+        Some((_, m)) => *m += mem,
+        None => all.push((name, mem)),
+    };
     for a in apps.into_iter().chain(background).filter(|a| a.mem > 0) {
-        let name = program_name(&a.nom);
-        match all.iter_mut().find(|(n, _)| *n == name) {
-            Some((_, mem)) => *mem += a.mem,
-            None => all.push((name, a.mem)),
+        // « session-30.scope » réunit le bureau et tout ce qu'il a lancé : ses
+        // programmes, un par un.
+        if a.fenetres.is_empty() && a.unite.starts_with("session-") {
+            for p in procs.iter().filter(|p| a.pids.contains(&p.pid)) {
+                add(program_name(&p.name), p.mem);
+            }
+        } else {
+            add(program_name(&a.nom), a.mem);
         }
     }
     all.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
@@ -303,13 +319,55 @@ fn heaviest(procs: &[processus::Proc], windows: &[applications::Fenetre]) -> Vec
 }
 
 /// Nom d'un programme sans ce qui le lance : « foo (app-foo.scope) » → « foo ».
+/// Un interpréteur ne dit rien de ce qu'il exécute : le service qui le lance,
+/// si. Les programmes du bureau comptent ensemble.
 fn program_name(name: &str) -> String {
-    let short = name.split(" (").next().unwrap_or(name);
+    let (program, unit) = name.split_once(" (").unwrap_or((name, ""));
+    let unit = unit.trim_end_matches(')');
+    let interpreter = ["python", "node", "bash", "sh", "perl", "ruby", "java"]
+        .iter()
+        .any(|i| program.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.') == *i);
+    let short = if interpreter && unit.ends_with(".service") {
+        unit
+    } else {
+        program
+    };
     let short = [".service", ".scope", ".slice"]
         .iter()
         .find_map(|s| short.strip_suffix(s))
-        .unwrap_or(short);
-    short.trim().to_string()
+        .unwrap_or(short)
+        .trim();
+    if short == "kinesis" || short.starts_with("kinesis_") || short.starts_with("hyprdesk") {
+        return "Kinesis".into();
+    }
+    short.to_string()
+}
+
+/// Nom lisible d'un identifiant à l'envers (« com.exemple.outil.server.d617da94 »
+/// → « Outil »), quand aucune application installée ne le porte. Les autres
+/// noms restent tels quels.
+pub fn readable(name: &str) -> String {
+    let parts: Vec<&str> = name.split('.').collect();
+    let reversed = parts.len() >= 3
+        && ["com", "org", "net", "io", "dev", "app", "fr", "de", "me"].contains(&parts[0]);
+    if !reversed {
+        return name.to_string();
+    }
+    let empty = |p: &str| {
+        ["server", "service", "daemon", "desktop", "client", "app"]
+            .contains(&p.to_lowercase().as_str())
+            || p.is_empty()
+            || (p.len() >= 6 && p.chars().all(|c| c.is_ascii_hexdigit()))
+    };
+    let word = parts[2..]
+        .iter()
+        .rev()
+        .find(|p| !empty(p))
+        .unwrap_or(&parts[1]);
+    let mut c = word.chars();
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
 }
 
 /// État de la page : dernier relevé et courbes.
@@ -550,6 +608,23 @@ mod tests {
         assert_eq!(program_name("foo (app-foo-12.scope)"), "foo");
         assert_eq!(program_name("lyra.service"), "lyra");
         assert_eq!(program_name("com.example.App"), "com.example.App");
+        // L'interpréteur s'efface devant son service, pas devant une fenêtre.
+        assert_eq!(program_name("python3 (sonde.service)"), "sonde");
+        assert_eq!(program_name("python3.13 (app-x-1.scope)"), "python3.13");
+        for desk in [
+            "kinesis",
+            "hyprdesk-index (hyprdesk-index-1-2.scope)",
+            "hyprdesk",
+        ] {
+            assert_eq!(program_name(desk), "Kinesis");
+        }
+        assert_eq!(readable("com.exemple.outil.server.d617da94"), "Outil");
+        assert_eq!(readable("org.gnome.Nautilus"), "Nautilus");
+        assert_eq!(readable("com.spotify.Client"), "Spotify");
+        assert_eq!(readable("org.kde.desktop"), "Kde");
+        for same in ["firefox", "Tableur 2.0.1", "copyq"] {
+            assert_eq!(readable(same), same);
+        }
     }
 
     #[test]

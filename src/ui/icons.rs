@@ -430,6 +430,8 @@ pub fn get_weighted(name: &str, weight: iced::font::Weight) -> Option<svg::Handl
         "software-update-available" | "system-software-update" => {
             r#"<path d="M12 3v11m-4-4 4 4 4-4M4 15v3a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-3"/>"#
         }
+        // Relire, chercher à nouveau : une flèche qui fait le tour.
+        "view-refresh" => r#"<path d="M20 11.5A8 8 0 1 0 17.5 18M20.5 5v6.5H14"/>"#,
         // À jour : une coche au-dessus du plateau.
         "software-update-none" => {
             r#"<path d="m7 8 3.5 3.5L17 5M4 15v3a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-3"/>"#

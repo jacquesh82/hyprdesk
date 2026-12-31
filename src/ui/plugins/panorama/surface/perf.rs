@@ -135,33 +135,38 @@ struct Figure<'a> {
 /// Mesures d'écran partagées par les blocs : `u` met une cote de la maquette
 /// (720 px de haut) à l'échelle, `t` une taille de texte.
 #[derive(Clone, Copy)]
-struct Pen {
-    u: f32,
-    t: f32,
-    fg: Color,
-    dim: Color,
-    font: Font,
+pub(super) struct Pen {
+    pub u: f32,
+    pub t: f32,
+    pub fg: Color,
+    pub dim: Color,
+    pub font: Font,
 }
 
 impl Pen {
-    fn text<'a>(&self, s: impl text::IntoFragment<'a>, size: f32, c: Color) -> text::Text<'a> {
+    pub(super) fn text<'a>(
+        &self,
+        s: impl text::IntoFragment<'a>,
+        size: f32,
+        c: Color,
+    ) -> text::Text<'a> {
         text(s)
             .size(self.px(size))
             .font(self.font)
             .color(c)
             .wrapping(text::Wrapping::None)
     }
-    fn px(&self, size: f32) -> f32 {
+    pub(super) fn px(&self, size: f32) -> f32 {
         (size * self.t).max(11.0)
     }
-    fn strong(&self) -> Font {
+    pub(super) fn strong(&self) -> Font {
         Font {
             weight: iced::font::Weight::Semibold,
             ..self.font
         }
     }
     /// Barre de couleur et nom du bloc.
-    fn title<'a>(&self, label: String, tint: Color) -> Element<'a, Msg> {
+    pub(super) fn title<'a>(&self, label: String, tint: Color) -> Element<'a, Msg> {
         let h = 28.0 * self.u;
         row![
             container(Space::new())
@@ -180,7 +185,7 @@ impl Pen {
         .into()
     }
     /// Réglette remplie à `share`.
-    fn meter<'a>(&self, share: f32, height: f32, tint: Color) -> Element<'a, Msg> {
+    pub(super) fn meter<'a>(&self, share: f32, height: f32, tint: Color) -> Element<'a, Msg> {
         let h = (height * self.u).max(4.0);
         wonderful_iced::progress(share)
             .thickness(h)
@@ -189,7 +194,7 @@ impl Pen {
             .into()
     }
     /// Chiffre qui roule, suivi de son unité ; `height` : la ligne, exacte.
-    fn figure<'a>(
+    pub(super) fn figure<'a>(
         &self,
         (value, shown, unit): (f64, String, String),
         size: f32,
@@ -233,7 +238,7 @@ const AXIS: f32 = 32.0;
 const KEY: f32 = 96.0;
 
 impl App {
-    fn panorama_perf_pen(&self, area: Size) -> Pen {
+    pub(super) fn panorama_perf_pen(&self, area: Size) -> Pen {
         let (_, fg, _) = self.panorama_palette();
         let u = (area.width.min(area.height) / 720.0).clamp(0.5, 1.5);
         Pen {
@@ -312,9 +317,15 @@ impl App {
                 Task::none()
             }
             PMsg::PerfRead(Some(mut r)) => {
-                // Une fenêtre donne sa classe : le nom de son application.
+                // Une fenêtre donne sa classe : le nom de son application, à
+                // défaut ce que l'identifiant a de lisible.
                 for (name, _) in &mut r.top {
-                    *name = crate::ui::force_quit::app_name(name, &self.apps);
+                    let app = crate::ui::force_quit::app_name(name, &self.apps);
+                    *name = if app == *name {
+                        perf::readable(name)
+                    } else {
+                        app
+                    };
                 }
                 let limit = self.cfg.general.panorama.design.history_seconds as usize;
                 self.panorama.perf.push(*r, limit);
@@ -426,7 +437,7 @@ impl App {
     }
 
     /// Fond d'un bloc ; `press` : un appui ouvre le gestionnaire des tâches.
-    fn panorama_perf_panel<'a>(
+    pub(super) fn panorama_perf_panel<'a>(
         &self,
         content: Element<'a, Msg>,
         size: Size,
@@ -778,7 +789,7 @@ impl App {
                         label: "Charge",
                         value: f64::from(r.load),
                         shown: format!("{:.1}", r.load),
-                        unit: crate::tr!("sur {n} fils", n = r.threads.to_string()),
+                        unit: format!("/ {}", r.threads),
                         share: Some((r.load / r.threads.max(1) as f32).min(1.0)),
                     });
                 }
