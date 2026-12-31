@@ -10,6 +10,9 @@ and this project adheres to
 
 ### Fixed
 
+- **Sending a window to the next screen works when workspaces are on ALT** — the
+  shortcut was `ALT + ALT + ;`, the same keys as going to the next screen, so it was
+  never set. It is now `SUPER + ALT + ;`.
 - **Installing Kinesis from source no longer closes `/usr`** — extracting the
   archive as root set `/usr` and its folders to mode 700 for a moment. If the
   install stopped right then, no program could start for ordinary users, `sudo`
@@ -21,6 +24,11 @@ and this project adheres to
 
 ### Added
 
+- **The basic actions of a window style, on one page** — Settings → Windows →
+  Style now shows, under the chosen style, how to handle a window, a workspace,
+  the workspace zoom (Kinesis) and a screen, with the keys that really work on
+  this computer. Setting the focus, title bars, edges and style keys by hand moves
+  to the advanced settings.
 - **Window behavior, step by step** — Settings → Windows → Style → *Choose step
   by step…* asks four short questions: Hyprland, Windows 11 or macOS, how windows
   respond, mouse and keyboard, then a summary of what will change. Nothing is

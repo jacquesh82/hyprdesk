@@ -411,6 +411,37 @@ pub const PLACES: &[(Place, Trace)] = &[
         Trace::Test(|a, _| hypr_group(a, "groupes")),
     ),
     (
+        ("windows", "Style du plein bureau"),
+        Trace::Keys(&["full_desktop_style"]),
+    ),
+    // Un style n'est pas une retouche : seul un écart avec lui en est une.
+    (
+        ("windows", "Focus et premier plan"),
+        Trace::Test(|a, _| {
+            crate::window_profile::prefs(&a.cfg).focus
+                != crate::window_profile::style(&a.cfg).preset().focus
+        }),
+    ),
+    (
+        ("windows", "Barres de titre et bords"),
+        Trace::Test(|a, d| {
+            let mine = crate::window_profile::prefs(&a.cfg);
+            let preset = crate::window_profile::style(&a.cfg).preset();
+            mine.bars != preset.bars
+                || mine.edges != preset.edges
+                || a.cfg.general.hyprbars_exclude != d.general.hyprbars_exclude
+        }),
+    ),
+    (
+        ("windows", "Touches du style et conflits"),
+        Trace::Test(|a, _| {
+            let off = &a.cfg.general.keys.essentials_off;
+            crate::essentials::OF_STYLE
+                .iter()
+                .any(|id| off.iter().any(|o| o == id))
+        }),
+    ),
+    (
         ("windows", "Règles de couches"),
         Trace::Test(|a, _| {
             a.cfg
@@ -768,12 +799,20 @@ mod tests {
         for style in crate::window_profile::Style::ALL {
             let a = app(|g| g.full_desktop_style = style);
             assert_eq!(a.adv_mark("desktop", focus), None, "{style:?}");
+            for s in ["Focus et premier plan", "Barres de titre et bords"] {
+                assert_eq!(a.adv_mark("windows", s), None, "{style:?} : {s}");
+            }
         }
         let a = app(|g| {
             g.full_desktop_style = crate::window_profile::Style::Macos;
             g.desktop_styles.macos.bars = false;
         });
         assert_eq!(a.adv_mark("desktop", focus), Some(true));
+        assert_eq!(
+            a.adv_mark("windows", "Barres de titre et bords"),
+            Some(true)
+        );
+        assert_eq!(a.adv_mark("windows", "Focus et premier plan"), None);
     }
 
     /// Un résultat de recherche montre son endroit jusqu'à la fermeture ;

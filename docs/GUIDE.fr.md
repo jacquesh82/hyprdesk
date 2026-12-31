@@ -525,6 +525,12 @@ la barre, le dock, le thème et le fond d'écran restent les vôtres.
 fenêtres répondent, la souris et le clavier, puis montre ce qui changera. Rien
 n'est écrit avant **Appliquer** ; **Revenir à avant** remet tout.
 
+**Gestes de base** montre, sous le style choisi, comment manipuler une fenêtre,
+un workspace, son zoom (avec Kinesis) et un écran. Ce sont les touches qui
+agissent vraiment ici : une touche coupée ou prise ailleurs n'y figure pas. Le
+réglage à la main (focus, barres de titre, bords, touches du style) est dans les
+réglages avancés de la page ; une section modifiée y reste visible.
+
 Un workspace en mosaïque garde toujours le comportement de Hyprland, et un
 mode imposé l'emporte toujours sur le profil. Les deux styles ajoutent des
 barres de titre, redimensionnent les fenêtres par leurs bords et les
