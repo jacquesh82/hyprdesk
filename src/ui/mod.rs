@@ -4133,7 +4133,7 @@ impl App {
 
     /// Quelque chose de l'écran `monitor` se voit : ni session verrouillée,
     /// ni écran éteint, ni fenêtre en plein écran par-dessus le bureau.
-    fn screen_visible(&self, monitor: &str) -> bool {
+    pub(in crate::ui) fn screen_visible(&self, monitor: &str) -> bool {
         if self.locked {
             return false;
         }
@@ -4179,8 +4179,30 @@ impl App {
         // Verrouillée ou écrans éteints : les relevés attendent (rien ne se
         // voit), seuls l'état du verrou et le watcher sont suivis (MLG-136).
         self.locked = locked;
-        if self.locked || (!self.monitors.is_empty() && self.monitors.iter().all(|m| m.dpms_off)) {
-            return tray;
+        // Un écran éteint se relit à chaque relevé : Hyprland ne dit pas qu'il
+        // se rallume, et le bureau le croirait éteint pour de bon.
+        let dark = self.monitors.iter().filter(|m| m.dpms_off).count();
+        let screens = if dark > 0 {
+            Task::perform(crate::hypr::monitors_async(), |list| {
+                if list.is_empty() {
+                    Msg::Noop
+                } else {
+                    Msg::Hypr(hypr::Update::Monitors(list))
+                }
+            })
+        } else {
+            Task::none()
+        };
+        if self.locked || (dark > 0 && dark == self.monitors.len()) {
+            // Éteints à la main sans suivi du volume : lui seul se relit
+            // encore, il les rallume (`idle_wake_volume`).
+            let watched = bar::VOLUME_WATCH.load(std::sync::atomic::Ordering::Relaxed);
+            let volume = if self.screens_off.is_some() && !watched {
+                Task::perform(bar::read_volume(), Msg::VolumeValue)
+            } else {
+                Task::none()
+            };
+            return Task::batch([tray, screens, volume]);
         }
         let refresh = self.refresh_tray_menu();
         // Minimaps vivantes (écran d'organisation, miniatures du sélecteur) :
@@ -4216,7 +4238,7 @@ impl App {
         } else {
             Task::none()
         };
-        Task::batch([tray, refresh, fresh, geos, self.poll_widgets()])
+        Task::batch([tray, screens, refresh, fresh, geos, self.poll_widgets()])
     }
 
     fn poll_widgets(&mut self) -> Task<Msg> {
@@ -7807,14 +7829,9 @@ impl App {
             subs.push(
                 iced::time::every(panorama::TICK).map(|_| Msg::Panorama(panorama::PMsg::Tick)),
             );
-            // Courbes à l'écran, halo de LYRA : animation (30 images/s).
-            if self.panorama_graphs_shown()
-                || !self.panorama.halo.is_empty()
-                || self.panorama.radio.is_some()
-            {
+            if let Some(frame) = self.panorama_pace() {
                 subs.push(
-                    iced::time::every(Duration::from_millis(33))
-                        .map(|_| Msg::Panorama(panorama::PMsg::GraphFrame)),
+                    iced::time::every(frame).map(|_| Msg::Panorama(panorama::PMsg::GraphFrame)),
                 );
             }
         }
