@@ -595,6 +595,132 @@ fn cross_volume_move_preserves_contents_and_xattrs() {
     }
 }
 
+/// Un dossier de départ et un d'arrivée sur deux systèmes de fichiers.
+fn two_volumes() -> Option<(tempfile::TempDir, tempfile::TempDir)> {
+    use std::os::unix::fs::MetadataExt;
+    let destination = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let volume = destination.path().metadata().unwrap().dev();
+    let origin = [std::env::temp_dir(), "/dev/shm".into()]
+        .iter()
+        .filter_map(|root| tempfile::tempdir_in(root).ok())
+        .find(|dir| dir.path().metadata().is_ok_and(|meta| meta.dev() != volume));
+    if origin.is_none() {
+        eprintln!("Cross-volume check requires a second file system");
+    }
+    Some((origin?, destination))
+}
+
+fn cut_to(source: &Path, destination: &Path, collision: Collision) -> operations::Outcome {
+    operations::execute(
+        Operation::Transfer {
+            sources: vec![source.into()],
+            destination: destination.into(),
+            cut: true,
+            collision,
+        },
+        &Cancel::default(),
+        |_| {},
+    )
+}
+
+#[test]
+fn cross_volume_folder_move_keeps_the_whole_tree() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let Some((origin, destination)) = two_volumes() else {
+        return;
+    };
+    let source = origin.path().join("machines");
+    fs::create_dir_all(source.join("disques/vide")).unwrap();
+    fs::write(source.join("notes.txt"), "à garder").unwrap();
+    let disk = source.join("disques/disque.img");
+    let file = fs::File::create(&disk).unwrap();
+    // Fichier creux, comme l'image d'un disque.
+    file.set_len(64 << 20).unwrap();
+    drop(file);
+    fs::set_permissions(&disk, fs::Permissions::from_mode(0o600)).unwrap();
+    std::os::unix::fs::symlink("disques/disque.img", source.join("lien")).unwrap();
+    std::os::unix::fs::symlink("nulle-part", source.join("lien mort")).unwrap();
+    let before = disk.metadata().unwrap();
+
+    let outcome = cut_to(&source, destination.path(), Collision::Stop);
+
+    assert_eq!(outcome.completed, 1, "{:?}", outcome.errors);
+    let target = destination.path().join("machines");
+    assert_eq!(outcome.relocations, vec![(source.clone(), target.clone())]);
+    assert!(outcome.undo.is_empty());
+    // Ni source, ni dossier de préparation, d'un côté comme de l'autre.
+    assert_eq!(fs::read_dir(origin.path()).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(destination.path()).unwrap().count(), 1);
+    assert_eq!(
+        fs::read_to_string(target.join("notes.txt")).unwrap(),
+        "à garder"
+    );
+    assert!(target.join("disques/vide").is_dir());
+    let after = target.join("disques/disque.img").metadata().unwrap();
+    assert_eq!(
+        (after.len(), after.mode(), after.mtime_nsec()),
+        (before.len(), before.mode(), before.mtime_nsec())
+    );
+    assert!(after.blocks() * 512 < after.len(), "le fichier reste creux");
+    assert_eq!(
+        fs::read_link(target.join("lien mort")).unwrap(),
+        Path::new("nulle-part")
+    );
+}
+
+/// Ce qui ne pourra pas être lu ou retiré se dit avant de copier, et
+/// l'administrateur peut reprendre.
+#[test]
+fn cross_volume_folder_move_refuses_before_copying() {
+    use std::os::unix::fs::PermissionsExt;
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let Some((origin, destination)) = two_volumes() else {
+        return;
+    };
+    let source = origin.path().join("machines");
+    fs::create_dir_all(source.join("fermé")).unwrap();
+    fs::write(source.join("fermé/a.txt"), "a").unwrap();
+    for (path, mode) in [("fermé/a.txt", 0o000), ("fermé", 0o555)] {
+        let path = source.join(path);
+        let usual = path.metadata().unwrap().permissions();
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+        let outcome = cut_to(&source, destination.path(), Collision::Stop);
+        fs::set_permissions(&path, usual).unwrap();
+        assert!(outcome.denied, "{:?}", outcome.errors);
+        assert!(outcome.errors[0].contains("fermé"), "{:?}", outcome.errors);
+        assert_eq!(fs::read_dir(destination.path()).unwrap().count(), 0);
+        assert_eq!(fs::read_to_string(source.join("fermé/a.txt")).unwrap(), "a");
+    }
+}
+
+#[test]
+fn cross_volume_folder_move_respects_collisions() {
+    let Some((origin, destination)) = two_volumes() else {
+        return;
+    };
+    let source = origin.path().join("machines");
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("a.txt"), "nouveau").unwrap();
+    let taken = destination.path().join("machines");
+    fs::create_dir(&taken).unwrap();
+    fs::write(taken.join("a.txt"), "ancien").unwrap();
+
+    let stopped = cut_to(&source, destination.path(), Collision::Stop);
+    assert_eq!((stopped.completed, stopped.errors.len()), (0, 1));
+    let skipped = cut_to(&source, destination.path(), Collision::Skip);
+    assert_eq!(skipped.skipped, 1);
+    assert!(source.join("a.txt").exists());
+
+    let kept = cut_to(&source, destination.path(), Collision::KeepBoth);
+    assert_eq!(kept.completed, 1, "{:?}", kept.errors);
+    assert!(!source.exists());
+    let read = |name: &str| fs::read_to_string(destination.path().join(name)).unwrap();
+    assert_eq!(read("machines/a.txt"), "ancien");
+    assert_eq!(read("machines (1)/a.txt"), "nouveau");
+}
+
 #[test]
 fn pdf_provider_renders_a_local_page_when_available() {
     use std::{
