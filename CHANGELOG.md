@@ -8,8 +8,20 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Changed
+
+- **KApps: the stand-alone applications together, with KChat** — KFiles, KTerm,
+  KPerf, KStore, KNotes, KCalc and KDisk now live in `kapps/`, each under its
+  own name. LYRA's window joins them as **KChat** (it was `hyprpanel-chat`, in
+  mindlog.hyprland_tools) and is updated with the desktop. Commands, packages,
+  settings and the `hyprpanel-chat` command do not change.
+
 ### Fixed
 
+- **LYRA starts Claude Code again with a Corsair XENEON EDGE plugged in** — the
+  screen's serial number ends with a NUL byte, which ended up in the context
+  given to LYRA and stopped Claude Code from starting ("nul byte found in
+  provided data").
 - **Running the tests on Kinesis no longer erases your screens** — `cargo test`
   started from a Kinesis session wrote to the real `kinesis.db`: screens
   forgotten, keyboard back to `us`, touchscreen no longer tied to its screen.

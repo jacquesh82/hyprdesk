@@ -339,7 +339,7 @@ plan_choices() {
     done
     # Composants facultatifs.
     if [[ "$PLAN_HAS_LYRA" == 1 ]]; then state=kept v=1 detail="$(hyprdesk_t "déjà installée" "already installed")"
-    else state=offered v="$(plan_b "$LYRA")" detail="$(hyprdesk_t "compilée depuis GitHub, 3 à 8 min" "built from GitHub, 3 to 8 min")"; fi
+    else state=offered v="$(plan_b "$LYRA")" detail="$(hyprdesk_t "avec KChat, compilée ici, 3 à 8 min" "with KChat, built here, 3 to 8 min")"; fi
     plan_line choice lyra bool "$state" "$v" "--lyra|--no-lyra" \
         "$(hyprdesk_t "LYRA, l'assistante IA" "LYRA, the AI assistant")" "$detail"
     if [[ "$PLAN_HAS_MYMFA" == 1 ]]; then state=kept v=1 detail="$(hyprdesk_t "déjà installé" "already installed")"

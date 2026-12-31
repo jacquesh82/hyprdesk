@@ -1,4 +1,4 @@
-//! Paquet intégré « IA » : l'onglet Assistant (LYRA, mindlog.hyprland_tools,
+//! Paquet intégré « IA » : l'onglet Assistant (LYRA, dans KChat, kapps/kchat,
 //! avec le fournisseur choisi — Claude Code, Codex, Zcode — et le contexte
 //! de hyprdesk) et l'onglet Autres services IA (`services.rs` : endpoint et
 //! clé API, SmartUI design). Domaine : `crate::assistant`,
@@ -294,8 +294,8 @@ impl App {
         let mut status = column![
             line(
                 st.installed,
-                crate::i18n::tr("LYRA installée (hyprpanel-chat)"),
-                "LYRA absente : github.com/jacquesh82/mindlog.hyprland_tools, ./scripts/install.sh"
+                crate::i18n::tr("KChat installé (la fenêtre de LYRA)"),
+                crate::i18n::tr("KChat absent : ./scripts/install.sh --lyra l'installe, avec LYRA")
             ),
             line(
                 st.service,
@@ -369,7 +369,7 @@ impl App {
                 "assistant_mode",
                 column![
                     mode(crate::i18n::tr("Dans sa fenêtre"), AssistantMode::Window),
-                    mode(crate::i18n::tr("Dans le terminal (hyprpanel-chat cli)"), AssistantMode::Terminal),
+                    mode(crate::i18n::tr("Dans le terminal (KChat)"), AssistantMode::Terminal),
                 ]
                 .spacing(8),
             )),

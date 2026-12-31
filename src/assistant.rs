@@ -1,5 +1,5 @@
-//! Assistant IA : intégration de LYRA (`hyprpanel-chat`, dépôt
-//! mindlog.hyprland_tools), l'assistante du bureau Linux qui fonctionne avec
+//! Assistant IA : intégration de LYRA (KChat, commande
+//! `hyprpanel-chat`, `kapps/kchat`), l'assistante du bureau Linux qui fonctionne avec
 //! un abonnement Zcode, Claude Code ou Codex.
 //!
 //! - Le fournisseur est le choix « Assistant IA » des applications par défaut
@@ -445,7 +445,7 @@ pub fn context(cfg: &Config, config_path: &std::path::Path) -> String {
               - `hyprstore --search <texte>`, `hyprstore --page mises-a-jour|installees|sources`, `hyprstore --app <source:identifiant>` : ouvre la fenêtre ; l'utilisateur installe lui-même\n",
         );
     }
-    // HyprPerf (crates/hyprdesk-perfmon) : LYRA peut lire la machine et
+    // HyprPerf (kapps/kperf) : LYRA peut lire la machine et
     // proposer des groupes depuis une conversation.
     if crate::companion::perfmon_installed() {
         o += crate::i18n::tr(
@@ -453,6 +453,9 @@ pub fn context(cfg: &Config, config_path: &std::path::Path) -> String {
         );
     }
     o += &panorama_context(cfg);
+    // Un numéro de série EDID peut finir par un octet nul : LYRA passe ce texte
+    // en argument à Claude Code, et un argument n'en admet aucun.
+    o.retain(|c| c != '\0');
     o
 }
 
@@ -602,6 +605,10 @@ mod tests {
         assert!(md.contains("1 à 5"));
         assert!(md.contains("hyprdesk config set"));
         assert!(md.contains("config rollback") && md.contains("hyprdesk reveal"));
+        // Série EDID finie par un octet nul (Corsair XENEON EDGE).
+        cfg.general.panorama.screens = vec!["CRX XENEON EDGE 204226305656\0".into()];
+        let md = context(&cfg, std::path::Path::new("/cfg/hyprdesk.lua"));
+        assert!(md.contains("XENEON EDGE 204226305656") && !md.contains('\0'));
         // Assistant coupé : pas de commande LYRA (repli sur l'outil direct).
         cfg.general.disabled_plugins.insert("assistant".into());
         assert!(command(&cfg).is_none());

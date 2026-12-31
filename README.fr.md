@@ -485,10 +485,10 @@ cargo run --locked -- preview
 Le dépôt est un espace de travail Cargo. Le paquet `hyprdesk` contient le
 démon, ses commandes et les binaires dédiés de `src/bin/` (`hyprdesk-lock`,
 `hyprdesk-greeter`, `hyprdesk-polkit`, `hyprdesk-theme-engine`). Dans
-`crates/` vivent les applications (`hyprdesk-scout` pour KFiles,
-`hyprdesk-term`, `hyprdesk-perfmon`, `hyprdesk-store`, `hyprdesk-note`,
-`hyprdesk-calc`, `hyprdesk-disk`), l'index de fichiers (`hyprdesk-index`) et les bibliothèques
-qu'elles partagent, comme `hyprdesk-files` (objets fichiers, icônes,
+[`kapps/`](kapps/README.md) vivent les applications autonomes : KFiles, KTerm,
+KPerf, KStore, KNotes, KCalc, KDisk et KChat, la fenêtre de LYRA (un espace de
+travail à part). Dans `crates/`, l'index de fichiers (`hyprdesk-index`) et les
+bibliothèques qu'elles partagent, comme `hyprdesk-files` (objets fichiers, icônes,
 recherche), `hyprdesk-theme-client` (la palette pour les autres
 applications), `hyprdesk-auth` (PAM, fprintd), `hyprdesk-i18n`
 (traductions) et `hyprdesk-compositeur` (ce qui distingue Hyprland de
@@ -512,7 +512,7 @@ Copyright © 2026 Jacques HULLU. hyprdesk est un logiciel libre, sous
 - la police [Mindlog](https://github.com/jacquesh82/mindlog.fonts), embarquée
   sous [SIL Open Font License 1.1](assets/fonts/mindlog/OFL.txt) ;
 - [mindlog.hyprland_tools](https://github.com/jacquesh82/mindlog.hyprland_tools),
-  maison de LYRA et de l'IPC Hyprland `hyprpanel-core` ;
+  maison du serveur d'outils de LYRA et de l'IPC Hyprland `hyprpanel-core` ;
 - le trousseau myMFA, de
   [mindlog.mymfa.clients](https://github.com/lelabnet-creator/mindlog.mymfa.clients).
 

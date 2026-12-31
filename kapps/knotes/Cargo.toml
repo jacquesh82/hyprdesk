@@ -1,0 +1,64 @@
+[package]
+name = "hyprdesk-note"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "GPL-3.0-or-later"
+description = "KNotes, the notepad of hyprdesk: plain text and Markdown notes kept as ordinary files, for Linux"
+publish = false
+
+# Crate autonome : sans hyprdesk. La bibliothèque (dossier de notes,
+# écriture atomique, recherche, historique d'annulation) se teste sans
+# fenêtre. Le binaire (src/main.rs) demande « ui ».
+[lib]
+name = "hyprdesk_note"
+path = "src/lib.rs"
+doctest = false
+
+[[bin]]
+name = "kinesis-note"
+path = "src/main.rs"
+required-features = ["ui"]
+
+[features]
+default = ["ui"]
+ui = [
+    "dep:iced",
+    "dep:iced_core",
+    "dep:iced_graphics",
+    "dep:tokio",
+    "dep:hyprdesk-theme-client",
+    "dep:hyprnote-plugin",
+    "dep:hyprdesk-selection",
+    "dep:hyprdesk-files",
+    "dep:hyprdesk-dnd",
+]
+
+[dependencies]
+# Hyprland ou Kinesis : la session, son hyprctl, le bureau qui tourne.
+hyprdesk-compositeur = { path = "../../crates/hyprdesk-compositeur" }
+libc = "0.2"
+# Gros fichiers (MLG-711) : sauts de ligne et recherche en flux.
+memchr = "2"
+# Blocs et plan d'une note (MLG-741) : la version de l'aperçu d'iced.
+pulldown-cmark = { version = "0.12", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+# Corbeille freedesktop, comme HyprFiles.
+trash = "5.4"
+hyprdesk-theme-client = { path = "../../crates/hyprdesk-theme-client", optional = true }
+# Plugins Lua (MLG-713) : l'application seulement, la bibliothèque reste sans Lua.
+hyprnote-plugin = { path = "../../crates/hyprnote-plugin", optional = true }
+# Sélection dans l'aperçu (MLG-740), commune avec la conversation de LYRA.
+hyprdesk-selection = { path = "../../crates/hyprdesk-selection", optional = true }
+iced = { version = "0.14", features = ["advanced", "markdown", "tokio", "svg", "image"], optional = true }
+# Explorateur (MLG-720) : icônes de fichiers de HyprFiles, et son glisser
+# Wayland (MLG-722).
+hyprdesk-files = { path = "../../crates/hyprdesk-files", features = ["theme"], optional = true }
+hyprdesk-dnd = { path = "../../crates/hyprdesk-dnd", optional = true }
+# L'éditeur copié d'iced (src/ui/editeur.rs) : iced_core pour ses types,
+# iced_graphics (vendor/) pour lire les lignes visibles de son tampon.
+iced_core = { version = "0.14", optional = true }
+iced_graphics = { version = "0.14", optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net", "io-util"], optional = true }
