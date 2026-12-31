@@ -1,5 +1,5 @@
 use crate::{
-    fs::cancelled,
+    fs::{Signal, cancelled},
     model::{Entry, Kind},
 };
 use iced::widget::image::Handle;
@@ -9,7 +9,6 @@ use std::{
     io::{self, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::atomic::AtomicBool,
     time::{Duration, Instant, SystemTime},
 };
 
@@ -124,7 +123,7 @@ pub(crate) fn collect_frames(
     (width, height): (u32, u32),
     edge: u32,
     budget: usize,
-    cancel: &AtomicBool,
+    cancel: &Signal,
 ) -> Result<Vec<(Handle, Duration)>, String> {
     let bytes = |(w, h): (u32, u32)| w as usize * h as usize * 4;
     // Chaque image tient sous le seuil d'un téléversement immédiat : au-delà,
@@ -180,7 +179,7 @@ pub(crate) fn collect_frames(
 
 /// Les images d'un GIF, d'un APNG ou d'un WebP animé, réduites à `edge` ;
 /// `None` : une image fixe (ou illisible, que le rendu ordinaire dira).
-fn animation(entry: &Entry, edge: u32, cancel: &AtomicBool) -> Option<Result<Preview, String>> {
+fn animation(entry: &Entry, edge: u32, cancel: &Signal) -> Option<Result<Preview, String>> {
     use image::{AnimationDecoder, ImageDecoder, codecs};
     use std::io::Cursor;
     if entry.size > 64 * 1024 * 1024 {
@@ -252,7 +251,7 @@ const STREAMED_ARCHIVE: u64 = 512 * 1024 * 1024;
 
 /// L'aperçu d'une archive : sa liste ; sinon sa fiche (outil absent,
 /// archive trop longue à lire).
-fn archive_preview(entry: &Entry, cancel: &AtomicBool) -> Result<Preview, String> {
+fn archive_preview(entry: &Entry, cancel: &Signal) -> Result<Preview, String> {
     let indexed = crate::archive_content::indexed(&entry.path);
     if !indexed && entry.size > STREAMED_ARCHIVE {
         return Ok(Preview::Details);
@@ -275,7 +274,7 @@ fn archive_preview(entry: &Entry, cancel: &AtomicBool) -> Result<Preview, String
 
 pub trait PreviewProvider {
     fn supports(&self, entry: &Entry) -> bool;
-    fn load(&self, entry: &Entry, edge: u32, cancel: &AtomicBool) -> Result<Preview, String>;
+    fn load(&self, entry: &Entry, edge: u32, cancel: &Signal) -> Result<Preview, String>;
 }
 
 struct Raster;
@@ -288,7 +287,7 @@ impl PreviewProvider for Raster {
         entry.kind == Kind::Image && !is_svg(entry)
     }
 
-    fn load(&self, entry: &Entry, edge: u32, cancel: &AtomicBool) -> Result<Preview, String> {
+    fn load(&self, entry: &Entry, edge: u32, cancel: &Signal) -> Result<Preview, String> {
         let file = open_regular(&entry.path).map_err(|e| e.to_string())?;
         if file.metadata().map_err(|e| e.to_string())?.len() > 64 * 1024 * 1024 {
             return Err("Image exceeds 64 MiB / Image de plus de 64 Mio".into());
@@ -326,7 +325,7 @@ impl PreviewProvider for Vector {
         is_svg(entry)
     }
 
-    fn load(&self, entry: &Entry, edge: u32, cancel: &AtomicBool) -> Result<Preview, String> {
+    fn load(&self, entry: &Entry, edge: u32, cancel: &Signal) -> Result<Preview, String> {
         let data = read_prefix(&entry.path, 512 * 1024 + 1).map_err(|e| e.to_string())?;
         if data.len() > 512 * 1024 || data.starts_with(&[0x1f, 0x8b]) {
             return Err("SVG exceeds preview limits / SVG hors limites d’aperçu".into());
@@ -375,7 +374,7 @@ impl PreviewProvider for Text {
         entry.kind == Kind::Text
     }
 
-    fn load(&self, entry: &Entry, _edge: u32, cancel: &AtomicBool) -> Result<Preview, String> {
+    fn load(&self, entry: &Entry, _edge: u32, cancel: &Signal) -> Result<Preview, String> {
         cancelled(cancel).map_err(|e| e.to_string())?;
         let content = read_text(&entry.path, 64 * 1024)
             .map_err(|e| e.to_string())?
@@ -399,7 +398,7 @@ impl PreviewProvider for Pdf {
         entry.kind == Kind::Pdf
     }
 
-    fn load(&self, entry: &Entry, edge: u32, cancel: &AtomicBool) -> Result<Preview, String> {
+    fn load(&self, entry: &Entry, edge: u32, cancel: &Signal) -> Result<Preview, String> {
         let input = open_regular(&entry.path).map_err(|error| error.to_string())?;
         if input.metadata().map_err(|error| error.to_string())?.len() > 64 * 1024 * 1024 {
             return Err("PDF exceeds 64 MiB / PDF de plus de 64 Mio".into());
@@ -472,7 +471,7 @@ impl PreviewProvider for Pdf {
 }
 
 /// L'aperçu fixe de `entry` (vignettes : la première image d'une animation).
-pub fn load(entry: &Entry, edge: u32, cancel: &AtomicBool) -> Result<Preview, String> {
+pub fn load(entry: &Entry, edge: u32, cancel: &Signal) -> Result<Preview, String> {
     load_inner(entry, edge, 1, false, false, cancel)
 }
 
@@ -487,7 +486,7 @@ pub fn is_video(entry: &Entry) -> bool {
 }
 
 /// La vignette de `entry` ; `None` : illisible, l'icône du type reste.
-pub fn thumbnail(entry: &Entry, edge: u32, cancel: &AtomicBool) -> Option<Handle> {
+pub fn thumbnail(entry: &Entry, edge: u32, cancel: &Signal) -> Option<Handle> {
     if is_video(entry) {
         cancelled(cancel).ok()?;
         return hyprdesk_preview::rendu::vignette_vidéo(&entry.path, edge, &executable)
@@ -507,7 +506,7 @@ pub fn load_page(
     edge: u32,
     page: u32,
     hex: bool,
-    cancel: &AtomicBool,
+    cancel: &Signal,
 ) -> Result<Preview, String> {
     load_inner(entry, edge, page, hex, true, cancel)
 }
@@ -518,7 +517,7 @@ fn load_inner(
     page: u32,
     hex: bool,
     animate: bool,
-    cancel: &AtomicBool,
+    cancel: &Signal,
 ) -> Result<Preview, String> {
     cancelled(cancel).map_err(|e| e.to_string())?;
     if entry.link {
@@ -630,7 +629,7 @@ impl PreviewProvider for Shared {
         common_kind(&entry.name.to_string_lossy()).is_some()
     }
 
-    fn load(&self, entry: &Entry, _edge: u32, cancel: &AtomicBool) -> Result<Preview, String> {
+    fn load(&self, entry: &Entry, _edge: u32, cancel: &Signal) -> Result<Preview, String> {
         use hyprdesk_preview::{dirstats, rendu};
         let name = entry.name.to_string_lossy().into_owned();
         let common = common_kind(&name).ok_or("Preview unavailable / Aperçu indisponible")?;

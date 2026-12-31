@@ -13,14 +13,13 @@
 //! puis posée sous un nom libre : rien n'est écrasé, une annulation ne
 //! laisse rien derrière elle.
 
-use crate::fs::cancelled;
+use crate::fs::{Signal, cancelled};
 use std::{
     ffi::{OsStr, OsString},
     fs,
     io::{self, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
-    sync::atomic::AtomicBool,
+    process::{Child, ChildStdin, Command, ExitStatus, Stdio},
     thread,
     time::Duration,
 };
@@ -190,7 +189,7 @@ pub fn compress(
     sources: &[PathBuf],
     archive: &Path,
     password: Option<&str>,
-    cancel: &AtomicBool,
+    cancel: &Signal,
 ) -> io::Result<PathBuf> {
     let name = archive
         .file_name()
@@ -286,7 +285,7 @@ fn command_names(command: &mut Command, names: &[OsString]) {
 fn finish(
     mut command: Command,
     parent: &Path,
-    cancel: &AtomicBool,
+    cancel: &Signal,
     staged: &Path,
     archive: &Path,
 ) -> io::Result<PathBuf> {
@@ -344,7 +343,7 @@ fn free_name(name: &OsStr, index: usize) -> OsString {
 /// Extrait `archive` dans son dossier : un seul élément à la racine de
 /// l'archive y est posé tel quel, plusieurs vont dans un dossier au nom de
 /// l'archive. Rend le chemin posé.
-pub fn extract(archive: &Path, password: Option<&str>, cancel: &AtomicBool) -> io::Result<PathBuf> {
+pub fn extract(archive: &Path, password: Option<&str>, cancel: &Signal) -> io::Result<PathBuf> {
     let directory = archive
         .parent()
         .ok_or_else(|| io::Error::other("Missing parent"))?;
@@ -356,7 +355,7 @@ pub fn extract_to(
     archive: &Path,
     directory: &Path,
     password: Option<&str>,
-    cancel: &AtomicBool,
+    cancel: &Signal,
 ) -> io::Result<PathBuf> {
     let name = archive
         .file_name()
@@ -494,16 +493,56 @@ fn summary(log: &str) -> String {
     }
 }
 
+/// Un outil lancé pour une opération : suspendu, repris et arrêté avec elle.
+pub(crate) struct Tool {
+    process: Child,
+    held: bool,
+}
+
+impl Tool {
+    pub(crate) fn spawn(command: &mut Command) -> io::Result<Self> {
+        Ok(Self {
+            process: command.spawn()?,
+            held: false,
+        })
+    }
+
+    fn stdin(&mut self) -> Option<ChildStdin> {
+        self.process.stdin.take()
+    }
+
+    /// Suit la pause et l'arrêt ; rend l'état de sortie une fois fini.
+    pub(crate) fn poll(&mut self, signal: &Signal) -> io::Result<Option<ExitStatus>> {
+        use rustix::process::{Pid, Signal as Order, kill_process};
+        cancelled(signal)?;
+        let status = self.process.try_wait()?;
+        if status.is_none() && signal.paused() != self.held {
+            self.held = !self.held;
+            let order = if self.held { Order::STOP } else { Order::CONT };
+            kill_process(Pid::from_child(&self.process), order)?;
+        }
+        Ok(status)
+    }
+}
+
+/// Arrêt, erreur : l'outil ne survit pas à l'opération, même suspendu.
+impl Drop for Tool {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
 /// Lance `command` jusqu'au bout, ou l'arrête à l'annulation ; une sortie
 /// en échec rend ses premiers messages d'erreur.
-pub(crate) fn run(command: Command, cancel: &AtomicBool) -> io::Result<()> {
+pub(crate) fn run(command: Command, cancel: &Signal) -> io::Result<()> {
     run_with(command, cancel, None)
 }
 
 /// [`run_with`], en gardant la sortie standard de l'outil (une liste).
 pub(crate) fn capture(
     mut command: Command,
-    cancel: &AtomicBool,
+    cancel: &Signal,
     input: Option<&str>,
 ) -> io::Result<String> {
     let mut out = tempfile::tempfile()?;
@@ -520,7 +559,7 @@ pub(crate) fn capture(
 /// l'une ou l'autre).
 pub(crate) fn run_with(
     mut command: Command,
-    cancel: &AtomicBool,
+    cancel: &Signal,
     input: Option<&str>,
 ) -> io::Result<()> {
     command.stdout(Stdio::null());
@@ -531,7 +570,7 @@ pub(crate) fn run_with(
 /// avec une entrée, elle va au journal : 7-Zip y écrit ses erreurs).
 fn execute(
     mut command: Command,
-    cancel: &AtomicBool,
+    cancel: &Signal,
     input: Option<&str>,
     kept: bool,
 ) -> io::Result<()> {
@@ -547,9 +586,9 @@ fn execute(
     if input.is_some() && !kept {
         command.stdout(Stdio::from(log.try_clone()?));
     }
-    let mut process = command.spawn()?;
+    let mut process = Tool::spawn(&mut command)?;
     if let Some(input) = input
-        && let Some(mut stdin) = process.stdin.take()
+        && let Some(mut stdin) = process.stdin()
     {
         use std::io::Write;
         let mut line = zeroize::Zeroizing::new(input.to_owned());
@@ -558,12 +597,7 @@ fn execute(
         let _ = stdin.write_all(line.as_bytes());
     }
     loop {
-        if let Err(error) = cancelled(cancel) {
-            let _ = process.kill();
-            let _ = process.wait();
-            return Err(error);
-        }
-        match process.try_wait()? {
+        match process.poll(cancel)? {
             Some(status) if status.success() => return Ok(()),
             Some(status) => {
                 // La fin du journal : 7-Zip y écrit ses erreurs, après la

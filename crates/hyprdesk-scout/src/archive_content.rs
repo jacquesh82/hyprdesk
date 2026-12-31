@@ -10,7 +10,7 @@
 //! pris pour une option.
 
 use crate::archive::{capture, lock_of, place, run, run_with, seven_zip};
-use crate::fs::cancelled;
+use crate::fs::{Signal, cancelled};
 use std::{
     collections::{HashMap, HashSet},
     ffi::OsString,
@@ -18,7 +18,6 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     process::Command,
-    sync::atomic::AtomicBool,
 };
 
 /// Membres lus au plus : au-delà, la liste est tronquée (et le dit).
@@ -181,7 +180,7 @@ pub fn indexed(archive: &Path) -> bool {
 
 /// Le contenu de `archive`. Une archive aux noms chiffrés rend une erreur
 /// [`crate::archive::Locked`] sans mot de passe, ou avec un faux.
-pub fn list(archive: &Path, password: Option<&str>, cancel: &AtomicBool) -> io::Result<Listing> {
+pub fn list(archive: &Path, password: Option<&str>, cancel: &Signal) -> io::Result<Listing> {
     let members = if let Some(tool) = by_seven_zip(archive) {
         let mut c = Command::new(tool);
         c.args(["l", "-slt", "-ba", "--"]).arg(archive);
@@ -213,7 +212,7 @@ pub fn extract_members(
     members: &[(String, String)],
     destination: &Path,
     password: Option<&str>,
-    cancel: &AtomicBool,
+    cancel: &Signal,
 ) -> io::Result<Vec<PathBuf>> {
     if members.is_empty() {
         return Ok(Vec::new());
@@ -610,7 +609,7 @@ mod tests {
         fs::write(src.join("docs/a.txt"), "a").unwrap();
         fs::write(src.join("docs/sub/b.txt"), "b").unwrap();
         fs::write(src.join("-tiret.txt"), "t").unwrap();
-        let cancel = AtomicBool::new(false);
+        let cancel = Signal::default();
         let tool = seven_zip().unwrap();
         let sh = |c: &mut Command| assert!(c.current_dir(&src).output().unwrap().status.success());
         sh(Command::new("bsdtar").args(["-czf", "../t.tar.gz", "."]));

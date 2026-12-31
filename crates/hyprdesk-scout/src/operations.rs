@@ -1,5 +1,6 @@
 use crate::{
-    fs::{Cancel, cancelled, trash_data_path},
+    archive::Tool,
+    fs::{Cancel, Signal, cancelled, checkpoint, trash_data_path},
     model::valid_name,
     preview::open_regular,
 };
@@ -11,9 +12,8 @@ use std::{
     os::unix::{ffi::OsStrExt, fs::MetadataExt},
     path::{Component, Path, PathBuf},
     process::{Command, Stdio},
-    sync::atomic::AtomicBool,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,6 +87,18 @@ pub enum Operation {
 }
 
 impl Operation {
+    /// Ce qui s'arrête au milieu d'un élément et en repart ; le reste est
+    /// trop bref, ou ne se coupe qu'entre deux éléments.
+    pub fn pausable(&self) -> bool {
+        matches!(
+            self,
+            Self::Transfer { .. }
+                | Self::Compress { .. }
+                | Self::Extract { .. }
+                | Self::ExtractPart { .. }
+        )
+    }
+
     pub fn len(&self) -> usize {
         match self {
             Self::Transfer { sources, .. } | Self::Trash(sources) | Self::Erase(sources) => {
@@ -321,17 +333,55 @@ fn trashed_items(originals: &[PathBuf], since: i64) -> Vec<Option<trash::TrashIt
         .collect()
 }
 
+/// Ce que fait une copie ou un déplacement en ce moment.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Phase {
+    #[default]
+    Copy,
+    /// La copie est relue et comparée à la source, avant de supprimer
+    /// celle-ci.
+    Check,
+    /// Écriture finale sur le disque, puis suppression de la source.
+    Finish,
+}
+
+impl Phase {
+    /// Pour la ligne d'avancement du processus root.
+    pub fn code(self) -> u8 {
+        self as u8
+    }
+
+    pub fn of(code: u8) -> Self {
+        match code {
+            1 => Self::Check,
+            2 => Self::Finish,
+            _ => Self::Copy,
+        }
+    }
+}
+
 /// Avancement d'une opération : éléments traités et, pour ce qui se copie,
 /// octets écrits sur le total à copier (0 quand rien ne se copie : un
-/// déplacement sur le même volume est un simple renommage).
+/// déplacement sur le même volume est un simple renommage). Un déplacement
+/// vers un autre volume compare ensuite la copie : octets comparés, sur leur
+/// total.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Progress {
     pub items: usize,
     pub bytes: u64,
     pub total_bytes: u64,
+    pub checked: u64,
+    pub total_checked: u64,
+    pub phase: Phase,
 }
 
 impl Progress {
+    /// Part faite des octets à copier et à comparer, s'il y en a.
+    pub fn share(&self) -> Option<f64> {
+        let total = self.total_bytes + self.total_checked;
+        (total > 0).then(|| (self.bytes + self.checked) as f64 / total as f64)
+    }
+
     fn items(items: usize) -> Self {
         Self {
             items,
@@ -665,7 +715,7 @@ fn transfer_all(
     destination: &Path,
     cut: bool,
     collision: Collision,
-    cancel: &AtomicBool,
+    cancel: &Signal,
     mut report: impl FnMut(Progress),
 ) -> Outcome {
     let mut outcome = Outcome::default();
@@ -681,38 +731,65 @@ fn transfer_all(
     // Volume à copier : tout, sauf ce qu'un déplacement sur le même volume
     // renomme sans rien écrire.
     let volume = fs::metadata(&directory).map(|meta| meta.dev()).ok();
-    let sizes: Vec<u64> = sources
+    let loads: Vec<(u64, u64)> = sources
         .iter()
         .map(|source| {
-            let renamed = cut
-                && fs::symlink_metadata(source)
-                    .ok()
-                    .map(|meta| meta.dev())
-                    .is_some_and(|dev| Some(dev) == volume);
+            let meta = fs::symlink_metadata(source).ok();
+            let renamed = cut && meta.as_ref().is_some_and(|meta| Some(meta.dev()) == volume);
             if renamed {
-                0
-            } else {
-                tree_size(source, cancel)
+                return (0, 0);
             }
+            let size = tree_size(source, cancel);
+            // Déplacé, un dossier est comparé une fois, un fichier deux (la
+            // seconde juste avant de supprimer la source).
+            let passes = match meta {
+                Some(meta) if cut => 1 + u64::from(!meta.is_dir()),
+                _ => 0,
+            };
+            (size, size * passes)
         })
         .collect();
     let mut progress = Progress {
-        total_bytes: sizes.iter().sum(),
+        total_bytes: loads.iter().map(|load| load.0).sum(),
+        total_checked: loads.iter().map(|load| load.1).sum(),
         ..Progress::default()
     };
     report(progress);
-    for (source, size) in sources.into_iter().zip(sizes) {
+    for (source, (size, checks)) in sources.into_iter().zip(loads) {
+        let (bytes, checked) = (progress.bytes + size, progress.checked + checks);
         let base = progress.bytes;
         let result = {
-            let mut copied = |bytes: u64| {
-                report(Progress {
-                    bytes: base + bytes.min(size),
-                    ..progress
-                });
+            let mut last = Instant::now();
+            let mut advance = |step: Advance| {
+                let phase = progress.phase;
+                match step {
+                    Advance::Copied(copied) => {
+                        progress.phase = Phase::Copy;
+                        progress.bytes = base + copied.min(size);
+                    }
+                    Advance::Checked(more) => {
+                        progress.phase = Phase::Check;
+                        progress.checked = (progress.checked + more).min(checked);
+                    }
+                    Advance::Finishing => progress.phase = Phase::Finish,
+                }
+                // La comparaison avance par petits blocs.
+                if progress.phase != phase || last.elapsed() >= Duration::from_millis(200) {
+                    last = Instant::now();
+                    report(progress);
+                }
             };
-            transfer(&source, &directory, cut, collision, cancel, &mut copied)
+            transfer(&source, &directory, cut, collision, cancel, &mut advance)
         };
-        progress.bytes = base + size;
+        if matches!(result, Ok(Transfer::Skipped)) {
+            // Rien n'a été copié : compté fait, il fausserait la vitesse.
+            progress.total_bytes -= size;
+            progress.total_checked -= checks;
+        } else {
+            progress.bytes = bytes;
+            progress.checked = checked;
+        }
+        progress.phase = Phase::Copy;
         match result {
             Ok(Transfer::Applied(undo)) => {
                 outcome.completed += 1;
@@ -744,14 +821,34 @@ fn transfer_all(
     outcome
 }
 
-/// Taille d'un fichier ou d'une arborescence (liens non suivis). Les
+/// Ce qu'une copie dit de son avancement.
+#[derive(Clone, Copy)]
+enum Advance {
+    /// Octets copiés de la source en cours.
+    Copied(u64),
+    /// Octets comparés de plus.
+    Checked(u64),
+    Finishing,
+}
+
+/// Place d'un fichier sur le disque : un fichier creux (l'image d'une
+/// machine virtuelle) ne se copie que pour ses données. Certains systèmes de
+/// fichiers ne la disent pas : sa taille, alors.
+fn on_disk(meta: &fs::Metadata) -> u64 {
+    match meta.blocks() * 512 {
+        0 => meta.len(),
+        used => used.min(meta.len()),
+    }
+}
+
+/// Place d'un fichier ou d'une arborescence (liens non suivis). Les
 /// éléments illisibles comptent pour rien : c'est une estimation.
-fn tree_size(path: &Path, cancel: &AtomicBool) -> u64 {
+fn tree_size(path: &Path, cancel: &Signal) -> u64 {
     let Ok(meta) = fs::symlink_metadata(path) else {
         return 0;
     };
     if !meta.is_dir() {
-        return meta.len();
+        return on_disk(&meta);
     }
     let mut total = 0;
     let mut folders = vec![path.to_path_buf()];
@@ -765,7 +862,7 @@ fn tree_size(path: &Path, cancel: &AtomicBool) -> u64 {
         for entry in entries.flatten() {
             match entry.metadata() {
                 Ok(meta) if meta.is_dir() => folders.push(entry.path()),
-                Ok(meta) => total += meta.len(),
+                Ok(meta) => total += on_disk(&meta),
                 Err(_) => {}
             }
         }
@@ -786,10 +883,10 @@ fn transfer(
     directory: &Path,
     cut: bool,
     collision: Collision,
-    cancel: &AtomicBool,
-    copied: &mut dyn FnMut(u64),
+    cancel: &Signal,
+    advance: &mut dyn FnMut(Advance),
 ) -> io::Result<Transfer> {
-    cancelled(cancel)?;
+    checkpoint(cancel)?;
     let name = source
         .file_name()
         .ok_or_else(|| io::Error::other("Invalid source name"))?;
@@ -810,7 +907,7 @@ fn transfer(
     let mut cross_device = false;
     let mut entries = Vec::new();
     for index in 0..10_000 {
-        cancelled(cancel)?;
+        checkpoint(cancel)?;
         let target = directory.join(unique_name(name, index));
         match fs::symlink_metadata(&target) {
             Ok(_) => match collision {
@@ -860,23 +957,23 @@ fn transfer(
                     .prefix(".hyprfiles-copy-")
                     .tempdir_in(directory)?;
                 let item = stage.path().join("item");
-                copy(source, &item, cancel, copied)?;
+                copy(source, &item, cancel, advance)?;
                 staged = Some(stage);
                 item
             }
         };
         if cross_device {
             if metadata.is_dir() {
-                entries = verify_tree(source, &item, cancel)?;
+                entries = verify_tree(source, &item, cancel, advance)?;
             } else {
-                verify(source, &item, &metadata, cancel)?;
+                verify(source, &item, &metadata, cancel, advance)?;
             }
         }
-        cancelled(cancel)?;
+        checkpoint(cancel)?;
         match move_noreplace(&item, &target) {
             Ok(()) => {
                 if cross_device {
-                    finish_cross_volume_move(source, &target, &metadata, &entries, cancel)
+                    finish_cross_volume_move(source, &target, &metadata, &entries, cancel, advance)
                         .map_err(|e| {
                             io::Error::other(format!("Copy kept / Copie conservée · {e}"))
                         })?;
@@ -921,38 +1018,35 @@ fn unique_name(name: &OsStr, index: usize) -> OsString {
 fn copy(
     source: &Path,
     target: &Path,
-    cancel: &AtomicBool,
-    copied: &mut dyn FnMut(u64),
+    cancel: &Signal,
+    advance: &mut dyn FnMut(Advance),
 ) -> io::Result<()> {
     let error_log = tempfile::tempfile()?;
     // Messages de cp en anglais : « Permission denied » se reconnaît.
-    let mut process = Command::new("cp")
+    let mut command = Command::new("cp");
+    command
         .env("LC_ALL", "C")
         .args(["--archive", "--reflink=auto", "--"])
         .arg(source)
         .arg(target)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(error_log.try_clone()?)
-        .spawn()?;
+        .stderr(error_log.try_clone()?);
+    let mut process = Tool::spawn(&mut command)?;
     // Ce que cp a déjà écrit, relevé à intervalle : au moins 250 ms, et
     // quatre fois la durée du relevé, pour ne pas ralentir une grosse copie.
-    let mut next = std::time::Instant::now() + Duration::from_millis(250);
+    let mut next = Instant::now() + Duration::from_millis(250);
     loop {
-        if let Err(error) = cancelled(cancel) {
-            let _ = process.kill();
-            let _ = process.wait();
-            return Err(error);
+        // Suspendu avec l'opération : il n'avance plus, rien à relever.
+        let status = process.poll(cancel)?;
+        if status.is_none() && !cancel.paused() && Instant::now() >= next {
+            let start = Instant::now();
+            advance(Advance::Copied(tree_size(target, cancel)));
+            next = Instant::now() + (start.elapsed() * 4).max(Duration::from_millis(250));
         }
-        if std::time::Instant::now() >= next {
-            let start = std::time::Instant::now();
-            copied(tree_size(target, cancel));
-            next =
-                std::time::Instant::now() + (start.elapsed() * 4).max(Duration::from_millis(250));
-        }
-        match process.try_wait()? {
+        match status {
             Some(status) if status.success() => {
-                copied(tree_size(target, cancel));
+                advance(Advance::Copied(tree_size(target, cancel)));
                 return Ok(());
             }
             Some(status) => {
@@ -983,12 +1077,12 @@ fn copy(
 /// liens non suivis. L'erreur dit l'élément en cause.
 fn walk(
     root: &Path,
-    cancel: &AtomicBool,
+    cancel: &Signal,
     visit: &mut dyn FnMut(&Path, &fs::Metadata) -> io::Result<()>,
 ) -> io::Result<()> {
     let mut pending = vec![PathBuf::new()];
     while let Some(relative) = pending.pop() {
-        cancelled(cancel)?;
+        checkpoint(cancel)?;
         let path = under(root, &relative);
         (|| {
             let metadata = fs::symlink_metadata(&path)?;
@@ -1023,7 +1117,7 @@ fn under(root: &Path, relative: &Path) -> PathBuf {
 /// Avant de copier vers un autre volume : tout doit pouvoir être lu, puis
 /// retiré. Un refus se dit ainsi tout de suite, et la reprise en
 /// administrateur est proposée, au lieu d'arriver après une longue copie.
-fn check_removable(source: &Path, cancel: &AtomicBool) -> io::Result<()> {
+fn check_removable(source: &Path, cancel: &Signal) -> io::Result<()> {
     let access = |path: &Path, access: Access| accessat(CWD, path, access, AtFlags::empty());
     if let Some(parent) = source.parent() {
         access(parent, Access::WRITE_OK | Access::EXEC_OK)?;
@@ -1052,7 +1146,8 @@ fn check_removable(source: &Path, cancel: &AtomicBool) -> io::Result<()> {
 fn verify_tree(
     source: &Path,
     target: &Path,
-    cancel: &AtomicBool,
+    cancel: &Signal,
+    advance: &mut dyn FnMut(Advance),
 ) -> io::Result<Vec<(PathBuf, Identity)>> {
     let mut entries = Vec::new();
     walk(source, cancel, &mut |relative, metadata| {
@@ -1061,6 +1156,7 @@ fn verify_tree(
             &under(target, relative),
             metadata,
             cancel,
+            advance,
         )?;
         if !relative.as_os_str().is_empty() {
             entries.push((relative.to_path_buf(), metadata.into()));
@@ -1068,6 +1164,7 @@ fn verify_tree(
         Ok(())
     })?;
     entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    advance(Advance::Finishing);
     // Une fois pour tout le volume : fichier par fichier, un dossier de
     // milliers de petits fichiers prendrait des minutes.
     rustix::fs::syncfs(fs::File::open(target)?)?;
@@ -1076,7 +1173,7 @@ fn verify_tree(
 
 /// Le contenu d'un dossier et l'identité de chaque élément, triés. Sans le
 /// dossier lui-même : le déplacer change sa date.
-fn tree_identities(root: &Path, cancel: &AtomicBool) -> io::Result<Vec<(PathBuf, Identity)>> {
+fn tree_identities(root: &Path, cancel: &Signal) -> io::Result<Vec<(PathBuf, Identity)>> {
     let mut entries = Vec::new();
     walk(root, cancel, &mut |relative, metadata| {
         if !relative.as_os_str().is_empty() {
@@ -1093,13 +1190,14 @@ fn finish_cross_volume_move(
     target: &Path,
     original: &fs::Metadata,
     entries: &[(PathBuf, Identity)],
-    cancel: &AtomicBool,
+    cancel: &Signal,
+    advance: &mut dyn FnMut(Advance),
 ) -> io::Result<()> {
     let parent = target
         .parent()
         .ok_or_else(|| io::Error::other("Missing destination directory"))?;
     fs::File::open(parent)?.sync_all()?;
-    cancelled(cancel)?;
+    checkpoint(cancel)?;
     if Identity::from(&fs::symlink_metadata(source)?) != Identity::from(original) {
         return Err(io::Error::other("Source changed / Source modifiée"));
     }
@@ -1126,11 +1224,11 @@ fn finish_cross_volume_move(
             {
                 return Err(io::Error::other("Source changed / Source modifiée"));
             }
-            cancelled(cancel)?;
+            checkpoint(cancel)?;
             return fs::remove_dir_all(&staged_source);
         }
-        verify(&staged_source, target, &current, cancel)?;
-        cancelled(cancel)?;
+        verify(&staged_source, target, &current, cancel, advance)?;
+        checkpoint(cancel)?;
         fs::remove_file(&staged_source)
     })();
     if let Err(error) = result {
@@ -1172,10 +1270,12 @@ fn verify(
     source: &Path,
     target: &Path,
     original: &fs::Metadata,
-    cancel: &AtomicBool,
+    cancel: &Signal,
+    advance: &mut dyn FnMut(Advance),
 ) -> io::Result<()> {
-    compare(source, target, original, cancel)?;
+    compare(source, target, original, cancel, advance)?;
     if original.is_file() {
+        advance(Advance::Finishing);
         open_regular(target)?.sync_all()?;
     }
     Ok(())
@@ -1187,7 +1287,8 @@ fn compare(
     source: &Path,
     target: &Path,
     original: &fs::Metadata,
-    cancel: &AtomicBool,
+    cancel: &Signal,
+    advance: &mut dyn FnMut(Advance),
 ) -> io::Result<()> {
     let copied = fs::symlink_metadata(target)?;
     if (
@@ -1220,8 +1321,10 @@ fn compare(
         }
         let mut a = vec![0; 128 * 1024];
         let mut b = vec![0; 128 * 1024];
+        let zeros = vec![0; 128 * 1024];
+        let mut left = on_disk(original);
         loop {
-            cancelled(cancel)?;
+            checkpoint(cancel)?;
             let count = source_file.read(&mut a)?;
             target_file.read_exact(&mut b[..count])?;
             if a[..count] != b[..count] {
@@ -1230,7 +1333,17 @@ fn compare(
             if count == 0 {
                 break;
             }
+            // Les trous se lisent sans passer par le disque : ils ne
+            // comptent pas dans l'avancement.
+            let read = if a[..count] == zeros[..count] {
+                0
+            } else {
+                left.min(count as u64)
+            };
+            left -= read;
+            advance(Advance::Checked(read));
         }
+        advance(Advance::Checked(left));
     }
     if Identity::from(&fs::symlink_metadata(source)?) != Identity::from(original) {
         return Err(io::Error::other("Source changed / Source modifiée"));
@@ -1275,13 +1388,14 @@ mod tests {
             let (source, target) = (root.path().join("source"), root.path().join("copie"));
             fs::create_dir_all(source.join("dedans")).unwrap();
             fs::write(source.join("dedans/a.txt"), "avant").unwrap();
-            let cancel = AtomicBool::new(false);
+            let cancel = Signal::default();
             copy(&source, &target, &cancel, &mut |_| {}).unwrap();
-            let entries = verify_tree(&source, &target, &cancel).unwrap();
+            let entries = verify_tree(&source, &target, &cancel, &mut |_| {}).unwrap();
             let original = fs::symlink_metadata(&source).unwrap();
 
             fs::write(source.join(name), content).unwrap();
-            finish_cross_volume_move(&source, &target, &original, &entries, &cancel).unwrap_err();
+            finish_cross_volume_move(&source, &target, &original, &entries, &cancel, &mut |_| {})
+                .unwrap_err();
             assert_eq!(fs::read_to_string(source.join(name)).unwrap(), content);
             assert_eq!(
                 fs::read_to_string(target.join("dedans/a.txt")).unwrap(),
@@ -1297,7 +1411,7 @@ mod tests {
         let (source, target) = (root.path().join("source"), root.path().join("copie"));
         fs::create_dir(&source).unwrap();
         fs::write(source.join("a.txt"), "avant").unwrap();
-        let cancel = AtomicBool::new(false);
+        let cancel = Signal::default();
         copy(&source, &target, &cancel, &mut |_| {}).unwrap();
         let date = fs::metadata(source.join("a.txt"))
             .unwrap()
@@ -1310,7 +1424,7 @@ mod tests {
             .unwrap()
             .set_modified(date)
             .unwrap();
-        let error = verify_tree(&source, &target, &cancel).unwrap_err();
+        let error = verify_tree(&source, &target, &cancel, &mut |_| {}).unwrap_err();
         assert!(error.to_string().starts_with("a.txt · "), "{error}");
     }
 }

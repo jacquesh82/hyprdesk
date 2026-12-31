@@ -15,6 +15,10 @@ and this project adheres to
   with the original, then removed from the first disk. If something in it cannot
   be read or removed, KFiles says so before copying and offers to go on as
   administrator.
+- **KFiles no longer looks stuck at the end of a move to another disk** — the
+  bar was full while the copy was still being compared with the original, which
+  can take as long as the copy. That step is now shown and counted. Disk images
+  with empty space count for what they really hold.
 - **Title bars in the Windows 11 and macOS styles on Kinesis** — the desktop
   only knew the Hyprbars plugin, which Kinesis does not load, so windows had no
   title bar and Settings hid the choice. Kinesis now draws them in the chosen
@@ -50,6 +54,9 @@ and this project adheres to
 
 ### Added
 
+- **Pause, resume and stop in KFiles** — copies, moves and archives have these
+  buttons next to the path and in Operations, also when they run as
+  administrator. KFiles shows the speed, the time left and when it will be done.
 - **Panorama moves** — cards come in one after the other when the page changes,
   the notifications drawer and the now-playing pill slide in, values and the
   digital clock roll from one figure to the next, gauges follow with a spring.

@@ -901,6 +901,45 @@ impl Bench {
     }
 }
 
+/// La pause ne vise que l'opération en cours ; celle qui attend son tour se
+/// retire de la file sans commencer.
+#[test]
+fn operations_pause_and_stop_one_by_one() {
+    use crate::browser::FileAction;
+    use std::sync::atomic::Ordering;
+    let mut bench = Bench::new();
+    let copy = |bench: &Bench| crate::operations::Operation::Transfer {
+        sources: vec![bench.folder.join("a.txt")],
+        destination: bench.folder.join("sub"),
+        cut: false,
+        collision: crate::operations::Collision::Stop,
+    };
+    for id in [901, 902] {
+        let job = crate::browser::Job::new(id, copy(&bench), false);
+        bench.app.jobs.push_back(job);
+    }
+    bench.app.active_job = Some(901);
+    bench.act(Action::File(FileAction::PauseJob(902, true)));
+    assert!(bench.app.jobs.iter().all(|job| !job.cancel.paused()));
+    bench.act(Action::File(FileAction::PauseJob(901, true)));
+    assert!(bench.app.jobs[0].cancel.paused());
+    assert!(!bench.app.jobs[1].cancel.paused());
+
+    bench.act(Action::File(FileAction::StopJob(902)));
+    let waiting = &bench.app.jobs[1];
+    assert!(waiting.outcome.as_ref().is_some_and(|out| out.cancelled));
+    assert!(!bench.app.jobs[0].stopping());
+
+    bench.act(Action::File(FileAction::PauseJob(901, false)));
+    assert!(!bench.app.jobs[0].cancel.paused());
+    // Écriture finale et suppression de la source : plus de pause.
+    bench.app.jobs[0].progress.phase = crate::operations::Phase::Finish;
+    bench.act(Action::File(FileAction::PauseJob(901, true)));
+    assert!(!bench.app.jobs[0].cancel.paused());
+    bench.act(Action::File(FileAction::StopJob(901)));
+    assert!(bench.app.jobs[0].cancel.load(Ordering::Relaxed));
+}
+
 #[test]
 fn closing_the_quick_look_releases_the_preview() {
     let mut bench = Bench::new();
@@ -1220,7 +1259,7 @@ fn get_info_permissions_apply_to_the_file() {
         std::slice::from_ref(&path),
         0o600,
         false,
-        &std::sync::atomic::AtomicBool::new(false),
+        &scout_fs::Signal::default(),
     );
     assert_eq!(done.changed, 1);
     let _ = bench.app.update(Message::InfoDone {

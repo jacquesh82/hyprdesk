@@ -33,6 +33,7 @@ mod model;
 mod network;
 mod occupancy;
 mod operations;
+mod pace;
 mod player;
 mod plugins;
 mod pointer;
