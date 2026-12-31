@@ -5044,6 +5044,47 @@ impl Preview {
                 ratio,
             })
             .collect();
+            // Les tuiles d'une seule mesure ; la température de la carte
+            // graphique manque, comme sur un poste qui ne la donne pas : sa
+            // case reste vide et les suivantes s'affichent.
+            let one = |label: &str, value: String, ratio: Option<f32>| crate::widgets::SysLine {
+                label: label.into(),
+                value,
+                ratio,
+            };
+            self.app.panorama.sys_ids = [
+                ("cpu", one("CPU", "12 %".into(), Some(0.12))),
+                (
+                    "ram",
+                    one("RAM", format!("6.4 {gib} / 32.0 {gib}"), Some(0.2)),
+                ),
+                ("gpu", one("GPU", "35 %".into(), Some(0.35))),
+                (
+                    "vram",
+                    one("VRAM", format!("1.3 {gib} / 8.0 {gib}"), Some(0.16)),
+                ),
+                ("cpu_temp", one("CPU °C", "47.4 °C".into(), Some(0.47))),
+                (
+                    "disk",
+                    one("/", format!("128.0 {gib} / 512.0 {gib}"), Some(0.25)),
+                ),
+                (
+                    "load",
+                    one(crate::i18n::tr("Charge"), "0.42 0.38 0.35".into(), None),
+                ),
+            ]
+            .map(|(id, line)| (id.to_string(), line))
+            .into();
+            for line in self.app.panorama.sys_ids.values() {
+                if let Some(v) = line.ratio {
+                    self.app.panorama.history.insert(
+                        line.label.clone(),
+                        (0..60)
+                            .map(|n| (v + ((n as f32 * 0.31).sin() * 0.08)).clamp(0.0, 1.0))
+                            .collect(),
+                    );
+                }
+            }
             let preset = SCENES[self.scene].trim_start_matches("panorama-");
             if crate::panorama::design::PRESETS.contains(&preset) {
                 let c = &mut Arc::make_mut(&mut self.app.cfg).general.panorama;

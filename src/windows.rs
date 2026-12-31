@@ -725,9 +725,9 @@ fn title_of(class: &str, bare: &[String], bars: Option<&str>) -> i32 {
 }
 
 /// Place que prend la barre de titre : rien si elles ne sont pas voulues, ou
-/// si le plugin manque.
+/// si rien ne les dessine (plugin manquant).
 fn title_height(bars: Option<&str>) -> i32 {
-    bars.and_then(crate::hyprbars::find)
+    bars.filter(|custom| crate::hyprbars::available(custom))
         .map_or(0, |_| crate::hyprbars::HEIGHT as i32)
 }
 

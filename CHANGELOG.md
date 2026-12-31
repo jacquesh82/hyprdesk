@@ -13,6 +13,30 @@ and this project adheres to
 - **Sending a window to the next screen works when workspaces are on ALT** — the
   shortcut was `ALT + ALT + ;`, the same keys as going to the next screen, so it was
   never set. It is now `SUPER + ALT + ;`.
+- **Title bars in the Windows 11 and macOS styles on Kinesis** — the desktop
+  only knew the Hyprbars plugin, which Kinesis does not load, so windows had no
+  title bar and Settings hid the choice. Kinesis now draws them in the chosen
+  style: signs on the right for Windows 11, lights on the left for macOS. The
+  Kinesis installed with this desktop draws them, and also resizes windows by
+  their edges.
+- **Touch reaches the Panorama under Kinesis** — the screen chosen for the
+  touchscreen was dropped on the way to Kinesis, which would have used the first
+  monitor instead. It needs a Kinesis that reads touchscreens.
+- **Each screen has its own layout again** — picked in the bar under Kinesis, a
+  layout changed on every screen. It now changes on the screen of that bar, and
+  is kept. Settings → Layouts has a list per screen, to change it or to go back
+  to the default one.
+- **The Panorama video fills its zone on any screen** — under Kinesis, a pinned
+  window counted from the first screen, so the video stood beside its zone, or
+  out of sight. Kinesis now places it on the screen it is asked for.
+- **The Panorama is below the windows** — it was above them, so a window that
+  reached its screen vanished behind it. Nothing can be behind it now. A video
+  or a guest window that no zone shows (another page, a panel open over it)
+  waits in a hidden workspace, its sound goes on, and it comes back with its
+  zone.
+- **Panorama keeps its page dots in the Shortcuts profile** — the page selector
+  at the bottom centre was hidden there, which left no visible way to the other
+  pages. It now shows under the module strip.
 - **Installing Kinesis from source no longer closes `/usr`** — extracting the
   archive as root set `/usr` and its folders to mode 700 for a moment. If the
   install stopped right then, no program could start for ordinary users, `sudo`
@@ -33,6 +57,11 @@ and this project adheres to
   by step…* asks four short questions: Hyprland, Windows 11 or macOS, how windows
   respond, mouse and keyboard, then a summary of what will change. Nothing is
   written before *Apply*, and *Restore previous state* puts it all back.
+- **Panorama moves** — cards come in one after the other when the page changes,
+  the notifications drawer and the now-playing pill slide in, values and the
+  digital clock roll from one figure to the next, gauges follow with a spring.
+  Lists show placeholders while they load, and layouts, sorting and music tabs
+  are segmented selectors. Reduced motion turns the movement off.
 - **The setup window opens on a Prerequisites step** — it shows the state of the
   computer, what is missing and the optional dependencies, with a button to check
   again. The steps are now numbered in a column on the left: a step already seen

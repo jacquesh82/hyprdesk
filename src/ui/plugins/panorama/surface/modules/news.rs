@@ -255,6 +255,24 @@ impl App {
         };
         let cols = ((size.width - 2.0 * pad) / COLUMN).floor().clamp(1.0, 3.0) as usize;
         let shown = &p.news;
+        // Premier relevé : la place des titres, colonne par colonne.
+        if !p.news_read && shown.is_empty() && !feeds.is_empty() {
+            let high = meta_size + title_size * 2.0 + 14.0;
+            body = body.push(
+                row((0..cols).map(|_| {
+                    column((0..4).map(|_| {
+                        wonderful_iced::skeleton(Length::Fill, high)
+                            .radius(10.0)
+                            .color(fg)
+                            .into()
+                    }))
+                    .spacing(8)
+                    .width(Length::Fill)
+                    .into()
+                }))
+                .spacing(pad),
+            );
+        }
         let list: Element<'a, Msg> = if cols == 1 {
             column(shown.iter().map(item)).spacing(2).into()
         } else {

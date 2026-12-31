@@ -803,6 +803,12 @@ mod tests {
                 voulu("windows.border", json!(2)),
             ),
             ("general.gaps_in", "5.4", voulu("windows.gaps_in", json!(5))),
+            // L'écran que le Panorama donne au tactile.
+            (
+                "input.touchdevice.output",
+                "\"HDMI-A-2\"",
+                voulu("touchscreen.output", json!("HDMI-A-2")),
+            ),
             (
                 "general.gaps_out",
                 "{ top = 8, right = 8, bottom = 8, left = 8 }",

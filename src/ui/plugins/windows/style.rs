@@ -507,11 +507,17 @@ impl App {
         let style = wp::style(&self.cfg);
         let prefs = wp::prefs(&self.cfg);
         let mut col = column![].spacing(14);
-        // Les barres d'un greffon : rien là où le compositeur n'en charge pas.
-        let greffons = crate::compositeur::actuel().greffons();
-        if greffons {
+        // Dessinées par le compositeur, ou par le greffon Hyprbars.
+        let ici = crate::compositeur::actuel();
+        let greffons = ici.greffons();
+        let possibles = greffons || ici.barres_de_titre();
+        if possibles {
             col = col.push(self.field(
-                "Barres de titre (plugin Hyprbars)",
+                if greffons {
+                    "Barres de titre (plugin Hyprbars)"
+                } else {
+                    "Barres de titre"
+                },
                 "hyprbars",
                 self.focusable(self.toggle(prefs.bars).on_toggle(|v| wrap(Msg::Bars(v)))),
             ));
@@ -527,7 +533,7 @@ impl App {
                  style s'applique sans lui.",
             ));
         }
-        if greffons && prefs.bars {
+        if possibles && prefs.bars {
             col = col.push(self.bars_list());
         }
         if style != Style::Custom {

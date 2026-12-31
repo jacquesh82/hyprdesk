@@ -266,6 +266,10 @@ mod tests {
             __hyprdesk_player.frames.a = {x=10,y=20,w=800,h=450,until_time=103}
             now = 104
             tick(); assert(moves == 1 and __hyprdesk_player.frames.a == nil)
+            -- En coulisses : plus rien à tenir.
+            now = 100; window.workspace = {name = "special:hyprdesk-panorama"}
+            __hyprdesk_player.frames.a = {x=10,y=20,w=800,h=450,until_time=103}
+            tick(); assert(moves == 1 and __hyprdesk_player.frames.a == nil)
         "#,
         )
         .exec()

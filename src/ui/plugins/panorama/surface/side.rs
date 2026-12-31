@@ -89,6 +89,10 @@ pub struct SideBySide {
     pub(super) terminal_screen: Option<String>,
     /// Rectangle global où elle a été posée en dernier.
     pub placed: Option<(i32, i32, i32, i32)>,
+    /// Fenêtre mise en coulisses : aucune zone ne la montre.
+    hidden: Option<String>,
+    /// Une pose est en route : la suivante attend sa fin.
+    moving: bool,
     /// Choix « + » ouvert (modules, fenêtres).
     pub picking: bool,
     /// Identifie le transfert en cours, même si la zone a été refermée depuis.
@@ -190,6 +194,16 @@ impl App {
         self.panorama_aside_location().map(|(_, rect)| rect)
     }
 
+    /// `panorama_aside_target`, si rien ne couvre la surface qui la montre.
+    fn panorama_aside_shown(&self) -> Option<(i32, i32, i32, i32)> {
+        self.panorama_aside_location()
+            .filter(|(id, _)| {
+                self.panorama_surf(*id)
+                    .is_none_or(|s| !self.panorama_covered(&s.key))
+            })
+            .map(|(_, rect)| rect)
+    }
+
     /// Pose (ou rend) la fenêtre invitée selon la zone d'accueil affichée.
     pub(super) fn panorama_side_sync(&mut self, no_surface: bool) -> Task<Msg> {
         let target = self.panorama_aside_target();
@@ -211,13 +225,23 @@ impl App {
             });
             return restore(guest);
         }
-        let Some(sp) = self.panorama.split.as_mut() else {
+        let shown = self.panorama_aside_shown();
+        let Some(sp) = self.panorama.split.as_mut().filter(|sp| !sp.moving) else {
             return Task::none();
         };
-        match (sp.guest.clone(), target) {
+        match (sp.guest.clone(), shown) {
             (Some(g), Some(rect)) if sp.placed != Some(rect) => {
                 sp.placed = Some(rect);
-                blocking(move || g.place(rect))
+                sp.hidden = None;
+                sp.moving = true;
+                placing(move || g.place(rect))
+            }
+            // Sous les fenêtres, le Panorama ne peut pas la cacher.
+            (Some(g), None) if sp.hidden.as_ref() != Some(&g.address) => {
+                sp.placed = None;
+                sp.hidden = Some(g.address.clone());
+                sp.moving = true;
+                placing(move || g.hide())
             }
             _ => Task::none(),
         }
@@ -227,7 +251,7 @@ impl App {
     pub(super) fn panorama_side_anchor(&self) -> Task<Msg> {
         match (
             self.panorama.split.as_ref().and_then(|sp| sp.guest.clone()),
-            self.panorama_aside_target(),
+            self.panorama_aside_shown(),
         ) {
             (Some(g), Some(rect)) => blocking(move || g.renew(rect)),
             _ => Task::none(),
@@ -252,7 +276,14 @@ impl App {
     }
 
     pub(super) fn panorama_side_update(&mut self, m: PMsg) -> Task<Msg> {
-        self.panorama.last_press = Some(std::time::Instant::now());
+        // Fin d'une pose : la suivante peut partir. Pas un toucher.
+        if matches!(m, PMsg::SidePlaced(_)) {
+            if let Some(sp) = self.panorama.split.as_mut() {
+                sp.moving = false;
+            }
+        } else {
+            self.panorama.last_press = Some(std::time::Instant::now());
+        }
         match m {
             PMsg::Side(op) => {
                 let op = match op {
@@ -494,7 +525,7 @@ impl App {
                 }
                 (Err(_), None) => Task::none(),
             },
-            PMsg::SideDone(r) => {
+            PMsg::SideDone(r) | PMsg::SidePlaced(r) => {
                 if let Err(e) = r {
                     tracing::warn!("Panorama : côte à côte : {e}");
                 }
@@ -1416,14 +1447,18 @@ fn d_radius(app: &App) -> f32 {
 
 /// Tâche bloquante (appels à Hyprland) hors du fil de l'interface.
 fn blocking(f: impl FnOnce() -> Result<(), String> + Send + 'static) -> Task<Msg> {
-    Task::perform(
-        async move {
-            tokio::task::spawn_blocking(f)
-                .await
-                .unwrap_or_else(|e| Err(e.to_string()))
-        },
-        |r| wrap(PMsg::SideDone(r)),
-    )
+    Task::perform(run(f), |r| wrap(PMsg::SideDone(r)))
+}
+
+/// Pose ou mise en coulisses : sa fin laisse partir la suivante.
+fn placing(f: impl FnOnce() -> Result<(), String> + Send + 'static) -> Task<Msg> {
+    Task::perform(run(f), |r| wrap(PMsg::SidePlaced(r)))
+}
+
+async fn run(f: impl FnOnce() -> Result<(), String> + Send + 'static) -> Result<(), String> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()))
 }
 
 /// Rend la fenêtre invitée, s'il y en a une.

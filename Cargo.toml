@@ -73,6 +73,10 @@ members = [
     "crates/hyprdesk-disk",
     "crates/hyprdesk-note",
     "crates/hyprnote-plugin",
+    # Cortex : moteur d'intelligence local partagé entre les applications
+    # (bureau, navigateur Frost, futures applications). Crates autonomes :
+    # ni hyprdesk, ni iced, ni Lua ; le socle ne dépend que de serde.
+    "crates/cortex-core",
 ]
 default-members = [
     ".",

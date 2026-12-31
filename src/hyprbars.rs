@@ -14,10 +14,26 @@
 //! relecture de la config : hyprdesk les repose après le chargement et après
 //! une relecture. Il ne sait pas en retirer un : changer de style le décharge
 //! et le recharge.
+//!
+//! Kinesis n'a pas de greffon, mais dessine lui-même ces barres : hyprdesk lui
+//! donne celle du style (`native_lua`), et rend ses réglages en sortant du
+//! plein bureau. Le reste — quand, sur quelles fenêtres, dans quel ordre — est
+//! commun aux deux.
 
 use std::path::{Path, PathBuf};
 
 use crate::window_profile::Style;
+
+/// Le compositeur dessine les barres sans greffon.
+fn native() -> bool {
+    crate::compositeur::actuel().barres_de_titre()
+}
+
+/// Des barres de titre sont possibles ici : dessinées par le compositeur, ou
+/// par le greffon s'il est trouvé.
+pub fn available(custom: &str) -> bool {
+    native() || find(custom).is_some()
+}
 
 /// Emplacements connus de `hyprbars.so`.
 fn candidates() -> Vec<PathBuf> {
@@ -96,8 +112,12 @@ fn hyprctl(args: &[&str]) -> Result<String, String> {
 /// Chargements, déchargements et étiquettes, dans l'ordre demandé.
 pub static ORDER: crate::in_order::Queue = crate::in_order::Queue::new();
 
-/// Le plugin est chargé dans Hyprland.
+/// Le plugin est chargé dans Hyprland. Sur Kinesis, toujours vrai : poser ou
+/// rendre la barre ne demande rien d'avance.
 pub fn loaded() -> bool {
+    if native() {
+        return true;
+    }
     hyprctl(&["plugin", "list"]).is_ok_and(|s| s.to_lowercase().contains("hyprbars"))
 }
 
@@ -124,6 +144,9 @@ pub fn load(path: &Path) -> Result<(), String> {
 /// `decoration.blur.new_optimizations`, rendue au déchargement (le
 /// chargement la coupe, voir `buttons_lua`).
 pub fn unload(custom: &str, blur_optimizations: bool) -> Result<(), String> {
+    if native() {
+        return eval(NATIVE_OFF);
+    }
     if !loaded() {
         return Ok(());
     }
@@ -147,6 +170,83 @@ pub fn unload(custom: &str, blur_optimizations: bool) -> Result<(), String> {
         Err(crate::tr!("Hyprbars : {r}", r = r))
     }
 }
+
+/// Pose les barres du style `look` : le greffon d'abord, s'il en faut un
+/// (compilé au besoin ; `reload` : déchargé pour changer de boutons).
+pub fn show(
+    custom: &str,
+    reload: bool,
+    blur_optimizations: bool,
+    look: Style,
+    fg: crate::config::Rgba,
+    bg: crate::config::Rgba,
+) -> Result<(), String> {
+    if !native() {
+        let path = find_or_build(custom)?;
+        if reload {
+            unload(custom, blur_optimizations)?;
+        }
+        load(&path)?;
+    }
+    add_buttons(look, fg, bg)
+}
+
+/// Évalue `lua` dans le compositeur ; une réponse autre que « ok » est une
+/// faute.
+fn eval(lua: &str) -> Result<(), String> {
+    let r = hyprpanel_core::ipc::eval(lua).map_err(|e| e.to_string())?;
+    if r.trim() == "ok" {
+        Ok(())
+    } else {
+        Err(crate::tr!("Hyprbars, boutons : {r}", r = r.trim()))
+    }
+}
+
+/// Lua de la barre que Kinesis dessine, à la manière du style `look` et aux
+/// couleurs du thème : la même disposition que [`buttons_lua`].
+///
+/// Les réglages d'avant sont gardés dans son Lua (`__hyprdesk_bar_before`) :
+/// ils y survivent à un arrêt brutal de hyprdesk, et `NATIVE_OFF` les rend. Un
+/// Kinesis trop ancien, qui ne connaît ni les styles de boutons ni les
+/// fenêtres sans barre, est laissé tel quel.
+fn native_lua(look: Style, exe: &str, fg: crate::config::Rgba, bg: crate::config::Rgba) -> String {
+    use hyprpanel_core::ipc::lua_escape;
+    let hex = |c: crate::config::Rgba| format!("#{:02x}{:02x}{:02x}", c.0, c.1, c.2);
+    let minimize = format!("{} window minimize", crate::launch::sh_quote(exe));
+    let place = match look {
+        Style::Macos => format!(
+            "buttons = {{ \"close\", \"minimize\", \"fullscreen\" }}, buttons_side = \"left\", button_style = \"lights\", title_align = \"center\", button_size = {DOT}, padding = 12, button_padding = 8"
+        ),
+        Style::Windows | Style::Custom => format!(
+            "buttons = {{ \"close\", \"maximize\", \"minimize\" }}, buttons_side = \"right\", button_style = \"symbol\", title_align = \"{}\", button_size = {BUTTON}, padding = 8, button_padding = 2",
+            if look == Style::Windows {
+                "left"
+            } else {
+                "center"
+            }
+        ),
+    };
+    format!(
+        "local now = kinesis.get_config(\"decoration.title_bar\")\n\
+         if now and now.button_style then\n\
+         __hyprdesk_bar_before = __hyprdesk_bar_before or now\n\
+         if not {MARK} then\n\
+         hl.window_rule({{ name = \"{NOBAR}\", match = {{ tag = \"{NOBAR}\" }}, no_title_bar = true }})\n\
+         {MARK} = true\n\
+         end\n\
+         kinesis.config({{ decoration = {{ title_bar = {{ enabled = true, height = {HEIGHT}, title = true, text_size = 11, background_color = \"{}ff\", text_color = \"{}\", {place}, minimize_command = \"{}\" }} }} }})\n\
+         end",
+        hex(bg),
+        hex(fg),
+        lua_escape(&minimize)
+    )
+}
+
+/// Rend à Kinesis les barres d'avant ; rien si hyprdesk n'y a pas touché.
+const NATIVE_OFF: &str = "if __hyprdesk_bar_before then\n\
+     kinesis.config({ decoration = { title_bar = __hyprdesk_bar_before } })\n\
+     __hyprdesk_bar_before = nil\n\
+     end";
 
 /// Lua de la barre et de ses boutons, à la manière du style `look`, aux
 /// couleurs du thème (`fg` texte, `bg` barre). Le clic donne d'abord le focus
@@ -332,13 +432,10 @@ pub fn add_buttons(
     let exe = std::env::current_exe()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|_| "hyprdesk".into());
-    let r = hyprpanel_core::ipc::eval(&buttons_lua(look, &exe, fg, bg, glyphs()))
-        .map_err(|e| e.to_string())?;
-    if r.trim() == "ok" {
-        Ok(())
-    } else {
-        Err(crate::tr!("Hyprbars, boutons : {r}", r = r.trim()))
+    if native() {
+        return eval(&native_lua(look, &exe, fg, bg));
     }
+    eval(&buttons_lua(look, &exe, fg, bg, glyphs()))
 }
 
 #[cfg(test)]
@@ -407,6 +504,29 @@ mod tests {
         let mine = lua(Style::Custom);
         assert!(mine.contains(r#"on_double_click = """#));
         assert!(mine.contains(r#"bar_text_align = "center""#));
+    }
+
+    #[test]
+    fn barre_de_kinesis() {
+        let fg = crate::config::Rgba(0xf6, 0xf7, 0xff, 255);
+        let bg = crate::config::Rgba(0x22, 0x21, 0x2c, 255);
+        let lua = |s| native_lua(s, "/opt/hyprdesk", fg, bg);
+        let win = lua(Style::Windows);
+        assert!(win.contains(r#"buttons = { "close", "maximize", "minimize" }"#));
+        assert!(win.contains(r#"buttons_side = "right", button_style = "symbol""#));
+        assert!(win.contains(r#"title_align = "left""#));
+        assert!(win.contains(r##"background_color = "#22212cff", text_color = "#f6f7ff""##));
+        assert!(win.contains("minimize_command = \"'/opt/hyprdesk' window minimize\""));
+        let mac = lua(Style::Macos);
+        assert!(mac.contains(r#"buttons = { "close", "minimize", "fullscreen" }"#));
+        assert!(mac.contains(r#"buttons_side = "left", button_style = "lights""#));
+        assert!(lua(Style::Custom).contains(r#"title_align = "center""#));
+        for l in [&win, &mac] {
+            // Les réglages d'avant ne sont relevés qu'une fois, et rendus.
+            assert!(l.contains("__hyprdesk_bar_before = __hyprdesk_bar_before or now"));
+            assert!(l.contains(r#"match = { tag = "hyprdesk-nobar" }, no_title_bar = true"#));
+        }
+        assert!(NATIVE_OFF.contains("title_bar = __hyprdesk_bar_before"));
     }
 
     #[test]
