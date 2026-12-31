@@ -64,6 +64,10 @@ and this project adheres to
 
 ### Added
 
+- **Choose what the Panorama's System page shows** — processor, graphics card,
+  network, memory, disks, programs using the most memory, time since startup:
+  each reading has its switch, on the page itself or in Settings → Panorama →
+  Style. The blocks you keep share the whole screen.
 - **Pause, resume and stop in KFiles** — copies, moves and archives have these
   buttons next to the path and in Operations, also when they run as
   administrator. KFiles shows the speed, the time left and when it will be done.
@@ -283,6 +287,12 @@ and this project adheres to
 
 ### Changed
 
+- **The Panorama's Video and System pages use the whole strip** — while nothing
+  plays, platforms are large tiles in the middle. Playback keys are bigger, the
+  volume is a bar to drag, and the right column shows what is playing. The code
+  for the phone appears only after a tap and goes away after three minutes. The
+  System page has one block per subject instead of eight small graphs; a page
+  you had changed yourself stays as it is.
 - **Installer: the Kinesis name, a clearer mode, missing dependencies up front**
   — the assistants, the steps, the final report, `update.sh` and `uninstall.sh`
   now say Kinesis; commands, packages and sessions keep their names. The install

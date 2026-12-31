@@ -273,6 +273,7 @@ impl App {
         col=col.push(self.section("Mesures système"))
             .push(self.panorama_design_choice("Présentation des mesures","system_style",crate::panorama::design::SYSTEMS))
             .push(text("Les capteurs absents affichent —. Les courbes enregistrent les relevés réels pendant l'affichage.").size(crate::ui::tokens::ts(12.0)))
+            .push(self.panorama_indicators())
             .push(self.section("Lecteur et effets"))
             .push(self.panorama_design_choice("Présentation du lecteur","media_style",crate::panorama::design::MEDIA));
         for (key, label) in [
@@ -290,6 +291,43 @@ impl App {
         col.push(self.adv("Marges, opacités et capteurs", || {
             self.panorama_style_fine()
         }))
+        .into()
+    }
+
+    /// Indicateurs de la page Système, les mêmes que sur l'écran lui-même.
+    fn panorama_indicators(&self) -> Element<'_, UiMsg> {
+        use crate::panorama::perf;
+        let list = self.panorama_cfg().design.indicators;
+        let set = |v: String| wrap(Msg::DesignChoice("indicators".into(), v));
+        let mut col = column![
+            self.section("Page Système"),
+            text("Ce que montre la page Système. Un bloc sans rien à montrer laisse sa place aux autres ; le même choix s'ouvre d'un appui sur la page.")
+                .size(crate::ui::tokens::ts(12.0)),
+        ]
+        .spacing(10);
+        for (block, label, items) in perf::GROUPS {
+            let items = self.panorama_perf_choices(*block, items);
+            if items.is_empty() {
+                continue;
+            }
+            let mut line = row![].spacing(20);
+            for (id, name) in items {
+                let next = perf::toggle(&list, &id);
+                line = line.push(
+                    self.toggle(perf::shown(&list, &id))
+                        .label(name)
+                        .text_size(13)
+                        .on_toggle(move |_| set(next.clone())),
+                );
+            }
+            col = col
+                .push(text(crate::i18n::tr(label)).size(crate::ui::tokens::ts(12.0)))
+                .push(line.wrap().vertical_spacing(8));
+        }
+        col.push(
+            button(text("Revenir aux indicateurs d'origine").size(crate::ui::tokens::ts(12.0)))
+                .on_press_maybe((list != perf::DEFAULT).then(|| set(perf::DEFAULT.into()))),
+        )
         .into()
     }
 
@@ -376,6 +414,7 @@ impl App {
                 .map(|(id, _)| id.to_string())
                 .collect();
             options.push("playlist".into());
+            options.push(crate::panorama::perf::ID.into());
             for m in crate::panorama::design::METRICS {
                 options.push(format!("metric:{m}"));
                 options.push(format!("metric:{m}:gauges"));

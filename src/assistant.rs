@@ -495,7 +495,7 @@ fn panorama_context(cfg: &Config) -> String {
 `panorama.zones.<1x2|1x3|2x2|3x3>.panes <widget>,…` et `panorama.zones.<1x2|1x3>.first 1/2|1/3` ; \
 `hyprdesk panorama layout <…>`, `hyprdesk panorama toggle|show|hide`.\n\
 - Widgets : {widgets}, `playlist`, et `metric:<cpu|ram|gpu|vram|disk|load|uptime|cpu_temp|gpu_temp>[:gauges|cards]` \
-(une mesure par tuile, en graphique par défaut).\n\
+(une mesure par tuile, en graphique par défaut), `perf` (page Système : indicateurs dans `panorama.design.indicators`).\n\
 - Composition de la vue par défaut : `panorama.design.tiles` (JSON [{widget,x,y,w,h}], coordonnées 0 à 1) ; \
 apparence : `panorama.design.*` (préréglage, couleurs, police, opacités, horloge, mesures…).\n\
 - Pages du carrousel : `panorama.pages` (JSON [{name,tiles:[{widget,x,y,w,h}]}]) ; \

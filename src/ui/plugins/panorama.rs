@@ -212,7 +212,7 @@ const PREVIEW_FORMATS: &[((u32, u32), &str)] = &[
 ];
 
 pub fn load() -> Task<UiMsg> {
-    crate::ui::plugins::panorama::surface::detect_task()
+    Task::batch([surface::detect_task(), surface::perf::disks_task()])
 }
 
 impl App {

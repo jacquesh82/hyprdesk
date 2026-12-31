@@ -22,11 +22,13 @@ mod instruments;
 mod modules;
 pub(in crate::ui) use modules::quicklook::Look;
 mod panes;
+pub(in crate::ui) mod perf;
 mod pip_offer;
 mod side;
 mod swipe;
 mod tap;
 mod touch;
+mod video;
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -201,6 +203,10 @@ pub struct State {
     pub capture_host: Option<Id>,
     /// Carte « Téléphone » de la zone vidéo (QR de la page du cast, MLG-217).
     pub cast_card: bool,
+    /// Depuis quand ce code est affiché : il s'efface de lui-même.
+    pub cast_at: Option<Instant>,
+    /// Page Système : relevés, courbes, choix des indicateurs ouvert.
+    pub perf: crate::panorama::perf::State,
     /// Lancements abandonnés avant que leur fenêtre n'apparaisse : elle sera
     /// fermée à son arrivée (une seule source à la fois).
     pub strays: Vec<panes::Stray>,
@@ -686,6 +692,21 @@ pub enum PMsg {
     /// Case « Ne pas relocaliser une vidéo PiP ou plein écran ici » du
     /// lecteur : `true` = cochée (option `video.relocate = off`).
     NoRelocate(bool),
+    /// Page Système : relevé reçu.
+    PerfRead(Option<Box<crate::panorama::perf::Reading>>),
+    /// Disques montés, pour les Réglages.
+    PerfDisks(Vec<String>),
+    /// Choix des indicateurs ouvert ou fermé, un indicateur basculé,
+    /// sélection d'origine.
+    PerfEdit(bool),
+    PerfToggle(String),
+    PerfReset,
+    /// Ouvre KPerf.
+    PerfOpen,
+    /// Volume tiré au doigt (0 à 1).
+    Volume(f32),
+    /// Ajouter une plateforme : ses Réglages.
+    SourceAdd,
     CaptureScan(Option<(serde_json::Value, Vec<crate::widgets::media::Status>)>),
     CapturePlaced(String, Result<(), String>),
     PreviewAt(Option<(i32, i32)>),
@@ -1325,12 +1346,13 @@ impl App {
         };
         // Module Système : des courbes, sauf en jauges (il n'a pas de cartes).
         let module = self.cfg.general.panorama.design.system_style != "gauges";
-        self.panorama_surfs().iter().any(|s| {
-            !self.panorama.hidden.contains(&s.key)
-                && self.panorama_geo(s).panes.iter().any(|p| {
-                    graphs(&p.widget) || (module && self.panorama_pane_module(p, "system"))
-                })
-        })
+        self.panorama_perf_curves()
+            || self.panorama_surfs().iter().any(|s| {
+                !self.panorama.hidden.contains(&s.key)
+                    && self.panorama_geo(s).panes.iter().any(|p| {
+                        graphs(&p.widget) || (module && self.panorama_pane_module(p, "system"))
+                    })
+            })
     }
 
     /// Un widget Système ou une tuile de mesure est affiché : les mesures
@@ -1640,7 +1662,13 @@ impl App {
     /// place (sans rien envoyer si rien n'a bougé).
     pub(in crate::ui) fn panorama_update(&mut self, m: PMsg) -> Task<Msg> {
         let t = self.panorama_update_inner(m);
-        Task::batch([t, self.sync_pip(), self.sync_halo()])
+        // Page Système à peine ouverte : son premier relevé sans attendre.
+        let first = if self.panorama.perf.reading.is_none() {
+            self.panorama_perf_tick()
+        } else {
+            Task::none()
+        };
+        Task::batch([first, t, self.sync_pip(), self.sync_halo()])
     }
 
     /// Halo de LYRA vocale : affiché pendant la conversation (« Lyra »
@@ -1769,6 +1797,13 @@ impl App {
                     |_| Msg::Noop,
                 )
             }
+            m @ (PMsg::PerfRead(_)
+            | PMsg::PerfDisks(_)
+            | PMsg::PerfEdit(_)
+            | PMsg::PerfToggle(_)
+            | PMsg::PerfReset
+            | PMsg::PerfOpen) => self.panorama_perf_update(m),
+            m @ (PMsg::Volume(_) | PMsg::SourceAdd) => self.panorama_video_update(m),
             PMsg::Shortcut(i) => {
                 self.panorama.last_press = Some(Instant::now());
                 let list = self.cfg.general.panorama.design.active_shortcuts();
@@ -2302,6 +2337,7 @@ impl App {
                 }
                 self.panorama_video_gone();
                 self.panorama_side_gone();
+                self.panorama_code_expires();
                 let mut strays = Task::batch([
                     self.panorama_tasks_refresh(),
                     self.panorama_close_strays(),
@@ -2372,7 +2408,9 @@ impl App {
                 } else {
                     Task::none()
                 };
+                let perf = self.panorama_perf_tick();
                 let media = Task::batch([
+                    perf,
                     follow,
                     strays,
                     Task::perform(crate::widgets::media::status(), |s| wrap(PMsg::Media(s))),
