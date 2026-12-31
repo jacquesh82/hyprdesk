@@ -1524,6 +1524,9 @@ mod tests {
     fn sur_kinesis_rien_ne_parle_de_hyprland() {
         const SIGNATURE: &str = "kinesis_essai_800";
         if !crate::compositeur::kinesis() {
+            // Relancé sans se croire sur Kinesis, il se relancerait sans fin.
+            let session = std::env::var(crate::compositeur::session::VARIABLE);
+            assert_ne!(session.as_deref(), Ok(SIGNATURE), "session d'essai ignorée");
             let r = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "--nocapture"])
                 .arg("ui::accessible::tests::sur_kinesis_rien_ne_parle_de_hyprland")

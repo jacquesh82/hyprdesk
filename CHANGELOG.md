@@ -10,6 +10,9 @@ and this project adheres to
 
 ### Fixed
 
+- **Running the tests on Kinesis no longer erases your screens** — `cargo test`
+  started from a Kinesis session wrote to the real `kinesis.db`: screens
+  forgotten, keyboard back to `us`, touchscreen no longer tied to its screen.
 - **Title bars in the Windows 11 and macOS styles on Kinesis** — the desktop
   only knew the Hyprbars plugin, which Kinesis does not load, so windows had no
   title bar and Settings hid the choice. Kinesis now draws them in the chosen
