@@ -19,6 +19,10 @@ and this project adheres to
 - **Touch reaches the Panorama under Kinesis** — the screen chosen for the
   touchscreen was dropped on the way to Kinesis, which would have used the first
   monitor instead. It needs a Kinesis that reads touchscreens.
+- **Each screen has its own layout again** — picked in the bar under Kinesis, a
+  layout changed on every screen. It now changes on the screen of that bar, and
+  is kept. Settings → Layouts has a list per screen, to change it or to go back
+  to the default one.
 - **The Panorama is below the windows** — it was above them, so a window that
   reached its screen vanished behind it. Nothing can be behind it now. A video
   or a guest window that no zone shows (another page, a panel open over it)

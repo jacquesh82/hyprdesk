@@ -5406,13 +5406,24 @@ impl App {
             // Le bouton répond aussitôt ; le compositeur a le dernier mot. Un
             // espace qui a son propre rangement (Réglages → Layouts) le garde.
             Msg::SetLayout(name) => {
+                // Choisi dans la barre d'un écran : pour cet écran seul.
+                let screen = self.click_monitor.clone();
                 let own = &self.cfg.general.tiling.workspaces;
                 for w in &mut self.workspaces {
-                    if !own.contains_key(&w.name) && !own.contains_key(&w.id.to_string()) {
+                    if screen.as_ref().is_none_or(|s| *s == w.monitor)
+                        && !own.contains_key(&w.name)
+                        && !own.contains_key(&w.id.to_string())
+                    {
                         w.layout.clone_from(&name);
                     }
                 }
-                if crate::compositeur::actuel().retient_le_rangement() {
+                if let Some(screen) = screen {
+                    let key = crate::tiling::screen_key(&screen);
+                    Task::done(plugins::layouts::wrap(plugins::layouts::Msg::Workspace(
+                        key,
+                        Some(name),
+                    )))
+                } else if crate::compositeur::actuel().retient_le_rangement() {
                     Task::perform(
                         async move {
                             let set = move || hypr::set_layout(&name);
@@ -10142,6 +10153,27 @@ mod regression_tests {
         assert_eq!(app.layout_on("DP-1"), Some("master"));
         let layouts: Vec<&str> = app.workspaces.iter().map(|w| w.layout.as_str()).collect();
         assert_eq!(layouts, ["master", "monocle", "master"]);
+    }
+
+    /// Choisi dans la barre d'un écran, le rangement ne change que cet écran.
+    #[test]
+    fn rangement_choisi_pour_un_seul_ecran() {
+        let mut app = app();
+        let json = serde_json::json!([
+            {"id": 1, "name": "1", "monitor": "DP-1", "tiledLayout": "dwindle"},
+            {"id": 3, "name": "3", "monitor": "DP-2", "tiledLayout": "dwindle"},
+            {"id": 4, "name": "4", "monitor": "DP-1", "tiledLayout": "dwindle"},
+        ]);
+        let list = hypr::parse_workspaces(&json);
+        let _ = app.update_inner(Msg::Hypr(hypr::Update::Workspaces(list)));
+        let set = Msg::SetLayout("scrolling".into());
+        let _ = app.update_inner(Msg::On("DP-1".into(), Box::new(set)));
+        let on = |app: &App, m: &str| -> Vec<String> {
+            let shown = app.workspaces.iter().filter(|w| w.monitor == m);
+            shown.map(|w| w.layout.clone()).collect()
+        };
+        assert_eq!(on(&app, "DP-1"), ["scrolling", "scrolling"]);
+        assert_eq!(on(&app, "DP-2"), ["dwindle"]);
     }
 
     /// Barre trop pleine : le nom du rangement se retire d'abord,
