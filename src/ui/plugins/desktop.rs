@@ -399,6 +399,24 @@ impl App {
     /// tant qu'un écran est en plein bureau ; les autres réglages n'ont de
     /// sens qu'hors du mode de Hyprland.
     fn focus_section(&self) -> Element<'_, UiMsg> {
+        column![
+            self.section("Focus en plein bureau"),
+            text(crate::tr!(
+                "Style en vigueur : {s} (Réglages → Fenêtres → Style). Ce que vous changez ici \
+                 vaut pour ce style.",
+                s = crate::i18n::tr(crate::window_profile::style(&self.cfg).label())
+            ))
+            .font(self.font)
+            .size(crate::ui::tokens::ts(12.0))
+            .color(self.ink().dim),
+            self.focus_fields(),
+        ]
+        .spacing(14)
+        .into()
+    }
+
+    /// Les réglages du focus, montrés aussi dans Fenêtres → Style.
+    pub(in crate::ui) fn focus_fields(&self) -> Element<'_, UiMsg> {
         let f = crate::window_profile::prefs(&self.cfg).focus;
         let dim = self.ink().dim;
         let mode = |m: FocusMode| DesktopFocus { mode: m, ..f };
@@ -409,15 +427,6 @@ impl App {
                 .color(dim)
         };
         let mut col = column![
-            self.section("Focus en plein bureau"),
-            text(crate::tr!(
-                "Style en vigueur : {s} (Réglages → Fenêtres → Style). Ce que vous changez ici \
-                 vaut pour ce style.",
-                s = crate::i18n::tr(crate::window_profile::style(&self.cfg).label())
-            ))
-            .font(self.font)
-            .size(crate::ui::tokens::ts(12.0))
-            .color(dim),
             self.field(
                 "Une fenêtre prend le focus",
                 "focus.mode",

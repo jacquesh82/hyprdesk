@@ -1933,7 +1933,11 @@ impl App {
                     Some(e) => text(e.clone()).color(crate::ui::tone::warning()),
                     None => {
                         text(crate::i18n::tr(
-                            "Modifications enregistrées automatiquement",
+                            if p.tab == "windows" && self.style_assistant_attend() {
+                                "Rien ne change avant « Appliquer »"
+                            } else {
+                                "Modifications enregistrées automatiquement"
+                            },
                         ))
                         .color(dim)
                     }

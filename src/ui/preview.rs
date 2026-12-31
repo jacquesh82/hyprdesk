@@ -45,7 +45,7 @@ struct Preview {
     dialogue: super::filechooser::Dialogue,
 }
 
-const SCENES: [&str; 264] = [
+const SCENES: [&str; 271] = [
     "desktop",
     "typography",
     "icons",
@@ -220,6 +220,13 @@ const SCENES: [&str; 264] = [
     "fenetres-style",
     "fenetres-style-windows",
     "fenetres-style-macos",
+    "fenetres-style-kinesis",
+    "fenetres-assistant-modele",
+    "fenetres-assistant-fenetres",
+    "fenetres-assistant-mosaique",
+    "fenetres-assistant-gestes",
+    "fenetres-assistant-resume",
+    "fenetres-assistant-fait",
     "fenetres-apparence",
     "fenetres-regles",
     "curseur",
@@ -1244,6 +1251,13 @@ impl Preview {
             "fenetres-style"
             | "fenetres-style-windows"
             | "fenetres-style-macos"
+            | "fenetres-style-kinesis"
+            | "fenetres-assistant-modele"
+            | "fenetres-assistant-fenetres"
+            | "fenetres-assistant-mosaique"
+            | "fenetres-assistant-gestes"
+            | "fenetres-assistant-resume"
+            | "fenetres-assistant-fait"
             | "fenetres-apparence"
             | "fenetres-regles" => Some("windows"),
             "curseur" | "gestes" => Some("input"),
@@ -2259,6 +2273,49 @@ impl Preview {
                 &[],
                 crate::window_profile::style(&self.app.cfg),
             );
+            // Les raccourcis d'origine de Kinesis : le zoom du workspace.
+            if SCENES[self.scene] == "fenetres-style-kinesis" {
+                let bind = |m: u32, key: &str, code: u32, d: &str| {
+                    serde_json::json!({ "submap": "", "description": "", "modmask": m,
+                        "key": key, "keycode": code, "dispatcher": format!("HL.Dispatcher({d})") })
+                };
+                let mut binds = vec![
+                    bind(8, "", 20, "scale"),
+                    bind(8, "", 21, "scale"),
+                    bind(8, "", 19, "scale"),
+                    bind(8, "A", 0, "atlas"),
+                    bind(8, "mouse:272", 0, "pan"),
+                    bind(8, "Right", 0, "focus"),
+                    bind(8, "Left", 0, "focus"),
+                ];
+                for c in 10..19 {
+                    binds.push(bind(8, "", c, "focus"));
+                    binds.push(bind(9, "", c, "move"));
+                }
+                let binds = serde_json::Value::from(binds);
+                let source: Vec<_> = binds
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|b| {
+                        Some(crate::keymap::SourceBind {
+                            combo: (b["modmask"].as_u64()? as u32, crate::hypr::bind_key(b)?),
+                            line: 0,
+                            action: String::new(),
+                            call: String::new(),
+                            file: crate::declarations::raccourcis::ORIGINE.into(),
+                        })
+                    })
+                    .collect();
+                self.app.key_report.essentials = crate::essentials::plan(
+                    &self.app.cfg.general.keys,
+                    &binds,
+                    &source,
+                    &[],
+                    crate::window_profile::style(&self.app.cfg),
+                );
+                self.app.key_report.hyprland = crate::essentials::inventory(&binds, &source);
+            }
         }
         // Fenêtres, curseur, environnement (MLG-141, 142, 144) : valeurs
         // d'exemple, l'aperçu ne lit pas Hyprland.
@@ -2445,6 +2502,28 @@ impl Preview {
                     f64::from(self.app.cfg.general.launcher.size),
                 ));
             }
+        }
+        // L'assistant du style : chaque étape, vers macOS (ou en mosaïque).
+        self.app.fenetres_assistant = None;
+        if let Some(etape) = SCENES[self.scene].strip_prefix("fenetres-assistant-") {
+            use crate::window_profile::Profile;
+            use plugins::windows::assistant::{Etape, Msg as A};
+            self.app.subtabs.insert("windows", "style");
+            if let Some(p) = self.app.panel.as_mut() {
+                p.input.cur = Some(Default::default());
+                p.input.touchpad = true;
+            }
+            let _ = self.app.style_assistant_update(A::Ouvrir);
+            if etape != "mosaique" {
+                let _ = self.app.style_assistant_update(A::Modele(Profile::Macos));
+            }
+            let _ = self.app.style_assistant_update(A::Aller(match etape {
+                "modele" => Etape::Modele,
+                "fenetres" | "mosaique" => Etape::Fenetres,
+                "gestes" => Etape::Gestes,
+                "resume" => Etape::Resume,
+                _ => Etape::Fait,
+            }));
         }
         // Clavier et souris : la configuration de l'utilisateur (l'aperçu ne
         // lit pas Hyprland) et les dispositions de xkeyboard-config.

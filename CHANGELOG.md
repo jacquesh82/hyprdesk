@@ -19,6 +19,9 @@ and this project adheres to
   bar was full while the copy was still being compared with the original, which
   can take as long as the copy. That step is now shown and counted. Disk images
   with empty space count for what they really hold.
+- **Sending a window to the next screen works when workspaces are on ALT** — the
+  shortcut was `ALT + ALT + ;`, the same keys as going to the next screen, so it was
+  never set. It is now `SUPER + ALT + ;`.
 - **Title bars in the Windows 11 and macOS styles on Kinesis** — the desktop
   only knew the Hyprbars plugin, which Kinesis does not load, so windows had no
   title bar and Settings hid the choice. Kinesis now draws them in the chosen
@@ -57,6 +60,15 @@ and this project adheres to
 - **Pause, resume and stop in KFiles** — copies, moves and archives have these
   buttons next to the path and in Operations, also when they run as
   administrator. KFiles shows the speed, the time left and when it will be done.
+- **The basic actions of a window style, on one page** — Settings → Windows →
+  Style now shows, under the chosen style, how to handle a window, a workspace,
+  the workspace zoom (Kinesis) and a screen, with the keys that really work on
+  this computer. Setting the focus, title bars, edges and style keys by hand moves
+  to the advanced settings.
+- **Window behavior, step by step** — Settings → Windows → Style → *Choose step
+  by step…* asks four short questions: Hyprland, Windows 11 or macOS, how windows
+  respond, mouse and keyboard, then a summary of what will change. Nothing is
+  written before *Apply*, and *Restore previous state* puts it all back.
 - **Panorama moves** — cards come in one after the other when the page changes,
   the notifications drawer and the now-playing pill slide in, values and the
   digital clock roll from one figure to the next, gauges follow with a spring.

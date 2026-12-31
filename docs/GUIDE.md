@@ -500,6 +500,16 @@ wallpaper stay as they are.
 | Windows 11 | in full desktop | a click brings a window to front and acts in it |
 | macOS | in full desktop | the first click only brings the window to front |
 
+**Choose step by step…**, at the top of the page, asks for the profile, how
+windows respond, and the mouse and keyboard, then shows what will change.
+Nothing is written before **Apply**; **Restore previous state** undoes it.
+
+**Basic actions** shows, under the chosen style, how to handle a window, a
+workspace, its zoom (with Kinesis) and a screen. These are the keys that really
+work here: a key turned off or taken elsewhere is not listed. Setting things by
+hand (focus, title bars, edges, style keys) is in the advanced settings of the
+page; a section you changed stays visible.
+
 A tiled workspace always keeps Hyprland's behavior, and a forced mode always
 wins over the profile. Both styles add title bars, resize windows from their
 edges and snap them together. What you change (in **Style**, or the focus in
