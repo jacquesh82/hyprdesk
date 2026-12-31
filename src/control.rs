@@ -90,6 +90,12 @@ pub enum Command {
     Overview,
     /// Ancre la fenêtre active (MLG-633) : `window snap <touche>`.
     Snap(crate::window_snap::Key),
+    /// Rangement de l'écran actif : `layout next|prev|<nom>`.
+    Layout(String),
+    /// Univers des workspaces de l'écran actif : `universe next|prev|<nom>`.
+    Universe(String),
+    /// Workspaces de l'écran actif : `workspaces <n>|+1|-1`.
+    Workspaces(String),
     /// Exposé (MLG-363) : les fenêtres de l'espace en vignettes ; `true` :
     /// tous les espaces.
     Expose(bool),
@@ -187,6 +193,22 @@ impl Command {
             m if m.starts_with("window snap ") => {
                 Command::Snap(crate::window_snap::Key::parse(&m[12..])?)
             }
+            m if m.starts_with("layout ") => {
+                let v = m[7..].trim();
+                let known = matches!(v, "next" | "prev") || crate::tiling::valid_name(v);
+                Command::Layout(known.then(|| v.to_string())?)
+            }
+            m if m.starts_with("universe ") => {
+                let v = m[9..].trim();
+                let known =
+                    matches!(v, "next" | "prev") || crate::univers::Shape::parse(v).is_some();
+                Command::Universe(known.then(|| v.to_string())?)
+            }
+            m if m.starts_with("workspaces ") => {
+                let v = m[11..].trim();
+                v.parse::<i32>().ok()?;
+                Command::Workspaces(v.to_string())
+            }
             "expose" => Command::Expose(false),
             "expose all" => Command::Expose(true),
             "switch" | "switch next" => Command::Switch(false),
@@ -251,6 +273,9 @@ impl Command {
                 serde_json::to_string(p).unwrap_or_else(|_| "[]".into())
             ),
             Command::Mymfa(a) => format!("mymfa {a}"),
+            Command::Layout(a) => format!("layout {a}"),
+            Command::Universe(a) => format!("universe {a}"),
+            Command::Workspaces(a) => format!("workspaces {a}"),
             Command::Defaults(a) => format!("defaults {a}"),
             Command::Panorama(a) => format!("panorama {a}"),
             Command::ScreenMatch(a) => format!("screen-match {a}").trim_end().to_string(),
@@ -307,6 +332,9 @@ impl Command {
             Command::Apps => "apps",
             Command::Overview => "overview",
             Command::Snap(_) => "window snap",
+            Command::Layout(_) => "layout",
+            Command::Universe(_) => "universe",
+            Command::Workspaces(_) => "workspaces",
             Command::Expose(false) => "expose",
             Command::Expose(true) => "expose all",
             Command::Notifications(_) => "notifications",
@@ -648,6 +676,9 @@ mod tests {
             Command::ScreenMatch("DP-1 DP-2".into()),
             Command::SettingsState,
             Command::Wizard,
+            Command::Layout("next".into()),
+            Command::Universe("globe".into()),
+            Command::Workspaces("+1".into()),
             Command::Expose(false),
             Command::Expose(true),
             Command::Characters,

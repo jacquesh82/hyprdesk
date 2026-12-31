@@ -538,6 +538,7 @@ impl Preview {
             base: String::new(),
             focused: true,
             reserved: (0.0, 44.0, 0.0, 0.0),
+            universe: None,
             x: 0.0,
             y: 0.0,
             scale: 1.0,
@@ -789,6 +790,7 @@ impl Preview {
                 windows: if id == 1 { 2 } else { 0 },
                 fullscreen: false,
                 layout: "master".into(),
+                local: None,
             })
             .collect();
         if let Ok(name) = std::env::var("HYPRDESK_PREVIEW_THEME") {
@@ -4308,6 +4310,7 @@ impl Preview {
                         windows: 1,
                         fullscreen: false,
                         layout: String::new(),
+                        local: None,
                     })
                     .collect();
                 if let Some((_, entries)) =
@@ -4367,6 +4370,13 @@ impl Preview {
             // cochés. Ancré au module, comme son clic.
             if SCENES[self.scene] == "bar-menu-desktop" {
                 let monitor = self.app.bar_surfaces[&self.bar].monitor.clone();
+                // Comme sur Kinesis : l'écran a son univers.
+                for m in &mut self.app.monitors {
+                    m.universe = Some(crate::univers::Space {
+                        shape: Some(crate::univers::Shape::Globe),
+                        count: Some(6),
+                    });
+                }
                 let entries = super::plugins::bar::menus::desktop_entries(&self.app, &monitor);
                 let _ = self.app.open_popover(
                     self.bar,
@@ -4746,6 +4756,7 @@ impl Preview {
                         windows: 0,
                         fullscreen: false,
                         layout: String::new(),
+                        local: None,
                     }));
                 for i in 0..10 {
                     let id = format!("preview-module-{i}");
@@ -4876,6 +4887,7 @@ impl Preview {
                     windows: 1,
                     fullscreen: false,
                     layout: String::new(),
+                    local: None,
                 })
                 .collect();
             let mut m = if SCENES[self.scene] == "menu-espace" {

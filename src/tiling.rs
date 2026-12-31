@@ -558,6 +558,8 @@ pub struct Tiling {
     pub layout: Option<String>,
     /// Layout de certains workspaces.
     pub workspaces: BTreeMap<String, String>,
+    /// Workspaces de chaque écran : combien, et dans quel univers (Kinesis).
+    pub screens: BTreeMap<String, crate::univers::Space>,
     /// Options : `dwindle.preserve_split` → valeur.
     pub options: BTreeMap<String, OptValue>,
 }
@@ -578,6 +580,23 @@ impl Tiling {
         screens.into_iter().chain(own)
     }
 
+    /// Un écran, un rangement : ceux des workspaces se retirent.
+    pub fn one_per_screen(&mut self) {
+        self.workspaces.retain(|w, _| w.starts_with("m["));
+    }
+
+    /// Règles des univers, celle de tous les écrans d'abord.
+    fn screen_rules(&self) -> impl Iterator<Item = String> + '_ {
+        self.screens.iter().map(|(screen, s)| {
+            format!(
+                "hl.workspace_rule({{ workspace = \"{}\", universe = \"{}\", workspaces = {} }})",
+                hyprpanel_core::ipc::lua_escape(&screen_key(screen)),
+                s.shape().name(),
+                s.count()
+            )
+        })
+    }
+
     /// Ce que la barre règle même quand le paquet Layouts est coupé : le
     /// rangement de chaque écran.
     pub fn screens_only(&self) -> Tiling {
@@ -588,6 +607,7 @@ impl Tiling {
                 .filter(|(w, _)| w.starts_with("m["))
                 .map(|(w, l)| (w.clone(), l.clone())),
         );
+        t.screens.clone_from(&self.screens);
         t
     }
 }
@@ -627,7 +647,8 @@ fn applied_keys(t: &Tiling) -> Vec<String> {
     if t.layout.is_some() {
         k.push("general.layout".into());
     }
-    k.extend(t.workspaces.keys().map(|w| format!("ws:{w}")));
+    k.extend(t.rules().map(|(w, _)| format!("ws:{w}")));
+    k.extend(t.screens.keys().map(|w| format!("uni:{w}")));
     k.sort();
     k
 }
@@ -651,6 +672,8 @@ pub fn register_lua() -> String {
 
 /// Layouts pour `layouts.lua` (MLG-139) : layouts personnalisés employés,
 /// layout par défaut, options, layout par workspace ; sans marqueur d'état.
+/// Les univers n'y sont pas : ils dépendent des écrans branchés, et se posent
+/// avec la session (`apply_lua`).
 pub fn file_lua(t: &Tiling) -> String {
     let mut lua = String::new();
     let used: Vec<&str> = t
@@ -716,6 +739,9 @@ pub fn apply_lua(t: &Tiling) -> String {
             hyprpanel_core::ipc::lua_escape(ws),
             hyprpanel_core::ipc::lua_escape(&hypr_name(l))
         );
+    }
+    for rule in t.screen_rules() {
+        lua += &format!("pcall(function() table.insert(__hyprdesk_tiling, {rule}) end)\n");
     }
     lua += &format!(
         "__hyprdesk_tiling_keys = \"{}\"\n",
@@ -830,6 +856,22 @@ mod tests {
         let bar = t.screens_only();
         assert_eq!(bar.workspaces.len(), 1);
         assert!(bar.layout.is_none() && bar.options.is_empty());
+        // Un écran qui compte ses workspaces n'a qu'un rangement, le sien.
+        let globe = crate::univers::Space {
+            shape: Some(crate::univers::Shape::Globe),
+            count: Some(6),
+        };
+        t.screens.insert("DP-4".into(), globe);
+        t.screens.insert("*".into(), Default::default());
+        t.one_per_screen();
+        let lua = apply_lua(&t);
+        assert!(lua.contains(r#"workspace = "m[DP-4]", layout = "scrolling""#));
+        assert!(!lua.contains(r#"workspace = "3""#), "{lua}");
+        let one = r#"{ workspace = "m[DP-4]", universe = "globe", workspaces = 6 }"#;
+        let any = r#"{ workspace = "m[*]", universe = "row", workspaces = 4 }"#;
+        assert!(lua.find(any).unwrap() < lua.find(one).unwrap(), "{lua}");
+        assert!(lua.contains("uni:* uni:DP-4 ws:m[DP-4]"), "{lua}");
+        assert!(!file_lua(&t).contains("universe"));
         // Chaque option désigne bien une option de Hyprland, et se vérifie.
         for o in OPTIONS {
             assert!(SECTIONS.contains(&o.section), "{}", o.path());
@@ -961,7 +1003,7 @@ pub const ACTIONS: &[Action] = &[
         "layout",
         "removemaster",
         "Une fenêtre maître de moins",
-        Some("SUPER + ALT + U"),
+        Some("SUPER + ALT + K"),
     ),
     act(
         "master",
@@ -984,14 +1026,14 @@ pub const ACTIONS: &[Action] = &[
         "layout",
         "move -col",
         "Défiler d'une colonne vers la gauche",
-        Some("SUPER + ALT + left"),
+        Some("SUPER + ALT + Prior"),
     ),
     act(
         "scrolling",
         "layout",
         "move +col",
         "Défiler d'une colonne vers la droite",
-        Some("SUPER + ALT + right"),
+        Some("SUPER + ALT + Next"),
     ),
     act(
         "scrolling",
@@ -1269,6 +1311,6 @@ hl.bind("SUPER + comma", hl.dsp.layout("move -col"))
             .iter()
             .find(|l| l.label.contains("vers la droite"))
             .unwrap();
-        assert_eq!(right.suggest, Some(("SUPER + ALT + right", true)));
+        assert_eq!(right.suggest, Some(("SUPER + ALT + Next", true)));
     }
 }

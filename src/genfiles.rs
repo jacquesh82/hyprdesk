@@ -75,7 +75,11 @@ fn fx_of(cfg: &Config) -> crate::fx::Fx {
 
 fn tiling_of(cfg: &Config) -> crate::tiling::Tiling {
     if cfg.plugin_on("layouts") {
-        cfg.general.tiling.clone()
+        let mut t = cfg.general.tiling.clone();
+        if crate::univers::on(cfg) {
+            t.one_per_screen();
+        }
+        t
     } else {
         Default::default()
     }

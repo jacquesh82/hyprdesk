@@ -75,6 +75,16 @@ and this project adheres to
   network, memory, disks, programs using the most memory, time since startup:
   each reading has its switch, on the page itself or in Settings → Panorama →
   Style. The blocks you keep share the whole screen.
+- **Each screen has its own layout, workspaces and universe** (on Kinesis) — a
+  screen counts its workspaces from 1, so `ALT + 3` opens the third one of the
+  screen you are on and leaves the others alone. Its universe says how they are
+  laid out: in a row, in a grid, on an endless plane, or on a globe you can walk
+  around, which the overview shows as a ball. The bar's **desktop** menu sets all
+  of it for its screen, and so do **Settings → Layouts** and
+  `hyprdesk layout | universe | workspaces`. `SUPER + ALT` drives it from the
+  keyboard: arrows for the next workspace, with `SHIFT` to take the window along,
+  `Space` for the layout, `U` for the universe, `A` for the overview. Rules that
+  sent an application to a workspace keep working and now name the screen too.
 - **Pause, resume and stop in KFiles** — copies, moves and archives have these
   buttons next to the path and in Operations, also when they run as
   administrator. KFiles shows the speed, the time left and when it will be done.

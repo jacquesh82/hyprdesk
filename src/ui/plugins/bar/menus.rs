@@ -14,6 +14,7 @@ use crate::control::Command;
 use crate::ui::context;
 use crate::ui::plugins::bar::popover;
 use crate::ui::{App, Msg};
+use crate::univers::{MAX, Shape};
 
 pub(in crate::ui) const ABOUT: i64 = 1;
 const SETTINGS: i64 = 2;
@@ -41,11 +42,15 @@ const MODULE_ENERGY: i64 = 22;
 const MODULE_DATETIME: i64 = 23;
 const MODULE_READ: i64 = 24;
 const MODULE_DND: i64 = 25;
-// Menu du bureau et des rangements : le mode, puis le rang dans `PLANS`.
+// Menu du bureau et de l'écran : le mode, le rang dans `PLANS`, celui de
+// l'univers dans `Shape::ALL`, puis le nombre de workspaces.
 const MODE_WINDOWS: i64 = 30;
 const MODE_LAUNCHER: i64 = 31;
 const MODE_DESKTOP: i64 = 32;
 const PLAN: i64 = 40;
+const UNIVERSE: i64 = 50;
+const COUNT: i64 = 60;
+const ATLAS: i64 = 80;
 
 /// Clé du module de volume, du module de luminosité (ancre de leur carte) ;
 /// type au catalogue du widget de notifications.
@@ -390,8 +395,9 @@ pub(in crate::ui) fn module_entries(app: &App, module: &str) -> Vec<MenuEntry> {
     }
 }
 
-/// Menu du module « bureau » : les modes du bureau, puis les rangements que
-/// connaît le compositeur ; ceux en place sur `monitor` sont cochés.
+/// Menu du module « bureau » : les modes du bureau, puis ce que l'écran a en
+/// propre — un rangement, un univers, un nombre de workspaces. Ce qui est en
+/// place sur `monitor` est coché ; ce que le compositeur ignore n'y est pas.
 pub(in crate::ui) fn desktop_entries(app: &App, monitor: &str) -> Vec<MenuEntry> {
     use super::surface::{PLANS, mode_look};
     use crate::ui::DesktopMode as M;
@@ -417,25 +423,72 @@ pub(in crate::ui) fn desktop_entries(app: &App, monitor: &str) -> Vec<MenuEntry>
         out.push(item(label, None, icon, mode == m, action));
     }
     let known = app.bar_layouts();
-    if known.is_empty() {
-        return out;
-    }
     let here = app.layout_on(monitor);
-    out.push(MenuEntry::Separator);
-    out.push(MenuEntry::Header(tr("Disposition")));
+    if !known.is_empty() {
+        out.push(MenuEntry::Separator);
+        out.push(MenuEntry::Header(tr("Disposition")));
+    }
     for (p, action) in PLANS.iter().zip(PLAN..) {
         if known.contains(&p.name) {
             let on = here == Some(p.name);
             out.push(item(p.label, Some(p.detail), p.icon, on, action));
         }
     }
+    let Some(space) = app.space_on(monitor) else {
+        return out;
+    };
+    out.push(MenuEntry::Separator);
+    out.push(MenuEntry::Header(tr("Univers")));
+    for (u, action) in Shape::ALL.into_iter().zip(UNIVERSE..) {
+        let on = space.shape() == u;
+        out.push(item(u.label(), Some(u.detail()), u.icon(), on, action));
+    }
+    out.push(MenuEntry::Separator);
+    out.push(MenuEntry::Submenu {
+        label: crate::tr!("Workspaces : {n}", n = space.count()),
+        icon: Some("workspace-switcher-symbolic".into()),
+        enabled: true,
+        children: (1..=MAX)
+            .map(|n| MenuEntry::Item {
+                label: n.to_string(),
+                detail: None,
+                icon: None,
+                checked: Some(n == space.count()),
+                enabled: true,
+                action: Some(COUNT + i64::from(n)),
+                confirm: None,
+            })
+            .collect(),
+    });
+    out.push(MenuEntry::Item {
+        label: tr("Voir tous les workspaces"),
+        detail: None,
+        icon: Some("view-grid-symbolic".into()),
+        checked: None,
+        enabled: true,
+        action: Some(ATLAS),
+        confirm: None,
+    });
     out
 }
 
 /// Applique l'entrée `action` du menu du module « bureau », sur l'écran de la
 /// barre qui l'a ouvert.
 fn desktop_act(app: &App, action: i64) -> Task<Msg> {
+    let space = |shape, count| Msg::SetSpace(crate::univers::Space { shape, count });
     let msg = match action {
+        ATLAS => Msg::Atlas,
+        a if a > COUNT => match u32::try_from(a - COUNT) {
+            Ok(n) if n <= MAX => space(None, Some(n)),
+            _ => return Task::none(),
+        },
+        a if a >= UNIVERSE => {
+            let shape = usize::try_from(a - UNIVERSE).ok();
+            match shape.and_then(|i| Shape::ALL.get(i)) {
+                Some(u) => space(Some(*u), None),
+                None => return Task::none(),
+            }
+        }
         MODE_WINDOWS => Msg::Control(Command::Hide),
         MODE_LAUNCHER => Msg::Control(Command::LauncherOnly),
         MODE_DESKTOP => Msg::Control(Command::Show),
@@ -555,6 +608,7 @@ mod tests {
             base: String::new(),
             focused: true,
             reserved: (0.0, 0.0, 0.0, 0.0),
+            universe: None,
         }];
         let json = serde_json::json!([
             {"id": 1, "name": "1", "monitor": "A", "windows": 0, "tiledLayout": "master"}
@@ -579,6 +633,38 @@ mod tests {
             assert!(libelles(&e).contains(&"Master".to_string()));
         }
         assert!(libelles(&e).iter().all(|l| !l.is_empty()));
+        assert!(!actions(&e).contains(&UNIVERSE), "rien sans Kinesis");
+
+        // L'écran compte ses workspaces : son univers, leur nombre.
+        app.monitors[0].universe = Some(crate::univers::Space {
+            shape: Some(Shape::Globe),
+            count: Some(6),
+        });
+        let e = desktop_entries(&app, "A");
+        let coche = |e: &[MenuEntry], de: i64| -> Vec<i64> {
+            let mut out = Vec::new();
+            for x in e {
+                if let MenuEntry::Item {
+                    checked: Some(true),
+                    action: Some(a),
+                    ..
+                } = x
+                {
+                    out.push(*a);
+                }
+            }
+            out.retain(|a| (de..de + 10).contains(a));
+            out
+        };
+        assert_eq!(coche(&e, UNIVERSE), [UNIVERSE + 3]);
+        let nombres = e.iter().find_map(|x| match x {
+            MenuEntry::Submenu { children, .. } => Some(children.clone()),
+            _ => None,
+        });
+        let nombres = nombres.expect("le nombre de workspaces");
+        assert_eq!(nombres.len(), MAX as usize);
+        assert_eq!(coche(&nombres, COUNT), [COUNT + 6]);
+        assert!(actions(&e).contains(&ATLAS));
     }
 
     fn icone(e: &[MenuEntry], i: usize) -> Option<String> {

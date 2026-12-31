@@ -902,6 +902,18 @@ off in **Settings → Shortcuts → Windows and workspaces**. To change a
 hyprdesk shortcut or an adjustable essential, press **Capture** and then the
 new combination; **Default** sets it back.
 
+<a id="screen-shortcuts"></a>On Kinesis, `SUPER` acts on windows and `SUPER + ALT`
+on the screen you are on:
+
+| Shortcut | Action |
+|---|---|
+| `ALT + 1` … `ALT + 0` | Workspace 1 to 10 of this screen |
+| `SUPER + ALT + arrow` | Next workspace in that direction |
+| `SUPER + ALT + SHIFT + arrow` | Same, taking the window along |
+| `SUPER + ALT + Space` (with `SHIFT`: previous) | Next layout |
+| `SUPER + ALT + U` (with `SHIFT`: previous) | Next universe |
+| `SUPER + ALT + A` | See every workspace of the screen |
+
 At startup, hyprdesk moves the `hl.bind` lines of `hyprland.lua` into
 `binds.lua`, next to it, which `hyprland.lua` loads with
 `require("binds")`. The comments above them and the locals they use, such
@@ -947,8 +959,14 @@ and disabled bindings are kept. A hand-written file is copied
   the colour difference it measured, then applies them. You can touch both up by
   eye, or go back to the previous state. Without a phone, choose a photo file or
   adjust by eye. `hyprdesk screen-match` opens it too.
-- **Layouts and zones.** Pick a layout per workspace (Dwindle, Master,
-  Scrolling, or Monocle). **Settings → Screens → Zones** splits one screen
+- **Screens and their workspaces** (on Kinesis). Each screen has one layout, 1 to
+  10 workspaces counted from 1, and a universe: **In a row** (side by side),
+  **Grid**, **Infinite plane** (no edges), or **Globe** (you walk around it). Set them
+  from the bar's **desktop** menu, in **Settings → Layouts**, or with
+  `hyprdesk layout next`, `hyprdesk universe globe`, and `hyprdesk workspaces 6`.
+  See [the shortcuts](#screen-shortcuts).
+- **Layouts and zones.** Pick a layout per workspace, or per screen on Kinesis
+  (Dwindle, Master, Scrolling, or Monocle). **Settings → Screens → Zones** splits one screen
   into 1×2, 1×3, 2×2, or 3×3 zones. Each window stays in its zone, and
   maximizing only covers that zone. `SUPER + CTRL + SHIFT + arrow` sends a
   window to the next zone.

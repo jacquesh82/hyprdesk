@@ -108,6 +108,10 @@ pub const STATIC_ICONS: &[&str] = &[
     "hyprdesk-plan-scrolling-symbolic",
     "hyprdesk-plan-monocle-symbolic",
     "hyprdesk-plan-free-symbolic",
+    "hyprdesk-univers-row-symbolic",
+    "hyprdesk-univers-grid-symbolic",
+    "hyprdesk-univers-pan-symbolic",
+    "hyprdesk-univers-globe-symbolic",
     "audio-volume-muted-symbolic",
     "audio-volume-low-symbolic",
     "audio-volume-medium-symbolic",
@@ -1038,7 +1042,7 @@ impl App {
                         .into_iter()
                         .map(|w| {
                             let active = w.name == ctx.current;
-                            let label = truncate(&w.name, 3);
+                            let label = truncate(&w.label, 3);
                             button(
                                 container(
                                     text(label)
@@ -2463,6 +2467,10 @@ impl App {
                         content = content.push(self.label(name.to_string(), size, fg));
                     }
                     tip = crate::tr!("{m} — {t}", m = tip, t = name);
+                }
+                if let Some(space) = self.space_on(&monitor) {
+                    let u = crate::i18n::tr(space.shape().label());
+                    tip = crate::tr!("{m} — {t}", m = tip, t = u);
                 }
                 self.module(
                     bar,

@@ -1865,10 +1865,14 @@ impl App {
             .color(fg),
             // Aides, états et comptes : la couleur secondaire du thème,
             // garantie à 4,5:1 sur le fond du tiroir (HIG LAY-08).
-            text(crate::tr!("{mon}  ·  Bureau {ws}", mon = mon, ws = ws))
-                .font(self.font)
-                .size(crate::ui::tokens::ts(12.0))
-                .color(dim),
+            text(crate::tr!(
+                "{mon}  ·  Bureau {ws}",
+                mon = mon,
+                ws = self.ws_label(&ws)
+            ))
+            .font(self.font)
+            .size(crate::ui::tokens::ts(12.0))
+            .color(dim),
         ]
         .spacing(5)
         .width(Length::Fill);

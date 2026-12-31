@@ -170,6 +170,7 @@ pub mod tiling;
 pub mod tips;
 pub mod tray;
 pub mod ui;
+pub mod univers;
 pub mod update_progress;
 pub mod updates;
 pub mod users;

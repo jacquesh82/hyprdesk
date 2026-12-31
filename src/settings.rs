@@ -730,6 +730,7 @@ impl Settings {
             tiling: [
                 "layout",
                 "layout_workspaces",
+                "screen_workspaces",
                 "dwindle",
                 "master",
                 "scrolling",
@@ -1081,6 +1082,9 @@ impl Settings {
             }
             if free("layout_workspaces") {
                 g.tiling.workspaces = t.workspaces.clone();
+            }
+            if free("screen_workspaces") {
+                g.tiling.screens.clone_from(&t.screens);
             }
             for section in crate::tiling::SECTIONS {
                 if free(section) {
@@ -1733,6 +1737,19 @@ impl Settings {
                     .map(|(w, l)| format!("[{}] = {}", q(w), q(l)))
                     .collect();
                 cfg.push(format!("layout_workspaces = {{ {} }}", f.join(", ")));
+            }
+            if !t.screens.is_empty() {
+                let f: Vec<String> = t
+                    .screens
+                    .iter()
+                    .map(|(screen, s)| {
+                        let shape = s.shape.map(|u| format!("universe = {}", q(u.name())));
+                        let count = s.count.map(|n| format!("count = {n}"));
+                        let own: Vec<String> = shape.into_iter().chain(count).collect();
+                        format!("[{}] = {{ {} }}", q(screen), own.join(", "))
+                    })
+                    .collect();
+                cfg.push(format!("screen_workspaces = {{ {} }}", f.join(", ")));
             }
             for section in crate::tiling::SECTIONS {
                 let prefix = format!("{section}.");
@@ -2783,6 +2800,13 @@ mod tests {
         };
         t.workspaces.insert("3".into(), "monocle".into());
         t.workspaces.insert("name:web".into(), "lua:mien".into());
+        t.screens.insert(
+            "DP-4".into(),
+            crate::univers::Space {
+                shape: Some(crate::univers::Shape::Globe),
+                count: Some(6),
+            },
+        );
         t.options.insert(
             "dwindle.preserve_split".into(),
             crate::tiling::OptValue::Bool(true),
@@ -3666,8 +3690,8 @@ fn section_of(key: &str) -> usize {
             "theme" | "background" | "font" | "font_size" | "font_rendering" | "icon_theme"
             | "icon_pack" | "icon_pack_accent" | "app_themes" | "screen_colors" | "language" => 1,
             "keys" | "suspend_binds" => 2,
-            "fx" | "hypr" | "layout" | "layout_workspaces" | "dwindle" | "master" | "scrolling"
-            | "hyprbars" | "hyprbars_path" => 4,
+            "fx" | "hypr" | "layout" | "layout_workspaces" | "screen_workspaces" | "dwindle"
+            | "master" | "scrolling" | "hyprbars" | "hyprbars_path" => 4,
             "renderer" | "gpu" | "hyprland_gpu" | "worker_threads" => 5,
             "app_scaling" => 7,
             "apps" | "file_dialog" | "dialog_backdrop" | "autostart" | "assistant_mode"

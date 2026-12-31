@@ -103,14 +103,14 @@ fn list(
         if let Some(special) = name.strip_prefix("special:") {
             return ((1, 0, special.to_string()), special.to_string());
         }
-        let id = workspaces
-            .iter()
-            .find(|w| w.name == name)
+        let known = workspaces.iter().find(|w| w.name == name);
+        let id = known
             .map(|w| w.id)
             .or_else(|| name.parse().ok())
             .unwrap_or(i64::MAX);
         let header = if name == id.to_string() {
-            crate::tr!("Espace {n}", n = id)
+            // Le numéro qu'on montre est celui de son écran.
+            crate::tr!("Espace {n}", n = known.map_or(id, |w| w.number()))
         } else {
             name.to_string()
         };
@@ -291,11 +291,10 @@ pub(in crate::ui) fn entries(
                 .iter()
                 .map(|w| {
                     item(
-                        if w.name == w.id.to_string() {
-                            crate::tr!("Espace {n}", n = w.id)
-                        } else {
-                            w.name.clone()
-                        },
+                        w.own_name().map_or_else(
+                            || crate::tr!("Espace {n}", n = w.number()),
+                            str::to_string,
+                        ),
                         "",
                         None,
                         true,
@@ -390,6 +389,7 @@ mod tests {
             windows: 1,
             fullscreen: false,
             layout: String::new(),
+            local: None,
         }
     }
 
