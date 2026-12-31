@@ -3,7 +3,7 @@ use crate::{
     model::valid_name,
     preview::open_regular,
 };
-use rustix::fs::{CWD, RenameFlags, renameat_with};
+use rustix::fs::{Access, AtFlags, CWD, RenameFlags, accessat, renameat_with};
 use std::{
     ffi::{OsStr, OsString},
     fs,
@@ -721,6 +721,10 @@ fn transfer_all(
                 }
                 outcome.undo.extend(undo);
             }
+            Ok(Transfer::Moved(target)) => {
+                outcome.completed += 1;
+                outcome.relocations.push((source, target));
+            }
             Ok(Transfer::Skipped) => outcome.skipped += 1,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {
                 outcome.cancelled = true;
@@ -771,6 +775,9 @@ fn tree_size(path: &Path, cancel: &AtomicBool) -> u64 {
 
 enum Transfer {
     Applied(Option<Step>),
+    /// Déplacé d'un volume à l'autre : la source est supprimée, un simple
+    /// renommage ne le défait pas.
+    Moved(PathBuf),
     Skipped,
 }
 
@@ -801,6 +808,7 @@ fn transfer(
     }
     let mut staged: Option<tempfile::TempDir> = None;
     let mut cross_device = false;
+    let mut entries = Vec::new();
     for index in 0..10_000 {
         cancelled(cancel)?;
         let target = directory.join(unique_name(name, index));
@@ -827,11 +835,7 @@ fn transfer(
                     )));
                 }
                 Err(error) if error.raw_os_error() == Some(libc::EXDEV) => {
-                    if !metadata.is_file() && !metadata.is_symlink() {
-                        return Err(io::Error::other(
-                            "Cross-volume folder move: copy, verify, then trash the source / Dossier intervolume : copier, vérifier, puis mettre la source à la corbeille",
-                        ));
-                    }
+                    check_removable(source, cancel)?;
                     cross_device = true;
                 }
                 Err(error)
@@ -862,16 +866,21 @@ fn transfer(
             }
         };
         if cross_device {
-            verify(source, &item, &metadata, cancel)?;
+            if metadata.is_dir() {
+                entries = verify_tree(source, &item, cancel)?;
+            } else {
+                verify(source, &item, &metadata, cancel)?;
+            }
         }
         cancelled(cancel)?;
         match move_noreplace(&item, &target) {
             Ok(()) => {
                 if cross_device {
-                    finish_cross_volume_move(source, &target, &metadata, cancel).map_err(|e| {
-                        io::Error::other(format!("Copy kept / Copie conservée · {e}"))
-                    })?;
-                    return Ok(Transfer::Applied(None));
+                    finish_cross_volume_move(source, &target, &metadata, &entries, cancel)
+                        .map_err(|e| {
+                            io::Error::other(format!("Copy kept / Copie conservée · {e}"))
+                        })?;
+                    return Ok(Transfer::Moved(target));
                 }
                 // Défaite, la copie va à la corbeille (MLG-602) : un dossier
                 // copié s'annule aussi, sans rien perdre de ce qui y aurait
@@ -970,10 +979,120 @@ fn copy(
     }
 }
 
+/// Passe sur chaque élément de `root`, chemin relatif (vide pour `root`),
+/// liens non suivis. L'erreur dit l'élément en cause.
+fn walk(
+    root: &Path,
+    cancel: &AtomicBool,
+    visit: &mut dyn FnMut(&Path, &fs::Metadata) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut pending = vec![PathBuf::new()];
+    while let Some(relative) = pending.pop() {
+        cancelled(cancel)?;
+        let path = under(root, &relative);
+        (|| {
+            let metadata = fs::symlink_metadata(&path)?;
+            visit(&relative, &metadata)?;
+            if metadata.is_dir() {
+                for entry in fs::read_dir(&path)? {
+                    pending.push(relative.join(entry?.file_name()));
+                }
+            }
+            Ok(())
+        })()
+        .map_err(|error: io::Error| {
+            if relative.as_os_str().is_empty() {
+                error
+            } else {
+                io::Error::new(error.kind(), format!("{} · {error}", relative.display()))
+            }
+        })?;
+    }
+    Ok(())
+}
+
+/// `root.join("")` finirait par « / », qui suit un lien.
+fn under(root: &Path, relative: &Path) -> PathBuf {
+    if relative.as_os_str().is_empty() {
+        root.to_path_buf()
+    } else {
+        root.join(relative)
+    }
+}
+
+/// Avant de copier vers un autre volume : tout doit pouvoir être lu, puis
+/// retiré. Un refus se dit ainsi tout de suite, et la reprise en
+/// administrateur est proposée, au lieu d'arriver après une longue copie.
+fn check_removable(source: &Path, cancel: &AtomicBool) -> io::Result<()> {
+    let access = |path: &Path, access: Access| accessat(CWD, path, access, AtFlags::empty());
+    if let Some(parent) = source.parent() {
+        access(parent, Access::WRITE_OK | Access::EXEC_OK)?;
+    }
+    let volume = fs::symlink_metadata(source)?.dev();
+    walk(source, cancel, &mut |relative, metadata| {
+        // Un disque monté dans le dossier serait vidé avec lui.
+        if metadata.dev() != volume {
+            return Err(io::Error::other(
+                "Another volume is inside the folder / Le dossier contient un autre volume",
+            ));
+        }
+        let path = under(source, relative);
+        if metadata.is_dir() {
+            access(&path, Access::READ_OK | Access::WRITE_OK | Access::EXEC_OK)?;
+        } else if metadata.is_file() {
+            access(&path, Access::READ_OK)?;
+        }
+        Ok(())
+    })
+}
+
+/// Compare la copie d'un dossier à sa source, élément par élément, et
+/// l'écrit sur le disque. Rend ce qui a été comparé (voir
+/// `tree_identities`).
+fn verify_tree(
+    source: &Path,
+    target: &Path,
+    cancel: &AtomicBool,
+) -> io::Result<Vec<(PathBuf, Identity)>> {
+    let mut entries = Vec::new();
+    walk(source, cancel, &mut |relative, metadata| {
+        compare(
+            &under(source, relative),
+            &under(target, relative),
+            metadata,
+            cancel,
+        )?;
+        if !relative.as_os_str().is_empty() {
+            entries.push((relative.to_path_buf(), metadata.into()));
+        }
+        Ok(())
+    })?;
+    entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    // Une fois pour tout le volume : fichier par fichier, un dossier de
+    // milliers de petits fichiers prendrait des minutes.
+    rustix::fs::syncfs(fs::File::open(target)?)?;
+    Ok(entries)
+}
+
+/// Le contenu d'un dossier et l'identité de chaque élément, triés. Sans le
+/// dossier lui-même : le déplacer change sa date.
+fn tree_identities(root: &Path, cancel: &AtomicBool) -> io::Result<Vec<(PathBuf, Identity)>> {
+    let mut entries = Vec::new();
+    walk(root, cancel, &mut |relative, metadata| {
+        if !relative.as_os_str().is_empty() {
+            entries.push((relative.to_path_buf(), metadata.into()));
+        }
+        Ok(())
+    })?;
+    entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    Ok(entries)
+}
+
 fn finish_cross_volume_move(
     source: &Path,
     target: &Path,
     original: &fs::Metadata,
+    entries: &[(PathBuf, Identity)],
     cancel: &AtomicBool,
 ) -> io::Result<()> {
     let parent = target
@@ -998,6 +1117,17 @@ fn finish_cross_volume_move(
             return Err(io::Error::other(
                 "Source was replaced / La source a été remplacée",
             ));
+        }
+        if current.is_dir() {
+            // Le contenu vient d'être comparé : il suffit que rien n'ait
+            // bougé depuis.
+            if tree_identities(&staged_source, cancel)? != entries
+                || !fs::symlink_metadata(target)?.is_dir()
+            {
+                return Err(io::Error::other("Source changed / Source modifiée"));
+            }
+            cancelled(cancel)?;
+            return fs::remove_dir_all(&staged_source);
         }
         verify(&staged_source, target, &current, cancel)?;
         cancelled(cancel)?;
@@ -1037,7 +1167,23 @@ fn xattrs(path: &Path) -> io::Result<Vec<(Vec<u8>, Vec<u8>)>> {
     Ok(values)
 }
 
+/// Compare la copie à sa source, puis l'écrit sur le disque.
 fn verify(
+    source: &Path,
+    target: &Path,
+    original: &fs::Metadata,
+    cancel: &AtomicBool,
+) -> io::Result<()> {
+    compare(source, target, original, cancel)?;
+    if original.is_file() {
+        open_regular(target)?.sync_all()?;
+    }
+    Ok(())
+}
+
+/// Métadonnées, attributs étendus, puis contenu : octets d'un fichier, cible
+/// d'un lien. Un dossier se compare sans ce qu'il contient.
+fn compare(
     source: &Path,
     target: &Path,
     original: &fs::Metadata,
@@ -1066,7 +1212,7 @@ fn verify(
         if fs::read_link(source)? != fs::read_link(target)? {
             return Err(io::Error::other("Link changed / Lien modifié"));
         }
-    } else {
+    } else if original.is_file() {
         let mut source_file = open_regular(source)?;
         let mut target_file = open_regular(target)?;
         if source_file.metadata()?.len() != target_file.metadata()?.len() {
@@ -1085,7 +1231,6 @@ fn verify(
                 break;
             }
         }
-        target_file.sync_all()?;
     }
     if Identity::from(&fs::symlink_metadata(source)?) != Identity::from(original) {
         return Err(io::Error::other("Source changed / Source modifiée"));
@@ -1114,5 +1259,58 @@ fn trash_error(error: trash::Error) -> io::Error {
                 io::Error::other(message)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Un fichier changé ou ajouté après la comparaison : la source revient
+    /// à sa place, entière, et la copie reste.
+    #[test]
+    fn a_folder_changed_after_the_check_is_not_removed() {
+        for (name, content) in [("dedans/a.txt", "modifié"), ("dedans/b.txt", "ajouté")] {
+            let root = tempfile::tempdir().unwrap();
+            let (source, target) = (root.path().join("source"), root.path().join("copie"));
+            fs::create_dir_all(source.join("dedans")).unwrap();
+            fs::write(source.join("dedans/a.txt"), "avant").unwrap();
+            let cancel = AtomicBool::new(false);
+            copy(&source, &target, &cancel, &mut |_| {}).unwrap();
+            let entries = verify_tree(&source, &target, &cancel).unwrap();
+            let original = fs::symlink_metadata(&source).unwrap();
+
+            fs::write(source.join(name), content).unwrap();
+            finish_cross_volume_move(&source, &target, &original, &entries, &cancel).unwrap_err();
+            assert_eq!(fs::read_to_string(source.join(name)).unwrap(), content);
+            assert_eq!(
+                fs::read_to_string(target.join("dedans/a.txt")).unwrap(),
+                "avant"
+            );
+            assert_eq!(fs::read_dir(root.path()).unwrap().count(), 2);
+        }
+    }
+
+    #[test]
+    fn a_copy_that_differs_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let (source, target) = (root.path().join("source"), root.path().join("copie"));
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("a.txt"), "avant").unwrap();
+        let cancel = AtomicBool::new(false);
+        copy(&source, &target, &cancel, &mut |_| {}).unwrap();
+        let date = fs::metadata(source.join("a.txt"))
+            .unwrap()
+            .modified()
+            .unwrap();
+        fs::write(target.join("a.txt"), "aprés").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(target.join("a.txt"))
+            .unwrap()
+            .set_modified(date)
+            .unwrap();
+        let error = verify_tree(&source, &target, &cancel).unwrap_err();
+        assert!(error.to_string().starts_with("a.txt · "), "{error}");
     }
 }

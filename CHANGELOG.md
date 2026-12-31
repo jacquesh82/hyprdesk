@@ -10,6 +10,11 @@ and this project adheres to
 
 ### Fixed
 
+- **KFiles moves a folder to another disk** — it only knew how to move files
+  there, and a folder stopped with an error. The folder is now copied, compared
+  with the original, then removed from the first disk. If something in it cannot
+  be read or removed, KFiles says so before copying and offers to go on as
+  administrator.
 - **Title bars in the Windows 11 and macOS styles on Kinesis** — the desktop
   only knew the Hyprbars plugin, which Kinesis does not load, so windows had no
   title bar and Settings hid the choice. Kinesis now draws them in the chosen
