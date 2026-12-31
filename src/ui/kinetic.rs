@@ -10,7 +10,9 @@ use iced::advanced::{
     widget::{Tree, tree},
 };
 use iced::widget::canvas;
-use iced::{Border, Color, Element, Event, Length, Point, Rectangle, Size, Transformation, Vector};
+use iced::{
+    Border, Color, Element, Event, Length, Point, Rectangle, Size, Transformation, Vector, touch,
+};
 use std::{
     cell::Cell,
     sync::{
@@ -467,6 +469,7 @@ impl Widget<Msg, iced::Theme, iced::Renderer> for Surface<'_> {
                 }
                 let press = match event {
                     Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+                    | Event::Touch(touch::Event::FingerPressed { .. })
                         if cursor.is_over(b) =>
                     {
                         Some(1.0)
@@ -474,6 +477,9 @@ impl Widget<Msg, iced::Theme, iced::Renderer> for Surface<'_> {
                     Event::Mouse(
                         mouse::Event::ButtonReleased(mouse::Button::Left)
                         | mouse::Event::CursorLeft,
+                    )
+                    | Event::Touch(
+                        touch::Event::FingerLifted { .. } | touch::Event::FingerLost { .. },
                     ) => Some(0.0),
                     _ if !cursor.is_over(b) => Some(0.0),
                     _ => None,

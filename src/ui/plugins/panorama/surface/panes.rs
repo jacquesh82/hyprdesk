@@ -289,7 +289,7 @@ impl App {
             },
             Layout::Dashboard => {
                 let mut panes = map(&c.design.active_tiles(s.w, s.h), player);
-                self.panorama_embed_media(&mut panes);
+                self.panorama_embed_media(&mut panes, target);
                 panes
             }
             _ => layout::split_panes(&c.split().unwrap_or_default(), s.w, s.h, c.design.gap)
@@ -313,7 +313,7 @@ impl App {
     /// Profil Raccourcis : un média en cours (vidéo, radio, musique) prend
     /// la place des touches, sous le sélecteur de profils, en 16:9 à la
     /// largeur de la colonne. La page Fenêtres du bloc garde la colonne.
-    fn panorama_embed_media(&self, panes: &mut Vec<Pane>) {
+    fn panorama_embed_media(&self, panes: &mut Vec<Pane>, target: f32) {
         let c = &self.cfg.general.panorama;
         if c.design.shortcut_profile != "system" || self.panorama.shortcuts_page != 0 {
             return;
@@ -334,7 +334,7 @@ impl App {
         };
         // Sous le sélecteur, sans points de pages : la vidéo est centrée
         // dans la hauteur qui reste.
-        let (top, _) = self.panorama_shortcuts_frame(col.h);
+        let (top, _) = self.panorama_shortcuts_frame(col.h, target);
         let bottom = 8.0;
         let room_h = (col.h - top - bottom).max(40.0);
         let w = (col.w - 16.0).max(40.0).min(room_h * 16.0 / 9.0);
@@ -1566,10 +1566,14 @@ impl App {
                     .panes
                     .iter()
                     .any(|p| p.widget == "shortcuts" || p.widget == "aside")
+                && !geo
+                    .panes
+                    .first()
+                    .is_some_and(|p| Self::profiles_in_header(&geo, p))
         }) {
-            Some(_) => stack![
+            Some(s) => stack![
                 inner,
-                container(self.panorama_profile_bar())
+                container(self.panorama_profile_bar(layout::target(s.ppm)))
                     .width(Length::Fill)
                     .height(Length::Fill)
                     .padding(10)
@@ -1598,7 +1602,7 @@ impl App {
                 Some(s) => {
                     let mut layers = vec![inner];
                     layers.extend(self.panorama_dots_overlay(&s));
-                    layers.extend(self.panorama_notifs_hint());
+                    layers.extend(self.panorama_notifs_hint(&s));
                     stack(layers).into()
                 }
                 None => inner,
@@ -1629,14 +1633,20 @@ impl App {
         } else {
             !self.panorama.media.as_ref().is_some_and(|m| m.playing)
         };
+        let side = layout::target(s.ppm);
         // Lecture, pause et fermeture : les glyphes du jeu (HIG ICO-07).
         let btn = |name: &'static str, msg: Msg| {
             self.panorama_feedback(
                 button(
-                    crate::ui::icons::glyph(name, crate::ui::tokens::ts(16.0), fg)
-                        .expect("glyphe du jeu"),
+                    container(
+                        crate::ui::icons::glyph(name, crate::ui::tokens::ts(20.0), fg)
+                            .expect("glyphe du jeu"),
+                    )
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill),
                 )
-                .padding([6, 12])
+                .width(side)
+                .height(side)
                 .on_press(msg)
                 .style(move |_, st| button::Style {
                     background: Some(
@@ -1650,7 +1660,7 @@ impl App {
                         )
                         .into(),
                     ),
-                    border: Border::default().rounded(12),
+                    border: Border::default().rounded(side / 2.0),
                     text_color: fg,
                     ..Default::default()
                 }),
@@ -1659,7 +1669,7 @@ impl App {
         let pill = container(
             row![
                 text(format!("♪ {name}"))
-                    .size(crate::ui::tokens::ts(13.0))
+                    .size(crate::ui::tokens::ts(15.0))
                     .color(fg),
                 btn(
                     if paused {
@@ -1674,11 +1684,14 @@ impl App {
             .spacing(10)
             .align_y(Alignment::Center),
         )
-        .padding([6, 12])
+        .padding(iced::Padding {
+            left: 20.0,
+            ..iced::Padding::new(6.0)
+        })
         .style(move |_| container::Style {
             background: Some(fx::alpha(bg, 0.85).into()),
             border: Border {
-                radius: 18.0.into(),
+                radius: (side / 2.0 + 6.0).into(),
                 width: 1.0,
                 color: fx::alpha(accent, 0.6),
             },
@@ -1701,9 +1714,9 @@ impl App {
         )
     }
 
-    /// Repère translucide au bord droit : les notifications s'ouvrent en
-    /// glissant depuis ce bord (leur nombre, s'il y en a).
-    fn panorama_notifs_hint(&self) -> Option<Element<'_, Msg>> {
+    /// Languette translucide au bord droit : les notifications s'ouvrent en la
+    /// touchant, ou en glissant depuis ce bord (leur nombre, s'il y en a).
+    fn panorama_notifs_hint(&self, s: &Surf) -> Option<Element<'_, Msg>> {
         if self.panorama_asleep() {
             return None;
         }
@@ -1729,8 +1742,8 @@ impl App {
         let tint = fx::alpha(fg, a);
         let mut col = column![
             iced::widget::svg(BELL.clone())
-                .width(18)
-                .height(18)
+                .width(17)
+                .height(17)
                 .style(move |_, _| iced::widget::svg::Style { color: Some(tint) }),
         ]
         .spacing(4)
@@ -1742,9 +1755,13 @@ impl App {
                     .color(tint),
             );
         }
-        // Poignée : une languette collée au bord, le geste part de là.
+        // Collée au bord, elle se touche plus large qu'elle n'est. Elle ouvre
+        // dès l'appui : un glisser qui en part ouvre aussi.
+        let t = layout::target(s.ppm);
+        // Le dessin tient dans la marge des cartes, sans mordre dessus.
         let tab = container(col)
-            .padding([8, 6])
+            .center_x(TAB)
+            .center_y(t * 1.2)
             .style(move |_| container::Style {
                 background: Some(fx::alpha(bg, a * 0.5).into()),
                 border: Border {
@@ -1759,6 +1776,12 @@ impl App {
                 },
                 ..Default::default()
             });
+        let grip = container(self.panorama_feedback(tab))
+            .width(t * 0.6)
+            .height(t * 1.4)
+            .align_x(Alignment::End)
+            .align_y(Alignment::Center);
+        let tab = iced::widget::mouse_area(grip).on_press(wrap(PMsg::Notifs(Some(s.key.clone()))));
         Some(
             container(tab)
                 .width(Length::Fill)
@@ -1782,7 +1805,7 @@ impl App {
             .panorama
             .last_press
             .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(4));
-        let a = if active { 1.0 } else { 0.35 };
+        let a = if active { 1.0 } else { 0.6 };
         let dots = self.panorama_dots(
             n,
             i,
@@ -1828,6 +1851,7 @@ impl App {
         let (bg, fg, accent) = self.panorama_palette();
         let font = self.panorama_font();
         let size = (s.h / 32.0).clamp(12.0, 18.0);
+        let t = layout::target(s.ppm);
         let dim = fx::alpha(fg, 0.65);
         let pill = move |_: &iced::Theme, st: button::Status| button::Style {
             background: Some(
@@ -1841,7 +1865,7 @@ impl App {
                 )
                 .into(),
             ),
-            border: Border::default().rounded(10),
+            border: Border::default().rounded(t / 2.0),
             text_color: fg,
             ..Default::default()
         };
@@ -1861,9 +1885,12 @@ impl App {
                     button(
                         text(crate::i18n::tr("Tout effacer"))
                             .size(crate::ui::tokens::ts(size))
+                            .height(Length::Fill)
+                            .align_y(Alignment::Center)
                             .color(fg),
                     )
-                    .padding([5, 12])
+                    .height(t)
+                    .padding([0, 18])
                     .on_press(wrap(PMsg::NotifsClear))
                     .style(pill),
                 ),
@@ -1871,13 +1898,21 @@ impl App {
         }
         head = head.push(
             self.panorama_feedback(
-                // Fermeture : le glyphe du jeu (HIG ICO-07). Le remplissage garde à la
-                // pastille la hauteur de ses voisines de texte (interligne 1,3).
+                // Fermeture : le glyphe du jeu (HIG ICO-07).
                 button(
-                    crate::ui::icons::glyph("window-close", crate::ui::tokens::ts(size + 2.0), fg)
+                    container(
+                        crate::ui::icons::glyph(
+                            "window-close",
+                            crate::ui::tokens::ts(size + 4.0),
+                            fg,
+                        )
                         .expect("glyphe de fermeture"),
+                    )
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill),
                 )
-                .padding([0.15 * crate::ui::tokens::ts(size) + 4.0, 12.0])
+                .width(t)
+                .height(t)
                 .on_press(wrap(PMsg::Notifs(None)))
                 .style(pill),
             ),
@@ -2034,6 +2069,8 @@ impl App {
             // le Stream Deck, de plusieurs pages, glisse entre elles.
             .filter(|p| {
                 matches!(p.widget.as_str(), "shortcuts" | "modules" | "aside")
+                    // Les genres de l'onglet Webradio aussi.
+                    || (p.widget == "playlist" && self.panorama.music_tab == "radio")
                     || (p.widget == crate::panorama::modules::streamdeck::ID
                         && self.streamdeck_paged())
             })
@@ -2182,7 +2219,7 @@ impl App {
                         && q.rect.y + q.rect.h <= p.rect.y + p.rect.h + 0.5
                 };
                 let media_h = geo.panes.iter().find(inside).map(|q| q.rect.h);
-                self.panorama_shortcuts(iced::Size::new(content.w, content.h), media_h)
+                self.panorama_shortcuts(iced::Size::new(content.w, content.h), geo.target, media_h)
             }
             // Tuile d'une mesure : graphique, jauge ou carte.
             w if crate::panorama::design::metric_of(w).is_some() => {
@@ -2226,8 +2263,8 @@ impl App {
                 p.index.is_none(),
             ),
             "clock" => self.panorama_clock(&z, fg),
-            "playlist" => self.panorama_playlist(iced::Size::new(content.w, content.h)),
-            "hue" => self.panorama_hue(iced::Size::new(content.w, content.h)),
+            "playlist" => self.panorama_playlist(iced::Size::new(content.w, content.h), geo.target),
+            "hue" => self.panorama_hue(iced::Size::new(content.w, content.h), geo.target),
             "modules" => self.panorama_modules(&s.key, iced::Size::new(content.w, content.h)),
             "voice" => self.panorama_voice_module(iced::Size::new(content.w, content.h)),
             "notes" => self.panorama_notes(iced::Size::new(content.w, content.h)),
@@ -2299,12 +2336,13 @@ impl App {
             // Musique ou vidéo d'un onglet, logée sous le sélecteur du profil
             // Raccourcis : les commandes, et comment en voir l'image ici.
             "media" if p.bare && self.cfg.general.panorama.design.shortcut_profile == "system" => {
-                let hint = 34.0;
+                // Colonne basse : la place va aux commandes.
+                let hint = if content.h < 200.0 { 0.0 } else { 34.0 };
                 column![
-                    self.panorama_compact_media(iced::Size::new(
-                        content.w,
-                        (content.h - hint).max(40.0)
-                    )),
+                    self.panorama_compact_media(
+                        iced::Size::new(content.w, (content.h - hint).max(40.0)),
+                        geo.target,
+                    ),
                     container(
                         text(crate::i18n::tr(
                             "Pour voir l'image ici : Picture-in-Picture ou plein écran dans le navigateur.",
@@ -2319,10 +2357,10 @@ impl App {
                 .into()
             }
             "media" if self.cfg.general.panorama.design.media_style == "vinyl" => {
-                self.panorama_vinyl(iced::Size::new(content.w, content.h))
+                self.panorama_vinyl(iced::Size::new(content.w, content.h), geo.target)
             }
             "media" if self.cfg.general.panorama.design.media_style == "compact" => {
-                self.panorama_compact_media(iced::Size::new(content.w, content.h))
+                self.panorama_compact_media(iced::Size::new(content.w, content.h), geo.target)
             }
             id if id.starts_with("widget:") => self
                 .cfg
@@ -2383,6 +2421,13 @@ impl App {
         }
     }
 
+    /// Écran partagé : le bandeau de la première zone porte la barre des
+    /// profils (posée dessus, elle le recouvrait). Une zone étroite y laisse
+    /// le nom du widget.
+    fn profiles_in_header(geo: &Geo, p: &Pane) -> bool {
+        p.index == Some(0) && p.rect.w >= geo.target * 6.0
+    }
+
     /// Bandeau d'une zone : ◀ widget ▶ (écran partagé), commandes de la
     /// vidéo, et sur la dernière zone (ou la page Vidéo) celles du Panorama.
     fn panorama_pane_header(
@@ -2398,14 +2443,21 @@ impl App {
             return self.panorama_aside_header(geo, p, fg, bg);
         }
         let t = geo.target;
-        let small = t * 0.8;
+        let small = t * 0.94;
         let label = crate::i18n::tr(crate::panorama::page_label(&p.widget));
         let mut r = row![].spacing(8).align_y(Alignment::Center);
+        let profiles = Self::profiles_in_header(geo, p);
+        let named = !profiles || p.rect.w >= t * 9.5;
+        if profiles {
+            // Quatre profils, à côté des deux flèches.
+            let side = small.min((p.rect.w - 2.6 * t - 40.0) / 4.0);
+            r = r.push(self.panorama_profile_bar(side));
+        }
         if let Some(i) = p.index {
             r = r
                 .push(self.panorama_text_button("◀", small, fg, wrap(PMsg::Pane(i, -1))))
                 .push(
-                    text(label)
+                    text(if named { label } else { "" })
                         .size(t * 0.36)
                         .color(fg)
                         .font(self.panorama_font())
@@ -2478,8 +2530,8 @@ impl App {
                 .center_x(Length::Fill)
                 .center_y(Length::Fill),
             )
-            .width(t * 0.95)
-            .height(t * 0.7)
+            .width(t)
+            .height(t * 0.94)
             .on_press(wrap(PMsg::Layout(cur.next())))
             .style(move |_, _| button::Style {
                 background: Some(accent.into()),
@@ -2501,7 +2553,7 @@ impl App {
                     .unwrap_or(Layout::ALL.len()),
             )
             .on_select(|i| wrap(PMsg::Layout(Layout::ALL[i])))
-            .height(t * 0.7)
+            .height(t * 0.94)
             .size(t * 0.28)
             .font(self.panorama_font())
             .style(self.panorama_segments())
@@ -2526,8 +2578,8 @@ impl App {
             .center_x(Length::Fill)
             .center_y(Length::Fill),
         )
-        .width(t * 0.8)
-        .height(t * 0.8)
+        .width(t * 0.94)
+        .height(t * 0.94)
         .on_press(wrap(PMsg::Hide(s.key.clone())))
         .style(move |_, st| button::Style {
             background: Some(
@@ -2591,6 +2643,7 @@ impl App {
     pub(super) fn panorama_no_relocate<'a>(
         &self,
         size: f32,
+        reach: f32,
         fg: Color,
         accent: Color,
     ) -> Element<'a, Msg> {
@@ -2615,13 +2668,15 @@ impl App {
             ))
             .size(crate::ui::tokens::ts(size * 0.85))
             .font(self.panorama_font())
+            .height(Length::Fill)
+            .align_y(Alignment::Center)
             .color(fx::alpha(fg, 0.65)),
         )
         .padding(0)
         .on_press(wrap(PMsg::NoRelocate(!off)))
         .style(|_, _| button::Style::default());
         self.panorama_feedback(
-            row![tick, label]
+            row![super::touch::reach(tick, reach), label.height(reach)]
                 .spacing(size * 0.6)
                 .align_y(Alignment::Center),
         )
@@ -3036,6 +3091,8 @@ impl App {
     }
 }
 
+/// Largeur dessinée de la languette des notifications.
+const TAB: f32 = 24.0;
 /// Bords suivis sur les pages du Panorama.
 const EDGES: &[Edge] = &[Edge::Top, Edge::Right];
 

@@ -13,6 +13,10 @@ and this project adheres to
 - **Running the tests on Kinesis no longer erases your screens** — `cargo test`
   started from a Kinesis session wrote to the real `kinesis.db`: screens
   forgotten, keyboard back to `us`, touchscreen no longer tied to its screen.
+- **Panorama answers the finger** — buttons only gave way under the mouse, and
+  the last one touched stayed lit. Dragging a slider sideways no longer turns
+  the page, and holding it no longer opens the module's settings. With a split
+  screen, the profile icons no longer cover the first zone's header.
 - **Title bars in the Windows 11 and macOS styles on Kinesis** — the desktop
   only knew the Hyprbars plugin, which Kinesis does not load, so windows had no
   title bar and Settings hid the choice. Kinesis now draws them in the chosen
@@ -48,6 +52,12 @@ and this project adheres to
 
 ### Added
 
+- **Panorama fits the finger** — on a strip screen, controls are now 9 mm high:
+  profile selector, player buttons, video services, radio stations and genres,
+  free-zone header, notifications, lights. The profile pill and the page dots
+  slide from one choice to the next. The track's progress can be dragged, and
+  the cover stands beside the title where it did not fit above. The bell on the
+  right edge opens the notifications with a tap too.
 - **Panorama moves** — cards come in one after the other when the page changes,
   the notifications drawer and the now-playing pill slide in, values and the
   digital clock roll from one figure to the next, gauges follow with a spring.

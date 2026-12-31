@@ -13,6 +13,19 @@ Les réglages sont dans **Réglages → Panorama** :
 - **Modules** : modules de la bande du profil Raccourcis, réglages de Météo,
   de Hue, de Notes et les touches du StreamDeck.
 
+## Au doigt
+
+Sur la bande, une commande fait **9 mm** (64 px sur une dalle de 7,1 px/mm),
+moins si la zone est trop petite pour l'accueillir.
+
+- **La progression se tire** : le lecteur saute à l'endroit où le doigt se lève.
+- **Un curseur ne tourne pas la page** : le geste latéral commencé dessus le
+  règle, et un appui prolongé n'ouvre pas les réglages du module.
+- **La cloche du bord droit** ouvre les notifications, d'un appui ou en tirant.
+
+Code : `src/ui/plugins/panorama/surface/touch.rs` (prise élargie, points de
+page), `src/panorama/layout.rs` (`target`).
+
 ## Modules
 
 Panorama est un plugin de hyprdesk ; ses **modules** sont ce que la bande du

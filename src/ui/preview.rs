@@ -5576,7 +5576,7 @@ impl Preview {
             Msg::Panorama(m) => {
                 use panorama::PMsg;
                 match m {
-                    m @ (PMsg::Swipe(..) | PMsg::Goto(..) | PMsg::Pressed) => {
+                    m @ (PMsg::Swipe(..) | PMsg::Goto(..) | PMsg::Pressed | PMsg::Seek(_)) => {
                         return self
                             .app
                             .panorama_update(m)
@@ -5619,6 +5619,13 @@ impl Preview {
                         let next = ids[(cur + d).rem_euclid(ids.len() as i32) as usize].0;
                         let l = c.layout;
                         c.set_pane(l, i, next);
+                    }
+                    // Pas de lecteur derrière : la barre reste où on la laisse.
+                    PMsg::SeekEnd => {
+                        let at = self.app.panorama.seek.take();
+                        if let (Some(at), Some(m)) = (at, self.app.panorama.media.as_mut()) {
+                            m.position = Some(at.round() as i64);
+                        }
                     }
                     PMsg::Control("PlayPause") => {
                         if let Some(m) = self.app.panorama.media.as_mut() {
