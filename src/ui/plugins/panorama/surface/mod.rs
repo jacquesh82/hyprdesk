@@ -21,9 +21,11 @@ mod hold;
 mod instruments;
 mod modules;
 pub(in crate::ui) use modules::quicklook::Look;
+mod music;
 mod panes;
 pub(in crate::ui) mod perf;
 mod pip_offer;
+mod power;
 mod side;
 mod swipe;
 mod tap;
@@ -50,6 +52,9 @@ const SURFACE_LAYER: Layer = Layer::Bottom;
 /// Poignée de l'écran escamoté.
 const HANDLE_W: u32 = 180;
 const HANDLE_H: u32 = 26;
+/// Mises à jour d'exemple des rendus de contrôle.
+pub(in crate::ui) use power::demo as demo_updates;
+
 /// Clé de page et d'état de la fenêtre d'aperçu (pas un écran).
 pub const PREVIEW: &str = "\u{0}aperçu";
 /// app_id de la fenêtre d'aperçu (règle de Hyprland : flottante, centrée).
@@ -1439,7 +1444,12 @@ impl App {
             return Task::none();
         }
         self.panorama.signed_at = Some(Instant::now());
-        let mics = Task::done(wrap(PMsg::MicsRefresh));
+        let mut mics = Task::done(wrap(PMsg::MicsRefresh));
+        // Les webradios du profil Musique se montrent sans passer par leur
+        // onglet : leurs logos aussi.
+        if self.panorama_music_idle() && !self.panorama.radio_logos_tried {
+            mics = Task::batch([mics, Task::done(wrap(PMsg::RadioLogos(false)))]);
+        }
         let browser = crate::panorama::video::browser(&self.cfg.general.panorama.browser)
             .map(|(cmd, _)| cmd)
             .unwrap_or_default();

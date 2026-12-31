@@ -45,7 +45,7 @@ struct Preview {
     dialogue: super::filechooser::Dialogue,
 }
 
-const SCENES: [&str; 274] = [
+const SCENES: [&str; 282] = [
     "desktop",
     "typography",
     "icons",
@@ -263,6 +263,14 @@ const SCENES: [&str; 274] = [
     "panorama-indicateurs",
     "panorama-plateformes",
     "panorama-lecture",
+    "panorama-musique",
+    "panorama-musique-lecture",
+    "panorama-raccourcis",
+    "panorama-raccourcis-lecture",
+    "panorama-catalogue",
+    "panorama-a-jour",
+    "panorama-paquets",
+    "panorama-maj",
     "panorama-config-style",
     "panorama-config-composition",
     "panorama-config-shortcuts",
@@ -5123,6 +5131,41 @@ impl Preview {
                 if SCENES[self.scene] == "panorama-lecture" {
                     self.app.panorama.video = Some(panorama::preview_video("Netflix"));
                 }
+            }
+            // Les autres volets du sélecteur : Musique (rien, puis un lecteur
+            // du bureau), Raccourcis (touches, média logé, catalogue des
+            // modules), Système (à jour, paquets en attente, mise à jour).
+            let volet = match SCENES[self.scene] {
+                "panorama-musique" | "panorama-musique-lecture" => Some("audio"),
+                "panorama-raccourcis" | "panorama-raccourcis-lecture" | "panorama-catalogue" => {
+                    Some("system")
+                }
+                "panorama-a-jour" | "panorama-paquets" | "panorama-maj" => Some("power"),
+                _ => None,
+            };
+            self.app.panorama.modules_edit = SCENES[self.scene] == "panorama-catalogue";
+            if let Some(profile) = volet {
+                let scene = SCENES[self.scene];
+                let c = &mut Arc::make_mut(&mut self.app.cfg).general.panorama;
+                c.layout = Layout::Dashboard;
+                c.design.shortcut_profile = profile.into();
+                c.radios = crate::panorama::radio::default_radios();
+                if scene == "panorama-raccourcis-lecture" {
+                    c.design.tiles = ["clock", "calendar"]
+                        .iter()
+                        .zip([0.0, 0.5])
+                        .map(|(w, x)| crate::panorama::design::Tile::new(w, x, 0.0, 0.5, 1.0))
+                        .collect();
+                }
+                self.app.volume = Some((0.42, false));
+                let p = &mut self.app.panorama;
+                p.music_tab = "playlist";
+                p.radio = None;
+                p.radio_results = None;
+                if !scene.ends_with("-lecture") {
+                    p.media = None;
+                }
+                p.updates = (profile == "power").then(|| panorama::demo_updates(scene));
             }
             // Webradio : profil Musique, onglet Webradio, une radio qui se
             // connecte et une recherche par genre (Panorama et Réglages).

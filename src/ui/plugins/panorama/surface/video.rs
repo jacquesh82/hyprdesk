@@ -15,7 +15,7 @@ pub(super) const CODE_SHOWN: Duration = Duration::from_secs(180);
 
 /// Colonnes et rangées de `n` tuiles dans `w` × `h` : des tuiles proches du
 /// carré, le moins de cases vides possible.
-fn tiling(n: usize, w: f32, h: f32, gap: f32) -> (usize, usize) {
+pub(super) fn tiling(n: usize, w: f32, h: f32, gap: f32) -> (usize, usize) {
     let n = n.max(1);
     (1..=n)
         .map(|cols| {
@@ -33,8 +33,10 @@ impl App {
     /// Le volume se règle sur un écran Panorama : il se relit comme pour la
     /// barre.
     pub(in crate::ui) fn panorama_volume_shown(&self) -> bool {
-        self.cfg.general.panorama.design.shortcut_profile == "video"
-            && !self.panorama_asleep()
+        matches!(
+            self.cfg.general.panorama.design.shortcut_profile.as_str(),
+            "video" | "audio"
+        ) && !self.panorama_asleep()
             && self.panorama_surfs().iter().any(|s| {
                 !self.panorama.hidden.contains(&s.key)
                     && self
@@ -64,7 +66,12 @@ impl App {
                 Task::batch([unmute, Task::done(Msg::VolumeSet(v))])
             }
             PMsg::SourceAdd => {
-                self.panorama.sources_kind = "video";
+                self.panorama.sources_kind =
+                    if self.cfg.general.panorama.design.shortcut_profile == "audio" {
+                        "music"
+                    } else {
+                        "video"
+                    };
                 Task::done(Msg::Control(crate::control::Command::Settings(
                     "panorama".into(),
                 )))
@@ -74,7 +81,7 @@ impl App {
     }
 
     /// Icône d'une source, ou son initiale en attendant qu'elle en ait une.
-    fn panorama_source_face<'a>(&self, src: &Source, side: f32) -> Element<'a, Msg> {
+    pub(super) fn panorama_source_face<'a>(&self, src: &Source, side: f32) -> Element<'a, Msg> {
         let (_, fg, accent) = self.panorama_palette();
         (!src.icon.is_empty())
             .then(|| self.icon_named(&src.icon, side, fg))
@@ -97,10 +104,11 @@ impl App {
             })
     }
 
-    /// Commandes du profil Vidéo dans `room` : reculer, lire, avancer ; le
-    /// volume en curseur ; suivant et côte à côte ; les vidéos du navigateur
-    /// ramenées ici. Rien si la place manque (la grille de touches la remplace).
-    pub(super) fn panorama_video_keys<'a>(
+    /// Commandes des profils Vidéo et Musique dans `room` : reculer (ou
+    /// précédent), lire, avancer (ou suivant) ; le volume en curseur ; suivant
+    /// ou micro, et côte à côte ; en Vidéo, celles du navigateur ramenées ici.
+    /// Rien si la place manque (la grille de touches la remplace).
+    pub(super) fn panorama_player_keys<'a>(
         &'a self,
         room: Size,
         gap: f32,
@@ -109,8 +117,12 @@ impl App {
         let u = (room.height / 520.0).clamp(0.6, 1.4);
         let mut volume_h = (88.0 * u).max(target);
         let mut pair_h = (120.0 * u).max(target);
+        let audio = self.cfg.general.panorama.design.shortcut_profile == "audio";
         let switch_h = target;
-        let mut transport_h = room.height - volume_h - pair_h - switch_h - 3.0 * gap;
+        let mut transport_h = room.height - volume_h - pair_h - 2.0 * gap;
+        if !audio {
+            transport_h -= switch_h + gap;
+        }
         // Bloc tout en hauteur (portrait) : la place se partage, au lieu
         // d'étirer la seule première rangée.
         let spare = transport_h - 0.6 * room.width;
@@ -161,14 +173,27 @@ impl App {
                 wrap(PMsg::Shortcut(i)),
             ))
         };
+        let (back, on, first) = if audio {
+            (
+                "hyprdesk media previous",
+                "hyprdesk media next",
+                "hyprdesk osd mic toggle",
+            )
+        } else {
+            (
+                "hyprdesk media seek -10",
+                "hyprdesk media seek +10",
+                "hyprdesk media next",
+            )
+        };
         let transport = row![]
-            .push(key("hyprdesk media seek -10", 52.0, 2, false))
+            .push(key(back, 52.0, 2, false))
             .push(key("hyprdesk media play-pause", 72.0, 3, true))
-            .push(key("hyprdesk media seek +10", 52.0, 2, false))
+            .push(key(on, 52.0, 2, false))
             .spacing(gap)
             .height(transport_h);
         let pair = row![]
-            .push(key("hyprdesk media next", 40.0, 1, false))
+            .push(key(first, 40.0, 1, false))
             .push(key("hyprdesk panorama split", 40.0, 1, false))
             .spacing(gap)
             .height(pair_h);
@@ -195,6 +220,12 @@ impl App {
             .spacing(gap)
             .height(volume_h);
 
+        let keys = column![transport, volume, pair]
+            .spacing(gap)
+            .height(Length::Fill);
+        if audio {
+            return Some(keys.into());
+        }
         let relocate = crate::panorama::capture::relocate(&self.cfg);
         let line = row![
             button(
@@ -221,12 +252,7 @@ impl App {
         ]
         .align_y(Alignment::Center)
         .height(switch_h);
-        Some(
-            column![transport, volume, pair, line]
-                .spacing(gap)
-                .height(Length::Fill)
-                .into(),
-        )
+        Some(keys.push(line).into())
     }
 
     /// Volume : la barre entière se tire, son niveau écrit dessus.
@@ -380,7 +406,12 @@ impl App {
         tiles.push(tile(
             crate::ui::icons::glyph("list-add", icon * 0.5, fx::alpha(fg, 0.82))
                 .unwrap_or_else(|| Space::new().into()),
-            crate::i18n::tr("Ajouter une plateforme").to_string(),
+            crate::i18n::tr(if d.shortcut_profile == "audio" {
+                "Ajouter un service"
+            } else {
+                "Ajouter une plateforme"
+            })
+            .to_string(),
             true,
             wrap(PMsg::SourceAdd),
         ));
@@ -532,46 +563,17 @@ impl App {
             .filter(|(_, s)| s.name != name)
             .collect();
         let pad = 12.0;
-        let cols = if narrow { 1 } else { 2 };
         // Les points de pages passent sous cette colonne pendant la lecture.
         let bottom = touch::PAGER.max(pad);
-        let w = size.width - 2.0 * pad;
-        let left = size.height - pad - bottom - head_h - 2.0 * key_h - 3.0 * gap;
-        let rows = others.len().div_ceil(cols).max(1);
-        let tw = (w - gap * (cols - 1) as f32) / cols as f32;
-        let th = ((left - gap * (rows - 1) as f32) / rows as f32).clamp(target, 180.0 * u);
-        let icon = (th * 0.55).min(76.0 * u);
-        let mut grid = column![].spacing(gap);
-        for pair in others.chunks(cols) {
-            let mut line = row![].spacing(gap);
-            for (i, src) in pair {
-                let src = src.clone();
-                line = line.push(self.panorama_wide_key(
-                    |ink| {
-                        row![
-                            self.panorama_source_face(&src, icon),
-                            text(src.name.clone())
-                                .size(px(22.0))
-                                .font(font)
-                                .color(ink)
-                                .width(Length::Fill),
-                        ]
-                        .spacing(16.0 * u)
-                        .padding([0.0, 16.0 * u])
-                        .align_y(Alignment::Center)
-                        .into()
-                    },
-                    (tw.into(), th.into()),
-                    false,
-                    wrap(PMsg::VideoOpen(*i)),
-                ));
-            }
-            grid = grid.push(line);
-        }
+        let left = Size::new(
+            size.width - 2.0 * pad,
+            size.height - pad - bottom - head_h - 2.0 * key_h - 3.0 * gap,
+        );
+        let grid = self.panorama_source_grid(others, left, target, u, None);
         column![
             head,
             actions,
-            scrollable(grid).height(Length::Fill),
+            grid,
             self.panorama_wide_key(
                 label("smartphone", "Envoyer depuis le téléphone"),
                 (Length::Fill, key_h.into()),
@@ -587,6 +589,57 @@ impl App {
             bottom,
         })
         .into()
+    }
+
+    /// Sources en touches larges dans `area` : deux par rangée, une seule en
+    /// colonne étroite, `playing` à l'accent ; la grille défile si elles sont
+    /// trop nombreuses.
+    pub(super) fn panorama_source_grid<'a>(
+        &'a self,
+        sources: Vec<(usize, Source)>,
+        area: Size,
+        target: f32,
+        u: f32,
+        playing: Option<&str>,
+    ) -> Element<'a, Msg> {
+        let d = &self.cfg.general.panorama.design;
+        let gap = d.gap;
+        let font = self.panorama_font();
+        let px = (22.0 * u * d.text_scale).clamp(12.0, 34.0);
+        let cols = if area.width < 316.0 { 1 } else { 2 };
+        let rows = sources.len().div_ceil(cols).max(1);
+        let tw = (area.width - gap * (cols - 1) as f32) / cols as f32;
+        let th = ((area.height - gap * (rows - 1) as f32) / rows as f32).clamp(target, 180.0 * u);
+        let icon = (th * 0.55).min(76.0 * u);
+        let mut grid = column![].spacing(gap);
+        for pair in sources.chunks(cols) {
+            let mut line = row![].spacing(gap);
+            for (i, src) in pair {
+                let src = src.clone();
+                let on = playing == Some(src.name.as_str());
+                line = line.push(self.panorama_wide_key(
+                    |ink| {
+                        row![
+                            self.panorama_source_face(&src, icon),
+                            text(src.name.clone())
+                                .size(px)
+                                .font(font)
+                                .color(ink)
+                                .width(Length::Fill),
+                        ]
+                        .spacing(16.0 * u)
+                        .padding([0.0, 16.0 * u])
+                        .align_y(Alignment::Center)
+                        .into()
+                    },
+                    (tw.into(), th.into()),
+                    on,
+                    wrap(PMsg::VideoOpen(*i)),
+                ));
+            }
+            grid = grid.push(line);
+        }
+        scrollable(grid).height(Length::Fill).into()
     }
 
     /// Envoyer une vidéo ici : le code du téléphone, montré seulement après un
@@ -790,15 +843,15 @@ mod tests {
         let app = app();
         // Bandeau 2560×720, puis portrait ; trop bas, la grille de touches.
         assert!(
-            app.panorama_video_keys(Size::new(627.0, 510.0), 12.0, 67.0)
+            app.panorama_player_keys(Size::new(627.0, 510.0), 12.0, 67.0)
                 .is_some()
         );
         assert!(
-            app.panorama_video_keys(Size::new(620.0, 1300.0), 12.0, 67.0)
+            app.panorama_player_keys(Size::new(620.0, 1300.0), 12.0, 67.0)
                 .is_some()
         );
         assert!(
-            app.panorama_video_keys(Size::new(320.0, 220.0), 12.0, 56.0)
+            app.panorama_player_keys(Size::new(320.0, 220.0), 12.0, 56.0)
                 .is_none()
         );
         // Chaque touche affichée retrouve sa commande.

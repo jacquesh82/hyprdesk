@@ -10,6 +10,13 @@ and this project adheres to
 
 ### Fixed
 
+- **The Panorama's System page tells the truth from the start** — its curves
+  began at zero, and the programs using the most memory showed names such as
+  `session-30` or `python3`. The desktop now counts as one line, and services
+  have a readable name. The load no longer overflows its column.
+- **Installing with Kinesis ends without a false alarm** — the installer checked
+  the desktop before it had finished restarting and said it was not working. It
+  now waits for it, and no longer prints a `START_CMD: unbound variable` error.
 - **KFiles moves a folder to another disk** — it only knew how to move files
   there, and a folder stopped with an error. The folder is now copied, compared
   with the original, then removed from the first disk. If something in it cannot
@@ -287,6 +294,13 @@ and this project adheres to
 
 ### Changed
 
+- **The Panorama's Music, Shortcuts and System profiles use the whole strip** —
+  Music has the big playback keys and the volume bar of the Video profile, its
+  services as large tiles, and a full view of what is playing, with a progress
+  bar to drag. In Shortcuts, keys fill their block, modules share the width, and
+  playing media no longer replaces the keys. System has six large keys, a card
+  that says where updates stand, and the packages in columns; when everything is
+  up to date, it lists the latest updates (pacman).
 - **The Panorama's Video and System pages use the whole strip** — while nothing
   plays, platforms are large tiles in the middle. Playback keys are bigger, the
   volume is a bar to drag, and the right column shows what is playing. The code

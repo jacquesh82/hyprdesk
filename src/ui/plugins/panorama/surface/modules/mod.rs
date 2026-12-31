@@ -20,6 +20,17 @@ use iced::{Alignment, Border, Element, Length, Size, Task};
 
 use super::{App, Msg, PMsg, fx, wrap};
 
+/// Élargit les tuiles en proportion quand elles laissent un vide dans `room` ;
+/// plus larges que la bande, elles gardent leur taille et la bande défile.
+fn spread(widths: &mut [f32], room: f32) {
+    let total: f32 = widths.iter().sum();
+    if total > 0.0 && total < room {
+        for w in widths {
+            *w *= room / total;
+        }
+    }
+}
+
 impl App {
     /// Messages des modules, répartis entre eux.
     pub(super) fn panorama_modules_update(&mut self, m: PMsg) -> Task<Msg> {
@@ -133,75 +144,81 @@ impl App {
                 })
                 .into()
         };
-        let square =
-            |label: String, icon: &str, on: bool, side: f32, msg: Msg| -> Element<'a, Msg> {
-                // Glyphe intégré, teinté (pas d'icône du thème : elle peut manquer).
-                let g = side * 0.3;
-                let glyph: Element<'a, Msg> = match crate::ui::icons::get(icon) {
-                    Some(h) => iced::widget::svg(h)
-                        .width(g)
-                        .height(g)
-                        .style(move |_, _| iced::widget::svg::Style { color: Some(fg) })
-                        .into(),
-                    None => text(if icon == "list-add" { "+" } else { "•" })
-                        .size(g * 1.2)
-                        .color(fg)
-                        .into(),
-                };
-                self.panorama_feedback(
-                    button(
-                        container(
-                            column![
-                                glyph,
-                                text(label)
-                                    .size(13.0 * d.text_scale)
-                                    .color(fg)
-                                    .wrapping(text::Wrapping::None)
-                            ]
-                            .spacing(8)
-                            .align_x(Alignment::Center),
-                        )
-                        .center_x(Length::Fill)
-                        .center_y(Length::Fill),
-                    )
-                    .width(side)
-                    .height(side)
-                    .padding(6)
-                    .on_press(msg)
-                    .style(move |_, st| button::Style {
-                        background: Some(
-                            fx::alpha(
-                                accent,
-                                if matches!(st, button::Status::Pressed) {
-                                    0.55
-                                } else if on {
-                                    0.35
-                                } else {
-                                    0.1
-                                },
-                            )
-                            .into(),
-                        ),
-                        border: Border {
-                            radius: 14.0.into(),
-                            width: if on { 2.0 } else { 1.0 },
-                            color: fx::alpha(
-                                if on { accent } else { fg },
-                                if on { 0.9 } else { 0.2 },
-                            ),
-                        },
-                        text_color: fg,
-                        ..Default::default()
-                    }),
-                )
+        let square = |label: String,
+                      icon: &str,
+                      on: bool,
+                      (w, h): (f32, f32),
+                      msg: Msg|
+         -> Element<'a, Msg> {
+            // Glyphe intégré, teinté (pas d'icône du thème : elle peut manquer).
+            let g = (w.min(h) * 0.34).min(84.0);
+            let glyph: Element<'a, Msg> = match crate::ui::icons::get(icon) {
+                Some(h) => iced::widget::svg(h)
+                    .width(g)
+                    .height(g)
+                    .style(move |_, _| iced::widget::svg::Style { color: Some(fg) })
+                    .into(),
+                None => text(if icon == "list-add" { "+" } else { "•" })
+                    .size(g * 1.2)
+                    .color(fg)
+                    .into(),
             };
+            self.panorama_feedback(
+                button(
+                    container(
+                        column![
+                            glyph,
+                            text(label)
+                                .size((w * 0.085).clamp(13.0, 22.0) * d.text_scale)
+                                .color(fg)
+                                .wrapping(text::Wrapping::None)
+                        ]
+                        .spacing(8)
+                        .align_x(Alignment::Center),
+                    )
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill),
+                )
+                .width(w)
+                .height(h)
+                .padding(6)
+                .on_press(msg)
+                .style(move |_, st| button::Style {
+                    background: Some(
+                        fx::alpha(
+                            accent,
+                            if matches!(st, button::Status::Pressed) {
+                                0.55
+                            } else if on {
+                                0.35
+                            } else {
+                                0.1
+                            },
+                        )
+                        .into(),
+                    ),
+                    border: Border {
+                        radius: 14.0.into(),
+                        width: if on { 2.0 } else { 1.0 },
+                        color: fx::alpha(if on { accent } else { fg }, if on { 0.9 } else { 0.2 }),
+                    },
+                    text_color: fg,
+                    ..Default::default()
+                }),
+            )
+        };
         let mut strip = row![].spacing(gap).align_y(Alignment::Center);
         if self.panorama.modules_edit {
-            // Catalogue : grille de petites tuiles sur trois lignes ; un appui
-            // ajoute ou retire, « Terminé » referme. L'appui long sur un
-            // module ouvre ses réglages.
+            // Catalogue : des tuiles sur toute la zone ; un appui ajoute ou
+            // retire, « Terminé » referme. L'appui long sur un module ouvre ses
+            // réglages.
             let current = d.modules();
-            let side = ((h - 2.0 * gap) / 3.0).clamp(60.0, 150.0);
+            let n = crate::panorama::modules::CATALOGUE.len() + 1;
+            let (cols, rows) = super::video::tiling(n, size.width, size.height, gap);
+            let side = (
+                (size.width - gap * (cols - 1) as f32) / cols as f32,
+                (size.height - gap * (rows - 1) as f32) / rows as f32,
+            );
             let mut items: Vec<Element<'a, Msg>> = crate::panorama::modules::CATALOGUE
                 .iter()
                 .map(|(id, label, icon)| {
@@ -229,10 +246,9 @@ impl App {
                 side,
                 wrap(PMsg::ModulesEdit(false)),
             ));
-            let cols = items.len().div_ceil(3);
             let mut grid = column![].spacing(gap);
             let mut it = items.into_iter();
-            for _ in 0..3 {
+            for _ in 0..rows {
                 let mut line = row![].spacing(gap);
                 for e in it.by_ref().take(cols) {
                     line = line.push(e);
@@ -245,8 +261,10 @@ impl App {
                 .center_y(Length::Fill)
                 .into();
         } else {
-            let plus = (h * 0.42).min(150.0);
-            for m in d.modules() {
+            let plus = (h * 0.42).min(120.0);
+            let modules = d.modules();
+            let mut widths: Vec<f32> = Vec::with_capacity(modules.len());
+            for m in &modules {
                 // Largeur selon le module : Hue et Système plus larges. Au
                 // plus la bande moins la tuile « + » : en portrait, un carré
                 // serait plus large que l'écran (le pavé du Stream Deck passe
@@ -259,6 +277,10 @@ impl App {
                     _ => h,
                 }
                 .min((size.width - gap - plus).max(120.0));
+                widths.push(w);
+            }
+            spread(&mut widths, size.width - plus - gap * modules.len() as f32);
+            for (m, w) in modules.into_iter().zip(widths) {
                 let body = self.panorama_module_body(screen, &m, Size::new(w, h));
                 // L'appui long sur la tuile ouvre les réglages du module.
                 let tile: Element<'a, Msg> = super::hold::hold(
@@ -272,7 +294,7 @@ impl App {
                 crate::i18n::tr("Modules").to_string(),
                 "list-add",
                 false,
-                plus,
+                (plus, h),
                 wrap(PMsg::ModulesEdit(true)),
             ));
         }
@@ -289,5 +311,22 @@ impl App {
                 )),
         )
         .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tuiles_etalees() {
+        let mut w = [600.0, 300.0];
+        spread(&mut w, 1800.0);
+        assert_eq!(w, [1200.0, 600.0]);
+        // Plus large que la bande : elle défile, rien ne change.
+        let mut w = [900.0, 1000.0];
+        spread(&mut w, 1800.0);
+        assert_eq!(w, [900.0, 1000.0]);
+        spread(&mut [], 100.0);
     }
 }

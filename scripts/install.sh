@@ -1385,7 +1385,19 @@ if ((KINESIS)); then
     if hyprdesk_session_kinesis; then
         # Le superviseur reste, le bureau repart avec les programmes neufs ;
         # Kinesis, lui, garde les fenêtres jusqu'à la prochaine connexion.
-        hd_run "$(t "redémarrage du bureau" "restarting the desktop")" "$BIN" restart \
+        # `restart` rend la main avant que le bureau réponde : l'attendre, sinon
+        # le bilan le dit en panne.
+        # shellcheck disable=SC2329,SC2317
+        relancer_kinesis() {
+            "$BIN" restart || return 1
+            sleep 1
+            for _ in $(seq 1 20); do
+                "$BIN" status >/dev/null 2>&1 && return 0
+                sleep 0.5
+            done
+            return 1
+        }
+        hd_run "$(t "redémarrage du bureau" "restarting the desktop")" relancer_kinesis \
             || hd_warn "$(t "le bureau reprendra la nouvelle version à la prochaine connexion" "the desktop takes the new version at next login")"
     fi
 elif [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
@@ -1483,7 +1495,7 @@ fi
 
 # L'unit des versions d'avant s'en va en dernier, la ligne en place : une
 # installation interrompue laisse toujours de quoi démarrer.
-if ((!UNIT)) && [[ -f "$HYPR_CONF" ]] && grep -v '^[[:space:]]*--' "$HYPR_CONF" | grep -F -- "$START_CMD" >/dev/null; then
+if ((!KINESIS && !UNIT)) && [[ -f "$HYPR_CONF" ]] && grep -v '^[[:space:]]*--' "$HYPR_CONF" | grep -F -- "$START_CMD" >/dev/null; then
     if ((SYSTEMD_USER)); then
         systemctl --user disable hyprdesk.service >/dev/null 2>&1 || true
     fi

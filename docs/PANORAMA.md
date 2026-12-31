@@ -45,8 +45,10 @@ ajoute ou retire un module) :
 | Coup d'œil | `quicklook` | Aperçu des fichiers choisis dans KFiles ou sur le bureau |
 | StreamDeck | `streamdeck` | Pavé de touches carrées : un appui lance la commande de la touche |
 
-Un média en cours (vidéo, radio, musique) se loge sous le sélecteur de
-profils, à la place des touches. Le pont Hue s'appaire dans Réglages →
+Les modules se partagent la largeur de la bande ; trop nombreux, elle défile.
+Un média en cours se loge sous le sélecteur de profils, au-dessus des touches :
+vidéo et radio en 16:9, musique d'un lecteur du bureau sur une ligne (sauf si le
+module Musique est déjà dans la bande). Le pont Hue s'appaire dans Réglages →
 Plugins → Modules (bouton du pont, puis « Appairer ») ; sa clé reste dans
 `$XDG_STATE_HOME/hyprdesk/hue.json` (0600). Options des modules :
 `plugin_options.panorama`, clés `hue.hidden` (pièces masquées),
@@ -206,6 +208,29 @@ rend aussi.
   qu'après un appui et s'efface au bout de trois minutes : qui le scanne pilote
   le lecteur. Pendant une lecture, la colonne montre ce qui joue, **Mode
   Cinéma**, **Fermer** et les autres plateformes.
+
+## Profil Musique
+
+- **À gauche**, précédent, lecture et suivant ; le volume, sur une barre à
+  tirer ; micro et côte à côte.
+- **Au milieu**, les services en grandes tuiles tant que rien ne joue. Un
+  lecteur du bureau (MPRIS) y montre sa pochette, le titre et l'avancée, qui se
+  tire au doigt ; une webradio, son niveau sonore.
+- **À droite**, les webradios : genres, favoris, résultats. Pendant une lecture,
+  deux onglets : les services (Playlist) et les webradios.
+
+## Profil Système
+
+- **À gauche**, verrouiller, éteindre les écrans, mettre en veille, mettre à
+  jour, redémarrer, éteindre. Redémarrer et éteindre demandent un second appui.
+- **Au milieu**, l'état des mises à jour, le nombre de paquets, l'avancée, et de
+  quoi chercher ou lancer la mise à jour.
+- **À droite**, les paquets en attente par source, celui qui s'installe en
+  évidence. Quand le système est à jour, les derniers paquets mis à jour par
+  pacman, par jour.
+
+Code : `src/ui/plugins/panorama/surface/` (`music.rs`, `power.rs`,
+`dashboard.rs` pour les touches), `src/updates.rs`.
 
 ## Styles des widgets
 
