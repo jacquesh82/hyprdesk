@@ -13,8 +13,8 @@ and this project adheres to
 - **Title bars in the Windows 11 and macOS styles on Kinesis** — the desktop
   only knew the Hyprbars plugin, which Kinesis does not load, so windows had no
   title bar and Settings hid the choice. Kinesis now draws them in the chosen
-  style: signs on the right for Windows 11, lights on the left for macOS. It
-  needs a Kinesis with title bar button styles, which also resizes windows by
+  style: signs on the right for Windows 11, lights on the left for macOS. The
+  Kinesis installed with this desktop draws them, and also resizes windows by
   their edges.
 - **Touch reaches the Panorama under Kinesis** — the screen chosen for the
   touchscreen was dropped on the way to Kinesis, which would have used the first
@@ -23,6 +23,9 @@ and this project adheres to
   layout changed on every screen. It now changes on the screen of that bar, and
   is kept. Settings → Layouts has a list per screen, to change it or to go back
   to the default one.
+- **The Panorama video fills its zone on any screen** — under Kinesis, a pinned
+  window counted from the first screen, so the video stood beside its zone, or
+  out of sight. Kinesis now places it on the screen it is asked for.
 - **The Panorama is below the windows** — it was above them, so a window that
   reached its screen vanished behind it. Nothing can be behind it now. A video
   or a guest window that no zone shows (another page, a panel open over it)
