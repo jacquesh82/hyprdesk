@@ -34,6 +34,8 @@ pub struct Monitor {
     pub y: f32,
     /// Échelle de Hyprland : pixels physiques = taille logique × échelle.
     pub scale: f32,
+    /// Ses workspaces, quand chaque écran compte les siens (Kinesis).
+    pub universe: Option<crate::univers::Space>,
 }
 
 /// Position globale du curseur, demandée à Hyprland au moment du clic (pas de
@@ -54,6 +56,35 @@ pub struct Workspace {
     pub fullscreen: bool,
     /// Son rangement (`tiledLayout`) : `dwindle`, `master`…
     pub layout: String,
+    /// Son numéro sur son écran, à partir de 1, quand chaque écran compte les
+    /// siens (`localId`, Kinesis).
+    pub local: Option<u32>,
+}
+
+impl Workspace {
+    /// Le numéro qu'on montre, et que disent les raccourcis.
+    pub fn number(&self) -> i64 {
+        self.local.map_or(self.id, i64::from)
+    }
+
+    /// Le nom qu'on lui a donné, s'il en a un.
+    pub fn own_name(&self) -> Option<&str> {
+        (self.name != self.id.to_string()).then_some(self.name.as_str())
+    }
+
+    /// Ce qu'on montre de lui : son nom, sinon son numéro.
+    pub fn label(&self) -> String {
+        self.own_name()
+            .map_or_else(|| self.number().to_string(), str::to_string)
+    }
+
+    /// Numéro et nom : « 2 · code ».
+    pub fn title(&self) -> String {
+        match self.own_name() {
+            Some(name) => format!("{} · {name}", self.number()),
+            None => self.number().to_string(),
+        }
+    }
 }
 
 pub fn parse_workspaces(v: &Value) -> Vec<Workspace> {
@@ -69,6 +100,7 @@ pub fn parse_workspaces(v: &Value) -> Vec<Workspace> {
                         windows: w["windows"].as_u64().unwrap_or(0) as u32,
                         fullscreen: w["hasfullscreen"].as_bool().unwrap_or(false),
                         layout: w["tiledLayout"].as_str().unwrap_or("").to_string(),
+                        local: w["localId"].as_u64().and_then(|n| u32::try_from(n).ok()),
                     })
                 })
                 .filter(|w| !w.name.starts_with("special:"))
@@ -640,6 +672,14 @@ pub fn parse_monitors(v: &Value) -> Vec<Monitor> {
                 },
                 focused: m["focused"].as_bool().unwrap_or(false),
                 reserved: (r(0), r(1), r(2), r(3)),
+                universe: m["universe"].is_object().then(|| crate::univers::Space {
+                    shape: m["universe"]["shape"]
+                        .as_str()
+                        .and_then(crate::univers::Shape::parse),
+                    count: m["universe"]["workspaces"]
+                        .as_u64()
+                        .and_then(|n| u32::try_from(n).ok()),
+                }),
                 x: m["x"].as_f64().unwrap_or(0.0) as f32,
                 y: m["y"].as_f64().unwrap_or(0.0) as f32,
                 scale: scale as f32,

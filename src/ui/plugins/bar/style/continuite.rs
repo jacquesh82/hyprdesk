@@ -140,7 +140,7 @@ pub(super) fn workspaces<'a>(
                 dim
             };
             let h = (bar.height as f32 * 0.6).round();
-            let mut content = row![app.label(w.name.clone(), size * 0.92, txt)]
+            let mut content = row![app.label(w.label.clone(), size * 0.92, txt)]
                 .spacing(4)
                 .align_y(Alignment::Center);
             if w.urgent
@@ -155,8 +155,8 @@ pub(super) fn workspaces<'a>(
                         .center_y(Length::Fill),
                 )
                 .height(h)
-                .padding([0, if w.name.chars().count() > 1 { 8 } else { 0 }])
-                .width(if w.name.chars().count() > 1 {
+                .padding([0, if w.label.chars().count() > 1 { 8 } else { 0 }])
+                .width(if w.label.chars().count() > 1 {
                     Length::Shrink
                 } else {
                     Length::Fixed(h + 4.0)

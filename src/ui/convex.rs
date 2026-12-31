@@ -435,7 +435,7 @@ impl App {
         .spacing(12);
         for w in self.workspaces.iter().filter(|w| w.monitor == monitor) {
             col = col.push(
-                button(text(w.name.clone()).font(self.font).color(fg))
+                button(text(w.label()).font(self.font).color(fg))
                     .width(Length::Fill)
                     .on_press(Msg::BarWorkspace(monitor.into(), w.name.clone()))
                     .style(iced::widget::button::text),

@@ -138,6 +138,13 @@ impl Compositeur {
         self == Compositeur::Kinesis
     }
 
+    /// Chaque écran y compte ses workspaces et choisit comment ils se tiennent
+    /// (`universe` d'une règle de workspace). Hyprland n'a qu'une suite de
+    /// workspaces pour tous les écrans.
+    pub fn univers(self) -> bool {
+        self == Compositeur::Kinesis
+    }
+
     /// Il a un veilleur qui le relance (`start-hyprland`).
     pub fn veilleur(self) -> bool {
         self == Compositeur::Hyprland

@@ -189,6 +189,10 @@ pub enum Msg {
     BarScroll(String, i32),
     /// Barre : rangement des fenêtres (`dwindle`, `master`…).
     SetLayout(String),
+    /// Workspaces d'un écran : combien, dans quel univers (le reste demeure).
+    SetSpace(crate::univers::Space),
+    /// Tous les workspaces de cet écran à la fois (Kinesis).
+    Atlas,
     BarAnchor(Id, String, iced::Rectangle),
     ConvexFrameReady(Id),
     /// Coins actifs (MLG-364).
@@ -1715,6 +1719,10 @@ impl App {
             || old.catalog.is_empty()
         {
             tasks.push(self.install_rules());
+            // Le nombre de workspaces de chaque écran en vient aussi.
+            if crate::univers::on(&self.cfg) || crate::univers::on(&old) {
+                tasks.push(self.sync_tiling());
+            }
         }
         if old.bar != self.cfg.bar
             || o.primary != n.primary
@@ -1977,9 +1985,21 @@ impl App {
         } else {
             (Vec::new(), None)
         };
+        // Chaque écran compte ses workspaces : ses règles viennent avec les
+        // rangements, et celles des applications nomment leur écran.
+        let moved = crate::univers::on(&self.cfg).then(|| {
+            let mut rules = rules.clone();
+            for r in &mut rules {
+                r.workspace = self.workspace_target(&r.workspace);
+            }
+            rules
+        });
         Task::perform(
             async move {
                 match tokio::task::spawn_blocking(move || {
+                    if let Some(rules) = moved.filter(|_| crate::univers::served()) {
+                        return hypr::install_rules(None, &[], &rules, None, &[]);
+                    }
                     hypr::install_rules(n, &placement, &rules, primary.as_deref(), &added)
                 })
                 .await
@@ -2484,6 +2504,7 @@ impl App {
                 base: String::new(),
                 focused: true,
                 reserved: (0.0, 0.0, 0.0, 0.0),
+                universe: None,
                 x: 0.0,
                 y: 0.0,
                 scale: 1.0,
@@ -2583,6 +2604,129 @@ impl App {
         } else {
             &[]
         }
+    }
+
+    /// Les workspaces de cet écran, s'il compte les siens.
+    pub(super) fn space_on(&self, name: &str) -> Option<crate::univers::Space> {
+        self.monitors.iter().find(|m| m.name == name)?.universe
+    }
+
+    /// Ce que l'on montre d'un workspace : son nom, sinon son numéro sur son
+    /// écran.
+    pub(super) fn ws_label(&self, name: &str) -> String {
+        let w = self.workspaces.iter().find(|w| w.name == name);
+        w.map_or_else(|| name.to_string(), hypr::Workspace::label)
+    }
+
+    /// Le workspace d'une affectation, écran compris (`DP-4~2`).
+    pub(super) fn workspace_target(&self, ws: &str) -> String {
+        crate::univers::migrate(ws, &self.cfg.general, self.primary_monitor().as_deref())
+    }
+
+    /// Change les workspaces d'un écran : la barre répond aussitôt, le
+    /// compositeur a le dernier mot.
+    pub(super) fn set_space(&mut self, screen: String, s: crate::univers::Space) -> Task<Msg> {
+        // Dit dans hyprdesk.lua, il l'emporte sur les réglages.
+        let locked = self.cfg.keys_user.contains("screen_workspaces");
+        if let Some(now) = self
+            .monitors
+            .iter_mut()
+            .find(|m| m.name == screen)
+            .and_then(|m| m.universe.as_mut())
+            .filter(|_| !locked)
+        {
+            now.shape = s.shape.or(now.shape);
+            now.count = s.count.or(now.count);
+        }
+        Task::done(plugins::layouts::wrap(plugins::layouts::Msg::Space(
+            screen, s,
+        )))
+    }
+
+    /// `hyprdesk layout|universe|workspaces …` : pour l'écran actif. L'écran
+    /// ne montre pas toujours ce qui change : on le dit.
+    fn space_command(&mut self, command: &control::Command) -> Task<Msg> {
+        use crate::univers::{MAX, Shape, Space as Own, cycle};
+        let Some(screen) = self.target_monitor() else {
+            return Task::none();
+        };
+        let step = |v: &str| match v {
+            "next" => Some(false),
+            "prev" => Some(true),
+            _ => None,
+        };
+        let (msg, said) = match command {
+            control::Command::Layout(v) => {
+                let known = self.bar_layouts();
+                let here = self
+                    .layout_on(&screen)
+                    .and_then(|l| known.iter().copied().find(|k| *k == l));
+                let name = match step(v) {
+                    Some(back) => match cycle(known, here, back) {
+                        Some(n) => n.to_string(),
+                        None => return Task::none(),
+                    },
+                    None => v.clone(),
+                };
+                let plan = plugins::bar::surface::PLANS.iter().find(|p| p.name == name);
+                let said =
+                    plan.map_or_else(|| name.clone(), |p| crate::i18n::tr(p.label).to_string());
+                (Msg::SetLayout(name), said)
+            }
+            _ => {
+                let Some(now) = self.space_on(&screen) else {
+                    return Task::none();
+                };
+                if self.cfg.keys_user.contains("screen_workspaces") {
+                    return Task::none();
+                }
+                match command {
+                    control::Command::Universe(v) => {
+                        let shape = match step(v) {
+                            Some(back) => cycle(&Shape::ALL, now.shape, back),
+                            None => Shape::parse(v),
+                        };
+                        let Some(shape) = shape else {
+                            return Task::none();
+                        };
+                        let s = Own {
+                            shape: Some(shape),
+                            count: None,
+                        };
+                        (Msg::SetSpace(s), crate::i18n::tr(shape.label()).to_string())
+                    }
+                    control::Command::Workspaces(v) => {
+                        let Ok(n) = v.parse::<i32>() else {
+                            return Task::none();
+                        };
+                        let from = if v.starts_with(['+', '-']) {
+                            now.count.unwrap_or(1) as i32
+                        } else {
+                            0
+                        };
+                        let n = from.saturating_add(n).clamp(1, MAX as i32) as u32;
+                        let s = Own {
+                            shape: None,
+                            count: Some(n),
+                        };
+                        (Msg::SetSpace(s), crate::tr!("{n} workspaces", n = n))
+                    }
+                    _ => return Task::none(),
+                }
+            }
+        };
+        let say = if self.preview {
+            Task::none()
+        } else {
+            Task::perform(
+                async move {
+                    let say = move || hypr::notify(1, 1200, &said);
+                    let _ = tokio::task::spawn_blocking(say).await;
+                },
+                |_| Msg::Noop,
+            )
+        };
+        Task::batch([Task::done(Msg::On(screen, Box::new(msg))), say])
     }
 
     /// Rangement de l'espace affiché par cet écran.
@@ -3779,6 +3923,9 @@ impl App {
                     .collect()
             };
             tasks.push(self.install_rules_with(added));
+            if crate::univers::on(&self.cfg) {
+                tasks.push(self.sync_tiling());
+            }
         }
         // Chaque écran prend le mode du workspace qu'il affiche.
         tasks.push(self.sync_modes());
@@ -5181,6 +5328,9 @@ impl App {
                     }
                 }
                 control::Command::Expose(all) => self.expose_toggle(all),
+                c @ (control::Command::Layout(_)
+                | control::Command::Universe(_)
+                | control::Command::Workspaces(_)) => self.space_command(&c),
                 control::Command::Switch(back) => self.switch_windows(back),
                 control::Command::Snap(key) => self.snap_window(key),
                 // Boîte « Forcer à quitter » (HIG ENT-10) : ouvre, ou referme.
@@ -5417,8 +5567,8 @@ impl App {
                 let own = &self.cfg.general.tiling.workspaces;
                 for w in &mut self.workspaces {
                     if screen.as_ref().is_none_or(|s| *s == w.monitor)
-                        && !own.contains_key(&w.name)
-                        && !own.contains_key(&w.id.to_string())
+                        && (w.local.is_some()
+                            || !own.contains_key(&w.name) && !own.contains_key(&w.id.to_string()))
                     {
                         w.layout.clone_from(&name);
                     }
@@ -5445,6 +5595,17 @@ impl App {
                     )))
                 }
             }
+            Msg::SetSpace(space) => match self.target_monitor() {
+                Some(screen) => self.set_space(screen, space),
+                None => Task::none(),
+            },
+            Msg::Atlas => Task::perform(
+                async {
+                    let open = || hyprpanel_core::ipc::dispatch("kinesis.dsp.atlas()");
+                    let _ = tokio::task::spawn_blocking(open).await;
+                },
+                |_| Msg::Noop,
+            ),
             Msg::VolumeMute => self.volume_action(vec![
                 "set-mute".into(),
                 "@DEFAULT_AUDIO_SINK@".into(),
@@ -8392,6 +8553,7 @@ mod regression_tests {
             base: String::new(),
             focused,
             reserved: (0.0, 0.0, 0.0, 0.0),
+            universe: None,
             x: 0.0,
             y: 0.0,
             scale: 1.0,
@@ -8410,6 +8572,7 @@ mod regression_tests {
             windows: 1,
             fullscreen: true,
             layout: String::new(),
+            local: None,
         }];
         assert!(!app.screen_visible("DP-1"), "plein écran par-dessus");
         app.workspaces[0].fullscreen = false;
@@ -10290,6 +10453,7 @@ mod regression_tests {
             windows: 0,
             fullscreen: false,
             layout: String::new(),
+            local: None,
         };
         app.workspaces = vec![
             ws(2, "2", "DP-1"),

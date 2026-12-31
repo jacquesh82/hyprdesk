@@ -356,6 +356,7 @@ mod tests {
             focused: true,
             scale: 1.0,
             reserved: (0.0, 0.0, 0.0, 0.0),
+            universe: None,
             x: 0.0,
             y: 0.0,
         }];

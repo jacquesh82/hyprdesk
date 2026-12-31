@@ -149,7 +149,7 @@ pub(super) fn workspaces<'a>(
                     border: Border::default().rounded(1.5),
                     ..Default::default()
                 });
-            let mut head = row![app.label(name.clone(), size * 0.92, ink)]
+            let mut head = row![app.label(w.label.clone(), size * 0.92, ink)]
                 .spacing(4)
                 .align_y(Alignment::Center);
             if w.urgent
@@ -161,8 +161,8 @@ pub(super) fn workspaces<'a>(
             motion::lift(
                 button(container(content).center(Length::Shrink))
                     .height(h)
-                    .padding([0, if name.chars().count() > 1 { 8 } else { 0 }])
-                    .width(if name.chars().count() > 1 {
+                    .padding([0, if w.label.chars().count() > 1 { 8 } else { 0 }])
+                    .width(if w.label.chars().count() > 1 {
                         Length::Shrink
                     } else {
                         Length::Fixed(h)

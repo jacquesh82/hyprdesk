@@ -942,6 +942,18 @@ et workspaces**. Pour changer un raccourci de hyprdesk ou un essentiel
 réglable, cliquez sur **Capturer** puis appuyez sur la nouvelle
 combinaison ; **Par défaut** rend sa valeur d'origine.
 
+<a id="raccourcis-de-lécran"></a>Sur Kinesis, `SUPER` agit sur les fenêtres et
+`SUPER + ALT` sur l'écran où vous êtes :
+
+| Raccourci | Action |
+|---|---|
+| `ALT + 1` … `ALT + 0` | Workspace 1 à 10 de cet écran |
+| `SUPER + ALT + flèche` | Workspace voisin dans cette direction |
+| `SUPER + ALT + MAJ + flèche` | Le même, en emportant la fenêtre |
+| `SUPER + ALT + Espace` (avec `MAJ` : précédente) | Disposition suivante |
+| `SUPER + ALT + U` (avec `MAJ` : précédent) | Univers suivant |
+| `SUPER + ALT + A` | Voir tous les workspaces de l'écran |
+
 Au démarrage, hyprdesk range les lignes `hl.bind` de `hyprland.lua` dans
 `binds.lua`, à côté, que `hyprland.lua` charge par `require("binds")`. Les
 commentaires qui les annoncent et les locales dont elles se servent, comme
@@ -983,8 +995,14 @@ application : `hyprdesk binds generate --write`.
 - **Écrans et saisie.** Disposez les écrans, réglez clavier et pavé
   tactile. Un changement de disposition des écrans revient seul au bout de
   12 secondes si vous ne le gardez pas.
-- **Layouts et zones.** Choisissez un layout par workspace (Dwindle, Master,
-  Scrolling ou Monocle). **Réglages → Écrans → Zones** découpe un écran en
+- **Les écrans et leurs workspaces** (sur Kinesis). Chaque écran a une
+  disposition, de 1 à 10 workspaces comptés à partir de 1, et un univers :
+  **Aligné** (côte à côte), **Grille**, **Plan infini** (sans bords) ou **Globe**
+  (on en fait le tour). Tout se règle dans le menu **bureau** de la barre, dans
+  **Réglages → Layouts**, ou par `hyprdesk layout next`, `hyprdesk universe globe`
+  et `hyprdesk workspaces 6`. Voir [les raccourcis](#raccourcis-de-lécran).
+- **Layouts et zones.** Choisissez un layout par workspace, ou par écran sur
+  Kinesis (Dwindle, Master, Scrolling ou Monocle). **Réglages → Écrans → Zones** découpe un écran en
   1×2, 1×3, 2×2 ou 3×3. Chaque fenêtre reste dans sa zone, et maximiser ne
   couvre que cette zone. `SUPER + CTRL + SHIFT + flèche` envoie une fenêtre
   dans la zone voisine.

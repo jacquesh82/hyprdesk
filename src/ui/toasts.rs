@@ -3402,6 +3402,7 @@ mod tests {
             base: String::new(),
             focused: true,
             reserved: (0.0, 44.0, 0.0, 0.0),
+            universe: None,
         }];
         app.bar_surfaces.insert(
             Id::unique(),
@@ -3443,6 +3444,7 @@ mod tests {
             base: String::new(),
             focused: true,
             reserved: (0.0, 44.0, 0.0, 0.0),
+            universe: None,
         }];
         app.bar_surfaces.insert(
             bar,
@@ -3714,6 +3716,7 @@ mod tests {
             base: String::new(),
             focused: true,
             reserved: (0.0, 44.0, 0.0, 0.0),
+            universe: None,
         }];
         app.bar_surfaces.insert(
             bar,
@@ -3815,6 +3818,7 @@ mod tests {
                 base: String::new(),
                 focused: true,
                 reserved: (0.0, 44.0, 0.0, 0.0),
+                universe: None,
             }];
             app.bar_surfaces.insert(
                 bar,

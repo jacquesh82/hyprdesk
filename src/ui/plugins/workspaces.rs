@@ -94,6 +94,19 @@ pub enum Msg {
     Selector(crate::config::WsSelector),
 }
 
+/// Workspace d'une affectation : « 3 », ou « DP-4~3 » montré « DP-4 · 3 ».
+#[derive(Debug, Clone, PartialEq)]
+struct WsTarget(String);
+
+impl std::fmt::Display for WsTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match crate::univers::split(&self.0) {
+            Some((screen, n)) => write!(f, "{screen} · {n}"),
+            None => f.write_str(&self.0),
+        }
+    }
+}
+
 /// Choix d'écran d'un workspace.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScreenChoice {
@@ -365,12 +378,33 @@ impl App {
 
         // Workspaces proposés aux affectations.
         let upto = g.workspaces.unwrap_or(10).max(1);
-        let mut targets: Vec<String> = (1..=upto).map(|i| i.to_string()).collect();
+        // Chaque écran compte les siens : l'affectation nomme l'écran.
+        let univers = crate::univers::on(&self.cfg);
+        let place = |ws: &str| {
+            WsTarget(if univers {
+                self.workspace_target(ws)
+            } else {
+                ws.into()
+            })
+        };
+        let mut targets: Vec<WsTarget> = Vec::new();
+        if univers {
+            let all = crate::univers::resolve(g, self.primary_monitor().as_deref());
+            for m in &self.monitors {
+                let s = all.get(&m.name).or(all.get(crate::univers::ANY));
+                let n = s.copied().unwrap_or_default().count();
+                targets.extend((1..=n).map(|n| WsTarget(crate::univers::target(&m.name, n))));
+            }
+        } else {
+            targets.extend((1..=upto).map(|i| WsTarget(i.to_string())));
+        }
         for a in &self.cfg.assigns {
-            if !targets.contains(&a.workspace) {
-                targets.push(a.workspace.clone());
+            let t = place(&a.workspace);
+            if !targets.contains(&t) {
+                targets.push(t);
             }
         }
+        let target_w = if univers { 150 } else { 70 };
         let app_name = |app: &AppMatch| match app {
             AppMatch::App(id) => self
                 .apps
@@ -411,11 +445,11 @@ impl App {
                     name.width(Length::Fill),
                     small("workspace".into()),
                     self.choosable(
-                        pick_list(targets.clone(), Some(a.workspace.clone()), move |w| {
-                            wrap(Msg::AssignWorkspace(i, w))
+                        pick_list(targets.clone(), Some(place(&a.workspace)), move |w| {
+                            wrap(Msg::AssignWorkspace(i, w.0))
                         })
                         .font(self.font)
-                        .width(70)
+                        .width(target_w)
                     ),
                     self.focusable(
                         self.toggle(a.silent)
@@ -549,6 +583,9 @@ impl App {
             })
             .into()
         };
+        if self.on_subtab(INFO.id, "ecrans") && crate::univers::on(&self.cfg) {
+            return column![warn, self.screen_spaces()].spacing(14).into();
+        }
         if self.on_subtab(INFO.id, "ecrans") {
             return column![
                 warn,
@@ -588,11 +625,11 @@ impl App {
                         self.choosable(
                             pick_list(
                                 targets.clone(),
-                                Some(p.workspaces.assign_target.clone()),
-                                |w| { wrap(Msg::AssignTarget(w)) }
+                                Some(place(&p.workspaces.assign_target)),
+                                |w| { wrap(Msg::AssignTarget(w.0)) }
                             )
                             .font(self.font)
-                            .width(70)
+                            .width(target_w)
                         ),
                     ]
                     .spacing(10)

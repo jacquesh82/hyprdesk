@@ -2518,6 +2518,7 @@ mod tests {
             focused: true,
             scale: 1.0,
             reserved: (0.0, 0.0, 0.0, 0.0),
+            universe: None,
             x: 0.0,
             y: 0.0,
         }
@@ -2951,6 +2952,7 @@ mod tests {
                 windows: 1,
                 fullscreen: false,
                 layout: String::new(),
+                local: None,
             })
             .collect();
         let mut m = IconMenu::new(
@@ -3113,6 +3115,7 @@ mod tests {
                 windows: 1,
                 fullscreen: false,
                 layout: String::new(),
+                local: None,
             })
             .collect();
         let menu = |card: usize| {

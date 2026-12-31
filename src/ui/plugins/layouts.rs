@@ -54,6 +54,8 @@ pub enum Msg {
     Default(Option<String>),
     /// Layout d'un workspace (`None` : le layout par défaut).
     Workspace(String, Option<String>),
+    /// Workspaces d'un écran : ce qui est dit change, le reste demeure.
+    Space(String, crate::univers::Space),
     Current(BTreeMap<String, String>),
     Binds(Vec<tiling::Bind>),
     /// Copie une ligne Lua (presse-papiers).
@@ -109,6 +111,16 @@ impl std::fmt::Display for LayoutChoice {
     }
 }
 
+/// Choix d'un univers dans une liste.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ShapeChoice(crate::univers::Shape);
+
+impl std::fmt::Display for ShapeChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(crate::i18n::tr(self.0.label()))
+    }
+}
+
 impl App {
     fn tiling_settings(&self) -> Tiling {
         self.settings
@@ -125,10 +137,23 @@ impl App {
 
     /// Pose les layouts dans Hyprland (hors du fil de l'interface).
     pub(in crate::ui) fn sync_tiling(&self) -> Task<UiMsg> {
-        let t = effective(&self.cfg);
+        let mut t = effective(&self.cfg);
+        t.screens = if crate::univers::on(&self.cfg) {
+            crate::univers::resolve(&self.cfg.general, self.primary_monitor().as_deref())
+        } else {
+            BTreeMap::new()
+        };
         Task::perform(
             async move {
-                let r = tokio::task::spawn_blocking(move || tiling::apply(&t)).await;
+                let set = move || {
+                    if !t.screens.is_empty() && crate::univers::served() {
+                        t.one_per_screen();
+                    } else {
+                        t.screens.clear();
+                    }
+                    tiling::apply(&t)
+                };
+                let r = tokio::task::spawn_blocking(set).await;
                 if let Ok(Err(e)) = r {
                     tracing::warn!("{}", crate::tr!("layouts : {e}", e = e));
                 }
@@ -281,6 +306,8 @@ impl App {
             .into()
         };
         let rows: Vec<Element<'_, UiMsg>> = names.chunks(per_row).map(line).collect();
+        // Chaque écran compte ses workspaces : un rangement par écran.
+        let univers = crate::univers::on(&self.cfg);
         let screen_rows: Vec<Element<'_, UiMsg>> = screens.chunks(per_row).map(line).collect();
         column![
             self.section("Layout par défaut"),
@@ -299,12 +326,13 @@ impl App {
                 "layout_workspaces",
                 column(screen_rows).spacing(8)
             ),
-            self.section("Par workspace"),
-            self.field(
+            univers.then(|| self.screen_spaces()),
+            (!univers).then(|| self.section("Par workspace")),
+            (!univers).then(|| self.field(
                 "Layout de chaque workspace",
                 "layout_workspaces",
                 column(rows).spacing(8)
-            ),
+            )),
             small(
                 crate::i18n::tr(
                     "S'applique tout de suite, y compris aux workspaces déjà ouverts. Les réglages \
@@ -313,6 +341,77 @@ impl App {
                 )
                 .into()
             ),
+        ]
+        .spacing(14)
+        .into()
+    }
+
+    /// Les workspaces de chaque écran : combien, et dans quel univers. Le même
+    /// choix que dans le menu de la barre ; aussi sur la page Workspaces.
+    pub(in crate::ui) fn screen_spaces(&self) -> Element<'_, UiMsg> {
+        use crate::univers::{ANY, MAX, Shape, Space};
+        let all = crate::univers::resolve(&self.cfg.general, self.primary_monitor().as_deref());
+        let mut screens: Vec<String> = self.monitors.iter().map(|m| m.name.clone()).collect();
+        screens.sort();
+        let label_w = 110.0 * crate::ui::tokens::text_growth();
+        let shapes: Vec<ShapeChoice> = Shape::ALL.into_iter().map(ShapeChoice).collect();
+        let counts: Vec<u32> = (1..=MAX).collect();
+        let rows = screens.into_iter().map(|screen| {
+            let now = all
+                .get(&screen)
+                .or(all.get(ANY))
+                .copied()
+                .unwrap_or_default();
+            let (a, b) = (screen.clone(), screen.clone());
+            row![
+                text(screen)
+                    .font(self.font)
+                    .size(crate::ui::tokens::ts(13.0))
+                    .width(label_w),
+                self.choosable(
+                    pick_list(
+                        shapes.clone(),
+                        Some(ShapeChoice(now.shape())),
+                        move |c: ShapeChoice| {
+                            let shape = Some(c.0);
+                            wrap(Msg::Space(a.clone(), Space { shape, count: None }))
+                        }
+                    )
+                    .font(self.font)
+                    .width(180)
+                ),
+                self.choosable(
+                    pick_list(counts.clone(), Some(now.count()), move |n| {
+                        let count = Some(n);
+                        wrap(Msg::Space(b.clone(), Space { shape: None, count }))
+                    })
+                    .font(self.font)
+                    .width(80)
+                ),
+                text(crate::i18n::tr("workspaces"))
+                    .font(self.font)
+                    .size(crate::ui::tokens::ts(13.0)),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .into()
+        });
+        column![
+            self.section("Univers"),
+            self.field(
+                "Workspaces de chaque écran",
+                "screen_workspaces",
+                column(rows).spacing(8)
+            ),
+            text(crate::i18n::tr(
+                "Chaque écran compte ses workspaces à partir de 1. Aligné : côte à côte. Grille : \
+                 en lignes et en colonnes. Plan infini : la vue glisse où l'on veut. Globe : on en \
+                 fait le tour, et de loin on le voit rond. S'il y en a moins, les fenêtres de ceux \
+                 qui partent rejoignent le dernier."
+            ))
+            .font(self.font)
+            .size(crate::ui::tokens::ts(12.0))
+            .color(self.ink().dim),
         ]
         .spacing(14)
         .into()
@@ -580,6 +679,14 @@ impl App {
                     None => {
                         t.workspaces.remove(&ws);
                     }
+                });
+                self.commit()
+            }
+            Msg::Space(screen, space) => {
+                self.edit_tiling(|t| {
+                    let own = t.screens.entry(screen).or_default();
+                    own.shape = space.shape.or(own.shape);
+                    own.count = space.count.or(own.count);
                 });
                 self.commit()
             }
