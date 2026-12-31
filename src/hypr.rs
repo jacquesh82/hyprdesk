@@ -722,6 +722,8 @@ pub fn is_relevant(line: &str) -> bool {
             | "moveworkspacev2"
             | "renameworkspace"
             | "configreloaded"
+            // Écran éteint ou rallumé : Kinesis le dit, Hyprland se tait.
+            | "dpms"
     )
 }
 
@@ -3722,6 +3724,7 @@ mod tests {
     fn evenements_pertinents() {
         assert!(is_relevant("workspacev2>>3,3"));
         assert!(is_relevant("focusedmon>>DP-1,6"));
+        assert!(is_relevant("dpms>>DP-1,0"));
         assert!(is_relevant("activespecial>>,HDMI-A-2"));
         assert!(!is_relevant("activewindow>>kitty,~"));
         assert!(!is_relevant("openwindow>>abc,1,kitty,t"));

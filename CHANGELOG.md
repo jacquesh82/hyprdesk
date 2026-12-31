@@ -17,6 +17,9 @@ and this project adheres to
   scrollback gives the memory back to the system. A program that animates
   colours no longer makes it grow without end. The other windows of the desktop
   that draw with Vulkan also skip OpenGL (MLG-848).
+- **The Panorama's curves cost less** — they were redrawn 30 times a second for
+  figures that change once a second, even with the session locked. They now
+  glide at 10 images a second, and stop when nobody can see the screen.
 - **The Panorama's System page tells the truth from the start** — its curves
   began at zero, and the programs using the most memory showed names such as
   `session-30` or `python3`. The desktop now counts as one line, and services
