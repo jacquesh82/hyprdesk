@@ -182,24 +182,33 @@ pub fn écran_de(monitors: &serde_json::Value) -> Option<Écran> {
 }
 
 /// Les règles Hyprland des deux voiles : flottants, sans focus, sans
-/// bordure, ombre, arrondi ni animation ; le voile assombri sans flou.
+/// bordure, ombre, arrondi ni animation ; le voile assombri sans flou. Devant
+/// une fenêtre épinglée qui demande le dialogue, le voile l'est aussi.
 fn poser_règles() {
+    let lua = règles_lua(crate::portal_fenetre::demandeur_épinglé());
+    match hyprpanel_core::ipc::eval(&lua) {
+        // Un champ inconnu fait refuser la règle entière, avec une réponse
+        // et non une erreur.
+        Ok(r) if r.trim() != "ok" => tracing::warn!("règles du voile refusées : {}", r.trim()),
+        Ok(_) => {}
+        Err(e) => tracing::debug!("règles du voile non posées : {e}"),
+    }
+}
+
+fn règles_lua(épinglé: bool) -> String {
     let règle = |nom: &str, classe: &str, flou: bool| {
         let classe = classe.replace('.', "\\\\.");
         let var = format!("__hyprdesk_{}", nom.replace('-', "_"));
         format!(
             "if {var} then pcall(function() {var}:set_enabled(false) end) end\n\
              {var} = hl.window_rule({{ name = \"{nom}\", match = {{ class = \"^({classe})$\" }}, \
-             float = true, no_focus = true, no_initial_focus = true, no_border = true, \
+             float = true, pin = {épinglé}, no_focus = true, no_initial_focus = true, border_size = 0, \
              no_shadow = true, no_anim = true, no_dim = true, rounding = 0{} }})\n",
             if flou { "" } else { ", no_blur = true" }
         )
     };
-    let lua = règle("hyprdesk-voile", CLASSE_FLOU, true)
-        + &règle("hyprdesk-voile-sombre", CLASSE_SOMBRE, false);
-    if let Err(e) = hyprpanel_core::ipc::eval(&lua) {
-        tracing::debug!("règles du voile non posées : {e}");
-    }
+    règle("hyprdesk-voile", CLASSE_FLOU, true)
+        + &règle("hyprdesk-voile-sombre", CLASSE_SOMBRE, false)
 }
 
 #[derive(Default)]
@@ -405,6 +414,17 @@ mod tests {
         assert_eq!(Fond::parse("none"), Some(Fond::Aucun));
         assert_eq!(Fond::parse("flou"), None);
         assert!(Fond::ALL.iter().all(|f| Fond::parse(f.value()) == Some(*f)));
+    }
+
+    #[test]
+    fn regles_du_voile() {
+        let lua = règles_lua(true);
+        assert_eq!(lua.matches("pin = true").count(), 2);
+        assert!(règles_lua(false).contains("pin = false"));
+        // `no_border` n'est pas un champ d'une règle de fenêtre : Hyprland et
+        // Kinesis refusaient la règle entière.
+        assert!(!lua.contains("no_border"), "{lua}");
+        assert_eq!(lua.matches("border_size = 0").count(), 2);
     }
 
     #[test]

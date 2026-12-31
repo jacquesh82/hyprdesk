@@ -6,6 +6,7 @@
 //! n'embarque ni le démon, ni Lua, ni l'index de fichiers.
 
 pub mod a11y;
+pub mod accord;
 pub mod adopt;
 pub mod ai_services;
 pub mod apps;
@@ -30,6 +31,7 @@ pub mod config;
 pub mod control;
 pub mod cups;
 pub mod custom_keys;
+pub mod declarations;
 pub mod defaults;
 pub mod design_options;
 pub mod desktop_context;
@@ -75,6 +77,7 @@ pub mod in_order;
 pub mod inputs;
 pub mod install_plan;
 pub mod keymap;
+pub mod kinesis_db;
 pub mod launch;
 pub mod layout;
 pub mod lid;
@@ -221,12 +224,12 @@ Commandes :
                     occupation d'un dossier : par catégorie de fichiers et par sous-dossier, gardée en cache (--refresh : recalculer)
   browse [chemin]   ouvre le gestionnaire de fichiers choisi
   reveal <chemin>   Afficher dans le dossier : le gestionnaire de fichiers choisi ouvre le dossier, le fichier sélectionné
-  files             ouvre les fichiers : HyprFiles (hyprdesk-scout), sinon le gestionnaire choisi
+  files             ouvre les fichiers : KFiles (kinesis-scout), sinon le gestionnaire choisi
                     dans Réglages → Applications (raccourci keys.files, SUPER + E)
   term              ouvre un terminal : celui choisi dans Réglages → Applications
-                    (HyprTerm, kitty… ; raccourci keys.terminal, SUPER + Return)
+                    (KTerm, kitty… ; raccourci keys.terminal, SUPER + Return)
   perfmon [--tab <onglet>]
-                    ouvre HyprPerf, le moniteur système : performances, processus, groupes
+                    ouvre KPerf, le moniteur système : performances, processus, groupes
                     (raccourci keys.perfmon, SUPER + ALT + Delete)
   backup [status]   sauvegarde des données (restic) : état, destination, mot de passe au trousseau, prochaine copie
   backup init [--password-stdin] | run | schedule | snapshots
@@ -367,6 +370,8 @@ Commandes :
   app-theme [status | apply]
                     thème de hyprdesk appliqué aux applications (kitty, GTK, Qt)
   color-test        mire plein écran des couleurs sur tous les écrans (ouvre ou ferme)
+  screen-match [<référence> <écran>]
+                    accorde deux écrans voisins (position, couleurs) d'après une photo (ouvre ou ferme)
   screens-off       éteint tous les écrans sans mettre la machine en veille ;
                     un changement de volume les rallume (idle_wake_volume)
   colors [list | set <écran> <réglage> <valeur> | reset <écran> | calibration <écran> <fichier>|none | diag | free [--disable]]

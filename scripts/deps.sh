@@ -3,7 +3,7 @@
 # (SC2034 : variables lues par les scripts qui sourcent celui-ci, install.sh
 #  notamment, à travers ui.sh et hyprdesk_deps ; SC1111 : “ ” typographiques
 #  des traductions anglaises, pas des guillemets bash.)
-# Prérequis de construction de hyprdesk : installe ce qui manque au lieu de
+# Prérequis de construction de Kinesis : installe ce qui manque au lieu de
 # s'arrêter sur une erreur de compilation.
 #
 #   scripts/deps.sh              vérifie et installe ce qui manque
@@ -26,6 +26,17 @@
 # Habillage (couleurs, icônes, étapes, attente) et hyprdesk_t.
 # shellcheck source=ui.sh disable=SC1091
 source "$(dirname "${BASH_SOURCE[0]}")/ui.sh"
+
+# Le nom du produit, le même sur les deux compositeurs (MLG-822). Commandes,
+# paquets et sessions gardent le leur : hyprdesk sur Hyprland, kinesis_desktop
+# avec Kinesis.
+# shellcheck disable=SC2034 # lu par install.sh, update.sh, uninstall.sh et wizard.sh
+PRODUIT=Kinesis
+# Avec son mode, comme Réglages → À propos : les deux peuvent être installés.
+hyprdesk_produit() {
+    if [[ "$(hyprdesk_compositeur)" == kinesis ]]; then hyprdesk_t "$PRODUIT (mode natif)" "$PRODUIT (native mode)"
+    else hyprdesk_t "$PRODUIT (mode Hyprland)" "$PRODUIT (Hyprland mode)"; fi
+}
 
 # Version minimale de Rust : celle de Cargo.toml.
 hyprdesk_rust_min() {
@@ -98,7 +109,9 @@ hyprdesk_root() {
 # (`hyprdesk-helper verbs`) : son chemin, paquet d'abord ; rien sinon.
 hyprdesk_root_helper() {
     local h verbs
-    for h in /usr/bin/hyprdesk-helper /usr/local/bin/hyprdesk-helper; do
+    local -a ou=(/usr/bin /usr/local/bin)
+    [[ "$(hyprdesk_compositeur)" == kinesis ]] && ou=(/usr/lib/kinesis_desktop)
+    for h in "${ou[@]/%//hyprdesk-helper}"; do
         if hyprdesk_root_owned "$h" && verbs="$("$h" verbs 2>/dev/null)" && grep -qx "$1" <<<"$verbs"; then
             echo "$h"
             return 0
@@ -171,7 +184,9 @@ hyprdesk_root_owned() {
 # Rien : code 1 (compilation : hyprdesk_root_install_build d'abord).
 hyprdesk_root_bin() {
     local f
-    for f in /usr/bin/hyprdesk /usr/local/bin/hyprdesk; do
+    local -a ou=(/usr/bin /usr/local/bin)
+    [[ "$(hyprdesk_compositeur)" == kinesis ]] && ou=(/usr/lib/kinesis_desktop)
+    for f in "${ou[@]/%//hyprdesk}"; do
         hyprdesk_root_owned "$f" && { echo "$f"; return 0; }
     done
     return 1
@@ -227,15 +242,27 @@ hyprdesk_apps_rows() {
 # shellcheck disable=SC2034 # lue aussi par les scripts qui sourcent celui-ci
 mapfile -t HYPRDESK_APPS < <(hyprdesk_apps_rows | cut -f1)
 
-# hyprdesk_app <nom> <colonne> : 2 binaire, 3 français, 4 anglais, 5 requiert.
+# hyprdesk_app <nom> <colonne> : 2 binaire, 3 français, 4 anglais, 5 requiert,
+# 6 crate (et nom du programme jusqu'à la 0.5.2).
 hyprdesk_app() { hyprdesk_apps_rows | awk -F '\t' -v n="$1" -v c="$2" '$1 == n { print $c }'; }
 # hyprdesk_app_label <nom> : son libellé, dans la langue des messages.
 hyprdesk_app_label() { hyprdesk_t "$(hyprdesk_app "$1" 3)" "$(hyprdesk_app "$1" 4)"; }
-# hyprdesk_app_there <dossier> <nom> : son binaire et sa commande y sont.
+# hyprdesk_apps_noms <nom…> : leurs noms affichés (« KFiles, KTerm »), le début
+# du libellé. Le nom technique reste pour ce qui se tape : paquet, option.
+hyprdesk_apps_noms() {
+    local a l out=""
+    for a in "$@"; do
+        l="$(hyprdesk_app_label "$a")"
+        out+="${out:+, }${l%%,*}"
+    done
+    printf '%s' "$out"
+}
+# hyprdesk_app_there <dossier> <nom> : son binaire et sa commande y sont, sous
+# le nom d'aujourd'hui ou celui d'avant (MLG-822).
 hyprdesk_app_there() {
     local b
-    b="$(hyprdesk_app "$2" 2)"
-    [[ -x "$1/$b" && "$(readlink -- "$1/$2")" == "$b" ]]
+    b="$(readlink -- "$1/$2")" || return 1
+    [[ -x "$1/$b" && ( "$b" == "$(hyprdesk_app "$2" 2)" || "$b" == "$(hyprdesk_app "$2" 6)" ) ]]
 }
 
 # hyprdesk_apps_place <dossier construit> <dossier cible> <nom…>
@@ -261,11 +288,11 @@ hyprdesk_apps_missing() {
 # l'utilisateur ; --si-paquet : seulement celles que /usr/bin fournit (elles
 # passeraient devant dans le PATH). Écrit les noms retirés.
 hyprdesk_apps_remove() {
-    local dir="$1" a b
+    local dir="$1" a b v
     for a in "${HYPRDESK_APPS[@]}"; do
-        b="$(hyprdesk_app "$a" 2)"
-        [[ -e "$dir/$b" || -L "$dir/$a" ]] || continue
-        [[ "${2:-}" != --si-paquet || -x "/usr/bin/$b" ]] || continue
+        b="$(hyprdesk_app "$a" 2)" v="$(hyprdesk_app "$a" 6)"
+        [[ -e "$dir/$b" || -e "$dir/$v" || -L "$dir/$a" ]] || continue
+        [[ "${2:-}" != --si-paquet || -x "/usr/bin/$b" || -x "/usr/bin/$v" ]] || continue
         bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/$a/uninstall.sh" --bin-dir "$dir" || continue
         echo "$a"
     done
@@ -277,7 +304,7 @@ hyprdesk_apps_remove() {
 hyprdesk_build_args() {
     local x
     for x in "${HYPRDESK_CRATES[@]}"; do printf '%s\n' -p "$x"; done
-    for x in "$@"; do printf '%s\n' -p "$(hyprdesk_app "$x" 2)"; done
+    for x in "$@"; do printf '%s\n' -p "$(hyprdesk_app "$x" 6)"; done
 }
 
 # HyprNote, éditeur des fichiers texte : ces types (MLG-706), déclarés aussi
@@ -499,10 +526,18 @@ hyprdesk_deps_rows() {
     grep -v -e '^#' -e '^[[:space:]]*$' -e $'\t'"$autre\$" -- "$(hyprdesk_deps_table)" 2>/dev/null || true
 }
 
-# hyprdesk_compositeur : hyprland ou kinesis, comme src/compositeur.rs. La
-# session le dit par sa signature ; hors session, ce qui est installé, Hyprland
-# d'abord.
+# hyprdesk_session_kinesis : vrai dans une session Kinesis (elle signe la sienne
+# « kinesis… »).
+hyprdesk_session_kinesis() { [[ "${HYPRLAND_INSTANCE_SIGNATURE:-}" == kinesis* ]]; }
+
+# hyprdesk_compositeur : hyprland ou kinesis, comme src/compositeur.rs. Celui
+# que l'installation a choisi (HYPRDESK_COMPOSITEUR, plan_compositeur_resolve
+# de scripts/install-plan.sh) ; sinon la session le dit par sa signature ; hors
+# session, ce qui est installé, Hyprland d'abord.
 hyprdesk_compositeur() {
+    case "${HYPRDESK_COMPOSITEUR:-}" in
+        kinesis|hyprland) echo "$HYPRDESK_COMPOSITEUR"; return 0 ;;
+    esac
     case "${HYPRLAND_INSTANCE_SIGNATURE:-}" in
         kinesis*) echo kinesis ;;
         ?*) echo hyprland ;;
@@ -762,6 +797,9 @@ hyprdesk_autologin_notes() {
 # Hyprland n'est pas là pour le porter.
 hyprdesk_greeter_needs() {
     echo greetd
+    # Kinesis choisi : il porte l'écran de connexion, installé ou sur le point
+    # de l'être.
+    [[ "$(hyprdesk_compositeur)" == kinesis ]] && return 0
     command -v start-hyprland >/dev/null 2>&1 || command -v Hyprland >/dev/null 2>&1 \
         || [[ -x "${HYPRDESK_RACINE:-}/usr/lib/kinesis_desktop/kinesis" ]] \
         || [[ -x "${HYPRDESK_RACINE:-}/usr/lib/kinesis/kinesis" ]] || echo cage
@@ -776,7 +814,7 @@ hyprdesk_greeter_probe() {
     HYPRDESK_GREETER=ready HYPRDESK_GREETER_WHY=""
     if [[ -z "$(hyprdesk_init)" ]]; then
         HYPRDESK_GREETER=unavailable
-        HYPRDESK_GREETER_WHY="$(hyprdesk_t "l'écran de connexion de hyprdesk demande systemd ou OpenRC" "the hyprdesk login screen needs systemd or OpenRC")"
+        HYPRDESK_GREETER_WHY="$(hyprdesk_t "l'écran de connexion de Kinesis demande systemd ou OpenRC" "the Kinesis login screen needs systemd or OpenRC")"
         return 0
     fi
     for p in $(hyprdesk_greeter_needs); do
@@ -1060,6 +1098,20 @@ hyprdesk_preflight() {
         fails=$((fails + 1))
         [ "${3:-}" = hypr ] || only_hypr=0
     }
+    # Kinesis : la release choisie a-t-elle son paquet ? Compilé, il va aux
+    # mêmes endroits que le paquet : jamais par-dessus.
+    _pf_kinesis() {
+        local v p
+        if [ "${FROM_SOURCE:-0}" = 1 ]; then
+            p="$(kinesis_tenu_par)"
+            [ -z "$p" ] || _pf_ko "$(hyprdesk_t "le paquet $p est déjà installé : la compilation irait par-dessus" "the $p package is already installed: the build would overwrite it")" \
+                "$(hyprdesk_t "garder le paquet (./scripts/install.sh), ou le retirer d'abord" "keep the package (./scripts/install.sh), or remove it first")"
+        else
+            v="$(sed -n 's/^version = "\(.*\)"/\1/p' "${HYPRDESK_ROOT:-.}/Cargo.toml" | head -1)"
+            kinesis_publie "$v" || _pf_ko "$(hyprdesk_t "la release $v n'a pas le paquet kinesis_desktop (à partir de la $KINESIS_PAQUET_DEPUIS)" "the $v release has no kinesis_desktop package (from $KINESIS_PAQUET_DEPUIS on)")" \
+                "$(hyprdesk_t "le compiler avec Kinesis : ./scripts/install_nightly_build.sh ; ou rester sur Hyprland $hmin ou plus : --compositor hyprland" "build it with Kinesis: ./scripts/install_nightly_build.sh; or stay on Hyprland $hmin or newer: --compositor hyprland")"
+        fi
+    }
     # Titre d'étape, sauf si l'appelant l'a déjà posé (HD_PREFLIGHT_HEADER=0).
     if [ "${HD_PREFLIGHT_HEADER:-1}" != 0 ]; then
         hd_step "🔎" "Contrôles préalables" "Preflight checks" \
@@ -1075,7 +1127,7 @@ hyprdesk_preflight() {
     case "$(uname -m)" in
         x86_64|aarch64) hd_ok "$(hyprdesk_t "architecture :" "architecture:") $(uname -m)" ;;
         *) _pf_ko "$(hyprdesk_t "architecture non prise en charge :" "unsupported architecture:") $(uname -m)" \
-            "$(hyprdesk_t "hyprdesk se construit pour x86_64 et aarch64" "hyprdesk builds for x86_64 and aarch64")" ;;
+            "$(hyprdesk_t "Kinesis se construit pour x86_64 et aarch64" "Kinesis builds for x86_64 and aarch64")" ;;
     esac
     # Ouverte par logind ou elogind : systemd n'est pas requis (MLG-627).
     if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -w "$XDG_RUNTIME_DIR" ]; then
@@ -1087,9 +1139,9 @@ hyprdesk_preflight() {
     # Sans systemd : ce que demandent les groupes de HyprPerf. Jamais bloquant.
     if [ ! -d /run/systemd/system ]; then
         if [ ! -f /sys/fs/cgroup/cgroup.controllers ]; then
-            hd_warn "$(hyprdesk_t "cgroups v2 absents de /sys/fs/cgroup : groupes de HyprPerf inactifs (OpenRC : rc_cgroup_mode=\"unified\" dans /etc/rc.conf)" "cgroups v2 not found on /sys/fs/cgroup: HyprPerf groups inactive (OpenRC: rc_cgroup_mode=\"unified\" in /etc/rc.conf)")"
+            hd_warn "$(hyprdesk_t "cgroups v2 absents de /sys/fs/cgroup : groupes de KPerf inactifs (OpenRC : rc_cgroup_mode=\"unified\" dans /etc/rc.conf)" "cgroups v2 not found on /sys/fs/cgroup: KPerf groups inactive (OpenRC: rc_cgroup_mode=\"unified\" in /etc/rc.conf)")"
         elif [ ! -d /run/systemd/sessions ]; then
-            hd_warn "$(hyprdesk_t "elogind ne tourne pas : ni veille ni groupes de HyprPerf" "elogind is not running: no sleep and no HyprPerf groups")"
+            hd_warn "$(hyprdesk_t "elogind ne tourne pas : ni veille ni groupes de KPerf" "elogind is not running: no sleep and no KPerf groups")"
         else
             hd_ok "$(hyprdesk_t "sans systemd : elogind et cgroups v2 présents" "without systemd: elogind and cgroups v2 found")"
         fi
@@ -1097,11 +1149,15 @@ hyprdesk_preflight() {
     local compositeur
     compositeur="$(hyprdesk_compositeur)"
     v="$(hyprdesk_hyprland_installed || true)"
+    # Comment avoir Kinesis : l'option, si cette installation peut le donner.
+    local kinesis="./scripts/install_nightly_build.sh --compositor kinesis"
+    if declare -F plan_kinesis_possible >/dev/null && plan_kinesis_possible; then kinesis="--compositor kinesis"; fi
     if [ "$compositeur" = kinesis ]; then
-        hd_ok "$(hyprdesk_t "Kinesis : Hyprland n'est pas demandé" "Kinesis: Hyprland is not needed")"
+        hd_ok "$(hyprdesk_t "compositeur : Kinesis, installé avec le bureau (Hyprland n'est pas demandé)" "compositor: Kinesis, installed with the desktop (Hyprland is not needed)")"
+        if declare -F kinesis_publie >/dev/null; then _pf_kinesis; fi
     elif [ -z "$v" ]; then
         _pf_ko "$(hyprdesk_t "Hyprland absent" "Hyprland not installed")" \
-            "$(hyprdesk_t "installer Hyprland $hmin ou plus (paquet hyprland), puis relancer" "install Hyprland $hmin or newer (hyprland package), then run again")" hypr
+            "$(hyprdesk_t "installer Hyprland $hmin ou plus (paquet hyprland), puis relancer ; ou choisir Kinesis, qui vient avec le bureau : $kinesis" "install Hyprland $hmin or newer (hyprland package), then run again; or choose Kinesis, which comes with the desktop: $kinesis")" hypr
     elif ! hyprdesk_version_ge "$v" "$hmin"; then
         _pf_ko "$(hyprdesk_t "Hyprland $v installé : $hmin ou plus requis" "Hyprland $v installed: $hmin or newer required")" \
             "$(hyprdesk_t "mettre à jour (Arch : sudo pacman -Syu), se reconnecter, relancer l'installation" "update it (Arch: sudo pacman -Syu), log out and back in, run the install again")" hypr
@@ -1109,12 +1165,12 @@ hyprdesk_preflight() {
         hd_ok "Hyprland $v $(hyprdesk_t "installé" "installed") (≥ $hmin)"
     fi
     run="$(hyprdesk_hyprland_running || true)"
-    if [ "$compositeur" = kinesis ] && [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
+    if [ "$compositeur" = kinesis ] && hyprdesk_session_kinesis; then
         hd_ok "$(hyprdesk_t "session Kinesis" "Kinesis session")"
     elif [ "$compositeur" = kinesis ]; then
-        hd_warn "$(hyprdesk_t "hors d'une session Kinesis : hyprdesk démarrera à la prochaine connexion" "outside a Kinesis session: hyprdesk starts at next login")"
+        hd_warn "$(hyprdesk_t "hors d'une session Kinesis : le bureau s'ouvrira à la prochaine connexion, session « kinesis_desktop »" "outside a Kinesis session: the desktop opens at next login, “kinesis_desktop” session")"
     elif [ -z "$run" ]; then
-        hd_warn "$(hyprdesk_t "hors d'une session Hyprland : hyprdesk démarrera à la prochaine connexion" "outside a Hyprland session: hyprdesk starts at next login")"
+        hd_warn "$(hyprdesk_t "hors d'une session Hyprland : Kinesis démarrera à la prochaine connexion" "outside a Hyprland session: Kinesis starts at next login")"
     elif ! hyprdesk_version_ge "$run" "$hmin"; then
         _pf_ko "$(hyprdesk_t "session en Hyprland $run : $hmin ou plus requis" "session runs Hyprland $run: $hmin or newer required")" \
             "$(hyprdesk_t "se reconnecter pour passer à la version installée, puis relancer" "log out and back in to run the installed version, then run again")" hypr
@@ -1148,7 +1204,8 @@ hyprdesk_preflight() {
     else
         hd_warn "$(hyprdesk_t "curl absent : réseau non vérifié (curl sera installé avec les prérequis)" "no curl: network not checked (curl is installed with the prerequisites)")"
     fi
-    unset -f _pf_ko
+    hyprdesk_deps_report
+    unset -f _pf_ko _pf_kinesis
     if [ "$fails" -gt 0 ]; then
         hd_panel "$C_RED" \
             "$C_RED$C_BOLD$I_KO $(hyprdesk_t "Installation arrêtée avant toute modification" "Install stopped before changing anything")$C_RESET" \
@@ -1158,6 +1215,40 @@ hyprdesk_preflight() {
         return 1
     fi
     return 0
+}
+
+# Prérequis absents, un par ligne : paquets système, puis Rust si elle manque ou
+# date. Lecture seule. Hyprland a son propre contrôle (hyprdesk_preflight).
+hyprdesk_prereqs_missing() {
+    local pm="${1-$(hyprdesk_pm)}" min now
+    # shellcheck disable=SC2046
+    [ -z "$pm" ] || hyprdesk_missing "$pm" $(hyprdesk_packages "$pm")
+    min="$(hyprdesk_rust_min)" now="$(hyprdesk_rust_now)"
+    { [ -n "$now" ] && hyprdesk_version_ge "$now" "$min"; } || echo "Rust ≥ $min"
+}
+
+# Ce qui manque, dit dès les contrôles préalables, avant toute question et toute
+# modification : les prérequis, puis les facultatives. Jamais bloquant :
+# hyprdesk_deps et l'étape « Dépendances facultatives » les installent.
+hyprdesk_deps_report() {
+    local pm liste
+    pm="$(hyprdesk_pm)"
+    if [ "${HYPRDESK_NO_DEPS:-0}" = 1 ]; then
+        hd_warn "$(hyprdesk_t "prérequis non vérifiés (--no-deps)" "prerequisites not checked (--no-deps)")"
+    elif [ -n "$pm" ]; then
+        liste="$(hyprdesk_prereqs_missing "$pm" | paste -sd, - | sed 's/,/, /g')"
+        if [ -z "$liste" ]; then
+            hd_ok "$(hyprdesk_t "prérequis : tous présents" "prerequisites: all present")"
+        else
+            hd_info "$(hyprdesk_t "prérequis à installer :" "prerequisites to install:") $liste"
+        fi
+    fi
+    liste="$(hyprdesk_optdeps_missing "$pm" | cut -f1 | paste -sd, - | sed 's/,/, /g')"
+    if [ -z "$liste" ]; then
+        hd_ok "$(hyprdesk_t "dépendances facultatives : toutes présentes" "optional dependencies: all present")"
+    else
+        hd_info "$(hyprdesk_t "dépendances facultatives absentes :" "missing optional dependencies:") $liste"
+    fi
 }
 
 # rustup-init de l'architecture, téléchargé avec son empreinte publiée
@@ -1258,7 +1349,7 @@ hyprdesk_deps() {
                 hd_hint "$(hyprdesk_t "reconnectez-vous ensuite pour l'utiliser" "log out and back in afterwards to use it")"
             else
                 hd_ko "$(hyprdesk_t "Hyprland ${hnow:-absent} : la distribution ne fournit pas encore $hmin" "Hyprland ${hnow:-missing}: the distribution does not ship $hmin yet")"
-                hd_hint "$(hyprdesk_t "hyprdesk refusera de démarrer tant que Hyprland n'est pas en $hmin" "hyprdesk will refuse to start until Hyprland is $hmin")"
+                hd_hint "$(hyprdesk_t "Kinesis refusera de démarrer tant que Hyprland n'est pas en $hmin" "Kinesis will refuse to start until Hyprland is $hmin")"
             fi
         fi
     fi

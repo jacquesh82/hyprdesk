@@ -567,6 +567,30 @@ pub fn combo_of(key: &Key, physical: &Physical, mods: Modifiers) -> Result<Optio
     Ok(Some(parts.join(" + ")))
 }
 
+/// Ce qui est dit d'un raccourci réactivé.
+fn enabled_text(what: &str, line: usize) -> String {
+    match crate::declarations::ici() {
+        true => crate::tr!("« {w} » réactivé.", w = what),
+        false => crate::tr!(
+            "« {w} » réactivé (binds.lua, ligne {n}).",
+            w = what,
+            n = line
+        ),
+    }
+}
+
+/// Ce qui est dit d'un raccourci coupé.
+fn disabled_text(what: &str, line: usize) -> String {
+    match crate::declarations::ici() {
+        true => crate::tr!("« {w} » désactivé.", w = what),
+        false => crate::tr!(
+            "« {w} » désactivé : la ligne {n} reste dans binds.lua, en commentaire.",
+            w = what,
+            n = line
+        ),
+    }
+}
+
 /// Un état d'essentiel, regroupé dans la rangée des chiffres.
 type StateTest = fn(&Ess) -> bool;
 
@@ -657,11 +681,14 @@ impl App {
                         Some((n, c)) => Some(run(&cp, *n, c, &Edit::Disable)?),
                         None => None,
                     };
-                    let mut d = run(&cp, line, &combo, &edit)?;
-                    if let Some(b) = before {
-                        d.before = b.before;
-                    }
-                    Ok((done, d))
+                    let d = run(&cp, line, &combo, &edit)?;
+                    Ok((
+                        done,
+                        match before {
+                            Some(b) => b.puis(d)?,
+                            None => d,
+                        },
+                    ))
                 })
                 .await
                 .unwrap_or_else(|e| Err(e.to_string()))
@@ -723,7 +750,8 @@ impl App {
                 .hyprland
                 .iter()
                 .find(|l| {
-                    l.origin == Origin::HyprlandLua(Some((crate::binds_file::FILE.to_string(), *n)))
+                    l.bind.as_ref() == Some(c)
+                        && matches!(&l.origin, Origin::HyprlandLua(Some((_, ligne))) if ligne == n)
                 })
                 .map(|l| l.what.clone())
                 .or_else(|| {
@@ -780,20 +808,9 @@ impl App {
         let what = self.row_label(&r);
         match r {
             Row::File(n, c) => {
-                let (edit, done) = if on {
-                    (
-                        crate::binds_file::Edit::Enable,
-                        crate::tr!("« {w} » réactivé (binds.lua, ligne {n}).", w = what, n = n),
-                    )
-                } else {
-                    (
-                        crate::binds_file::Edit::Disable,
-                        crate::tr!(
-                            "« {w} » désactivé : la ligne {n} reste dans binds.lua, en commentaire.",
-                            w = what,
-                            n = n
-                        ),
-                    )
+                let (edit, done) = match on {
+                    true => (crate::binds_file::Edit::Enable, enabled_text(&what, n)),
+                    false => (crate::binds_file::Edit::Disable, disabled_text(&what, n)),
                 };
                 self.bind_edit(None, n, c, edit, done)
             }
@@ -1153,11 +1170,7 @@ impl App {
         let mut tasks = Vec::new();
         match d.replace.clone().flatten() {
             Some(Row::File(n, oc)) => {
-                let done = crate::tr!(
-                    "« {w} » désactivé : la ligne {n} reste dans binds.lua, en commentaire.",
-                    w = self.row_label(&Row::File(n, oc.clone())),
-                    n = n
-                );
+                let done = disabled_text(&self.row_label(&Row::File(n, oc.clone())), n);
                 tasks.push(self.bind_edit(None, n, oc, crate::binds_file::Edit::Disable, done));
             }
             Some(Row::Hyprdesk(i)) => self.set_key(i, Some(String::new())),
@@ -1232,9 +1245,16 @@ impl App {
         };
         match &l.origin {
             Origin::HyprlandLua(Some((f, n))) => {
-                s.origin = format!("{f}:{n}");
+                use crate::declarations::raccourcis::{FICHIER, ORIGINE};
+                s.origin = match f.as_str() {
+                    FICHIER | ORIGINE => f.clone(),
+                    _ => format!("{f}:{n}"),
+                };
                 if let Some(c) = &l.bind {
-                    if f == crate::binds_file::FILE {
+                    if f == ORIGINE {
+                        // Il se coupe et se rétablit, sans plus.
+                        s.row = Some(Row::File(*n, c.clone()));
+                    } else if crate::binds_file::tenu(f) {
                         s.row = Some(Row::File(*n, c.clone()));
                         s.capture = Some(Target::Bind(*n, c.clone()));
                         s.deletable = true;
@@ -1309,7 +1329,10 @@ impl App {
                 row: Some(Row::File(d.line, d.combo.clone())),
                 combo: pretty(&combo),
                 what: d.what.clone(),
-                origin: format!("{}:{}", crate::binds_file::FILE, d.line),
+                origin: match crate::declarations::ici() {
+                    true => crate::declarations::raccourcis::FICHIER.to_string(),
+                    false => format!("{}:{}", crate::binds_file::FILE, d.line),
+                },
                 on: false,
                 hyprdesk: false,
                 capture: None,
@@ -1564,20 +1587,31 @@ impl App {
                     ),
                 );
             } else {
+                let raison = match s.origin == crate::declarations::raccourcis::ORIGINE {
+                    true => {
+                        "Ce raccourci est celui de Kinesis : il se coupe, il ne se supprime pas."
+                    }
+                    false => {
+                        "Posé par hyprdesk, pas dans binds.lua : on le désactive au lieu de le supprimer."
+                    }
+                };
                 m = m.push(
-                    text(crate::i18n::tr(
-                        "Posé par hyprdesk, pas dans binds.lua : on le désactive au lieu de le supprimer.",
-                    ))
-                    .font(self.font)
-                    .size(crate::ui::tokens::ts(11.0))
-                    .color(dim)
-                    .width(Length::Fill),
+                    text(crate::i18n::tr(raison))
+                        .font(self.font)
+                        .size(crate::ui::tokens::ts(11.0))
+                        .color(dim)
+                        .width(Length::Fill),
                 );
             }
             col = col.push(container(m).padding([0, 52]));
         }
         if s.row.is_some() && p.keys.confirm == s.row {
             let question = match &s.row {
+                Some(Row::File(..)) if crate::declarations::ici() => crate::tr!(
+                    "Supprimer « {w} » ({k}). « Annuler » le remet ensuite.",
+                    w = s.what.as_str(),
+                    k = s.combo.as_str()
+                ),
                 Some(Row::File(n, _)) => crate::tr!(
                     "Supprimer « {w} » ({k}) : la ligne {n} de binds.lua est retirée et Hyprland délie la touche. « Annuler » la remet ensuite.",
                     w = s.what.as_str(),
@@ -1706,7 +1740,7 @@ impl App {
                 .on_press(wrap(Msg::Add)),
                 !open,
             ),
-            text("Une combinaison à vous : ouvrir une application, lancer une commande, ouvrir un fichier, un dossier ou une adresse, ou une action de hyprdesk. Tenu par hyprdesk, jamais écrit dans hyprland.lua.")
+            text("Une combinaison à vous : ouvrir une application, lancer une commande, ouvrir un fichier, un dossier ou une adresse, ou une action de hyprdesk. Tenu par hyprdesk, à part des raccourcis du compositeur.")
                 .font(self.font)
                 .size(crate::ui::tokens::ts(12.0))
                 .color(dim)
@@ -2050,7 +2084,10 @@ impl App {
         };
         let mut col = column![
             self.section("Vue d'ensemble"),
-            text("Les raccourcis actifs en ce moment, lus dans Hyprland : ceux de binds.lua (avec leur ligne) et ceux que pose hyprdesk. Chacun s'active ou se désactive ; « Capturer » change sa combinaison ; « Actions » propose aussi de supprimer une ligne de binds.lua. Désactiver garde la ligne, mise en commentaire ; hyprland.lua n'est jamais touché.")
+            text(crate::i18n::tr(match crate::declarations::ici() {
+                true => "Les raccourcis actifs en ce moment : ceux de Kinesis, ceux que vous lui avez déclarés, et ceux que pose hyprdesk. Chacun s'active ou se désactive. « Capturer » change la combinaison ; ceux de Kinesis ne changent pas de touches.",
+                false => "Les raccourcis actifs en ce moment, lus dans Hyprland : ceux de binds.lua (avec leur ligne) et ceux que pose hyprdesk. Chacun s'active ou se désactive ; « Capturer » change sa combinaison ; « Actions » propose aussi de supprimer une ligne de binds.lua. Désactiver garde la ligne, mise en commentaire ; hyprland.lua n'est jamais touché.",
+            }))
                 .font(self.font)
                 .size(crate::ui::tokens::ts(12.0))
                 .color(dim),
@@ -2645,7 +2682,7 @@ impl App {
             key_field(12, crate::i18n::tr(crate::keymap::FOCUS_LABELS[1]), "keys.focus_dock"),
             key_field(13, crate::i18n::tr(crate::keymap::FOCUS_LABELS[2]), "keys.focus_notifications"),
             key_field(14, crate::i18n::tr(crate::keymap::FOCUS_LABELS[3]), "keys.focus_settings"),
-            self.field(
+            crate::compositeur::actuel().greffons().then(|| self.field(
                 "Vue d'ensemble par un plugin de Hyprland",
                 "overview_command",
                 text_input(
@@ -2660,7 +2697,7 @@ impl App {
                 .on_submit(wrap(Msg::OverviewCmdSubmit))
                 .padding(8)
                 .width(260),
-            ),
+            )),
             self.field(
                         "Bureau affiché : suspendre les raccourcis de Hyprland",
                         "suspend_binds",
@@ -2932,11 +2969,14 @@ impl App {
                     return Task::none();
                 };
                 let what = self.row_label(&Row::File(n, c.clone()));
-                let done = crate::tr!(
-                    "« {w} » supprimé : ligne {n} retirée de binds.lua.",
-                    w = what,
-                    n = n
-                );
+                let done = match crate::declarations::ici() {
+                    true => crate::tr!("« {w} » supprimé.", w = what),
+                    false => crate::tr!(
+                        "« {w} » supprimé : ligne {n} retirée de binds.lua.",
+                        w = what,
+                        n = n
+                    ),
+                };
                 self.bind_edit(None, n, c, crate::binds_file::Edit::Delete, done)
             }
             Msg::Edited(r) => {
@@ -2971,7 +3011,11 @@ impl App {
             Msg::Undone(r) => {
                 panel.keys.notice = Some(match r {
                     Ok(()) => Notice {
-                        text: crate::i18n::tr("binds.lua remis comme avant.").to_string(),
+                        text: crate::i18n::tr(match crate::declarations::ici() {
+                            true => "Raccourcis remis comme avant.",
+                            false => "binds.lua remis comme avant.",
+                        })
+                        .to_string(),
                         error: false,
                         undo: None,
                     },

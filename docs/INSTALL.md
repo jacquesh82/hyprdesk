@@ -16,16 +16,16 @@ carries one package for the desktop and one per application, each as `.deb` (amd
 | Package | What it holds | Needs the desktop |
 | --- | --- | --- |
 | `hyprdesk` | The desktop: daemon, lock and login screens, polkit agent, portals, theme engine, file index | — |
-| `hyprfiles` | HyprFiles, the file manager | no |
-| `hyprterm` | HyprTerm, the terminal | no |
-| `hyprperf` | HyprPerf, the system monitor | no |
-| `hyprstore` | HyprStore, the software center (preview) | no |
-| `hyprnote` | HyprNote, the text editor | no |
-| `hyprcalc` | HyprCalc, the calculator | no |
-| `hyprdisk` | HyprDisk, the disk usage analyzer | no |
+| `hyprfiles` | KFiles, the file manager | no |
+| `hyprterm` | KTerm, the terminal | no |
+| `hyprperf` | KPerf, the system monitor | no |
+| `hyprstore` | KStore, the software center (preview) | no |
+| `hyprnote` | KNotes, the text editor | no |
+| `hyprcalc` | KCalc, the calculator | no |
+| `hyprdisk` | KDisk, the disk usage analyzer | no |
 
-Until 0.5.1, the `hyprdesk` package also held HyprFiles, HyprTerm, HyprPerf
-and HyprStore, and `hyprdesk-apps` held HyprNote and HyprCalc. **When you
+Until 0.5.1, the `hyprdesk` package also held KFiles, KTerm, KPerf
+and KStore, and `hyprdesk-apps` held KNotes and KCalc. **When you
 update by hand, install the packages of the applications you use along with
 `hyprdesk`**: updating `hyprdesk` alone removes the four it used to hold.
 `scripts/update.sh` does it for you.
@@ -48,7 +48,9 @@ The same code makes two desktops, each with its compositor and its package:
 | --- | --- | --- |
 | Compositor | Hyprland, from the distribution | Kinesis, in the package |
 | Session | “hyprdesk” | “kinesis_desktop” |
-| Programs | `/usr/bin` | `/usr/lib/kinesis_desktop`, `kinesis_desktop` and `kinesis` commands |
+| Desktop settings | `~/.config/hypr/hyprdesk/settings.lua` | `~/.config/kinesis/kinesis.db` |
+| Screens, keyboard, shortcuts, rules | Lua files next to `hyprland.lua` | `~/.config/kinesis/kinesis.db` |
+| Programs | `/usr/bin` | `/usr/lib/kinesis_desktop`, `kinesis_desktop`, `kinesis-settings` and `kinesis` commands |
 | Screen sharing | `xdg-desktop-portal-hyprland` | `xdg-desktop-portal-wlr` |
 | X11 applications | through Hyprland's package | `xwayland`, recommended |
 | Night light | `hyprsunset` | not yet |
@@ -57,11 +59,20 @@ They share no file: both install side by side, and the login screen offers both
 sessions. On Debian and Ubuntu, where a package name cannot hold a `_`, the
 second one is `kinesis-desktop`.
 
-`kinesis_desktop` is not in the releases yet. It is built from this repository
-and from [Kinesis](https://github.com/lelabnet-creator/mindlog.kinesis)'s:
+The installer asks which one to install (`--compositor kinesis|hyprland`),
+Kinesis first. `scripts/update.sh` and `scripts/uninstall.sh` take the same
+option, for a computer that has both. Releases carry `kinesis_desktop` since
+0.6.0. To run the latest code, `scripts/install_nightly_build.sh` builds the
+desktop and
+[Kinesis](https://github.com/lelabnet-creator/mindlog.kinesis), at the commit
+written in [`scripts/versions.sh`](../scripts/versions.sh), and installs the
+same files as the package; their list, `/usr/lib/kinesis_desktop/fichiers`, is
+what the uninstaller removes. Allow 8 GiB of free space and two long builds.
+
+To make the packages yourself:
 
 ```bash
-git clone https://github.com/lelabnet-creator/mindlog.kinesis ../mindlog.kinesis
+bash scripts/kinesis.sh sources ../mindlog.kinesis
 scripts/package.sh --conteneur --bureaux --kinesis ../mindlog.kinesis
 ```
 
@@ -96,13 +107,13 @@ Arch, `makepkg -si` in [`packaging/hyprfiles/`](../packaging/hyprfiles/) or
 
 ## Public mirrors
 
-HyprFiles, HyprTerm, HyprPerf, HyprNote, HyprCalc and
+KFiles, KTerm, KPerf, KNotes, KCalc and
 HyprIndex (the file index daemon, `crates/hyprdesk-index`) each have their own
-repository ([hyprfiles](https://github.com/jacquesh82/hyprfiles),
-[hyprterm](https://github.com/jacquesh82/hyprterm),
-[hyprperf](https://github.com/jacquesh82/hyprperf),
-[hyprnote](https://github.com/jacquesh82/hyprnote),
-[hyprcalc](https://github.com/jacquesh82/hyprcalc),
+repository ([kinesis-scout](https://github.com/jacquesh82/kfiles),
+[kinesis-term](https://github.com/jacquesh82/kterm),
+[kinesis-perfmon](https://github.com/jacquesh82/kperf),
+[kinesis-note](https://github.com/jacquesh82/knotes),
+[kinesis-calc](https://github.com/jacquesh82/kcalc),
 [hyprindex](https://github.com/jacquesh82/hyprindex)), with their
 packaging and CI. This repository stays the source of truth: every
 push to `main` touching them is synced by `scripts/miroir.sh`

@@ -3,9 +3,9 @@
 pkgname=hyprterm
 pkgver=0.2.0
 pkgrel=1
-pkgdesc="HyprTerm, an iced terminal emulator with kitty's engine"
+pkgdesc="KTerm, an iced terminal emulator with kitty's engine"
 arch=('x86_64' 'aarch64')
-url='https://github.com/jacquesh82/hyprterm'
+url='https://github.com/jacquesh82/kterm'
 license=('GPL-3.0-only' 'OFL-1.1')
 depends=('glibc' 'gcc-libs' 'wayland' 'libxkbcommon' 'fontconfig' 'vulkan-icd-loader')
 makedepends=('cargo' 'git')
@@ -40,6 +40,6 @@ check() {
 
 package() {
     cd "$_source"
-    bash packaging/hyprterm/install.sh --prefix "$pkgdir/usr" --binary "$srcdir/target/release/hyprdesk-term"
+    bash packaging/hyprterm/install.sh --prefix "$pkgdir/usr" --binary "$srcdir/target/release/kinesis-term"
     install -Dm644 -t "$pkgdir/usr/share/doc/hyprterm/" docs/hyprterm/*.md
 }

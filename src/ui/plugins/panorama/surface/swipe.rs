@@ -238,6 +238,24 @@ impl Widget<Msg, iced::Theme, iced::Renderer> for Swipe<'_> {
         };
         let mut child_cursor = cursor;
         let mut forward = true;
+        // Appui sur un curseur : le tirer de côté le règle, sans changer de page.
+        let pressed = match event {
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => cursor.position(),
+            Event::Touch(touch::Event::FingerPressed { position, .. }) => Some(*position),
+            _ => None,
+        };
+        let grabbed = pressed
+            .zip(layout.children().next())
+            .is_some_and(|(p, child)| {
+                super::touch::grabs(
+                    &self.content,
+                    &tree.children[0],
+                    child,
+                    p,
+                    viewport,
+                    renderer,
+                )
+            });
         {
             let s = tree.state.downcast_mut::<State>();
             // (position, doigt) de l'événement, selon sa nature.
@@ -278,7 +296,7 @@ impl Widget<Msg, iced::Theme, iced::Renderer> for Swipe<'_> {
                         s.start = Some(p);
                         s.finger = f;
                         let local = Point::new(p.x - b.x, p.y - b.y);
-                        s.yielded = self.yields.iter().any(|r| r.contains(local));
+                        s.yielded = grabbed || self.yields.iter().any(|r| r.contains(local));
                         s.edge = self
                             .on_edge
                             .as_ref()

@@ -254,16 +254,27 @@ hd_run() {
     else
         # Sans le piège d'erreur hérité (set -E) : l'échec est rendu à l'appelant.
         (trap - ERR; "$@") >>"$HD_LOG" 2>&1 </dev/null &
-        local pid=$! i=0 n="${#HD_SPIN[@]}" w last
-        w=$(($(hd_cols) - ${#label} - 20))
-        ((w < 10)) && w=10
+        local pid=$! i=0 n="${#HD_SPIN[@]}" w last cols vu="$label"
+        # Une seule ligne, quelle que soit la largeur : plus longue, elle
+        # passerait à la suivante, et \r n'effacerait que la fin. 18 : marge,
+        # animation et durée.
+        cols="$(tput cols 2>/dev/null || echo 80)"
+        [[ "$cols" =~ ^[0-9]+$ ]] && ((cols > 0)) || cols=80
+        w=$((cols - 18))
+        ((w < 1)) && w=1
+        ((${#vu} > w)) && vu="${vu:0:w - 1}…"
+        w=$((w - ${#vu}))
+        ((w > 60)) && w=60
         printf '\e[?25l'
         while kill -0 "$pid" 2>/dev/null; do
-            last="$(hd_log_tail_line "$w" "$from")"
-            printf '\r\e[K  %s%s%s %s %s%s%s %s%s%s' "$C_ACCENT" "${HD_SPIN[i % n]}" "$C_RESET" "$label" \
+            last=""
+            ((w < 10)) || last="$(hd_log_tail_line "$w" "$from")"
+            printf '\r\e[K  %s%s%s %s %s%s%s %s%s%s' "$C_ACCENT" "${HD_SPIN[i % n]}" "$C_RESET" "$vu" \
                 "$C_GREY" "$(hd_duration $((SECONDS - start)))" "$C_RESET" "$C_DIM" "$last" "$C_RESET"
             i=$((i + 1))
-            sleep 0.2
+            # L'attente n'est que de l'affichage : son échec n'arrête pas la
+            # commande en cours, qui peut être un geste root à moitié fait.
+            sleep 0.2 || true
         done
         wait "$pid" || rc=$?
         printf '\r\e[K\e[?25h'

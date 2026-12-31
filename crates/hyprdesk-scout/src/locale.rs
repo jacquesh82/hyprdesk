@@ -321,6 +321,13 @@ impl Lang {
             "Refresh" => "Actualiser",
             "Select all" => "Tout sélectionner",
             "Copying" => "Copie",
+            "Checking the copy" => "Vérification de la copie",
+            "Finishing" => "Finalisation",
+            "Paused" => "En pause",
+            "Waiting" => "En attente",
+            "Stopping…" => "Arrêt en cours…",
+            "Resume" => "Reprendre",
+            "Stop" => "Arrêter",
             "Moving" => "Déplacement",
             "Administrator rights" => "Droits d’administrateur",
             "This operation needs administrator rights." => {

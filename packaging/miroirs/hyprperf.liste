@@ -1,8 +1,8 @@
 # Miroir public de HyprPerf (scripts/miroir.sh) : ce qui part de hyprdesk
-# vers github.com/jacquesh82/hyprperf, aux mêmes chemins. Clés : voir
+# vers github.com/jacquesh82/kperf, aux mêmes chemins. Clés : voir
 # hyprterm.liste. Pas d'installeur en une ligne : packaging/hyprperf/install.sh
 # après cargo build (README du modèle).
-depot   jacquesh82/hyprperf
+depot   jacquesh82/kperf
 paquet  hyprdesk-perfmon
 membre  crates/hyprdesk-perfmon
 membre  crates/hyprdesk-compositeur

@@ -41,6 +41,11 @@ const MODULE_ENERGY: i64 = 22;
 const MODULE_DATETIME: i64 = 23;
 const MODULE_READ: i64 = 24;
 const MODULE_DND: i64 = 25;
+// Menu du bureau et des rangements : le mode, puis le rang dans `PLANS`.
+const MODE_WINDOWS: i64 = 30;
+const MODE_LAUNCHER: i64 = 31;
+const MODE_DESKTOP: i64 = 32;
+const PLAN: i64 = 40;
 
 /// Clé du module de volume, du module de luminosité (ancre de leur carte) ;
 /// type au catalogue du widget de notifications.
@@ -385,6 +390,76 @@ pub(in crate::ui) fn module_entries(app: &App, module: &str) -> Vec<MenuEntry> {
     }
 }
 
+/// Menu du module « bureau » : les modes du bureau, puis les rangements que
+/// connaît le compositeur ; ceux en place sur `monitor` sont cochés.
+pub(in crate::ui) fn desktop_entries(app: &App, monitor: &str) -> Vec<MenuEntry> {
+    use super::surface::{PLANS, mode_look};
+    use crate::ui::DesktopMode as M;
+    let tr = |s: &str| crate::i18n::tr(s).to_string();
+    let item =
+        |label: &str, detail: Option<&str>, icon: &str, on: bool, action: i64| MenuEntry::Item {
+            label: tr(label),
+            detail: detail.map(tr),
+            icon: Some(icon.to_string()),
+            checked: Some(on),
+            enabled: true,
+            action: Some(action),
+            confirm: None,
+        };
+    let mode = app.monitor_mode(monitor);
+    let mut out = vec![MenuEntry::Header(tr("Bureau"))];
+    for (m, action) in [
+        (M::NoDesktop, MODE_WINDOWS),
+        (M::LauncherOnly, MODE_LAUNCHER),
+        (M::FullDesktop, MODE_DESKTOP),
+    ] {
+        let (icon, label) = mode_look(m);
+        out.push(item(label, None, icon, mode == m, action));
+    }
+    let known = app.bar_layouts();
+    if known.is_empty() {
+        return out;
+    }
+    let here = app.layout_on(monitor);
+    out.push(MenuEntry::Separator);
+    out.push(MenuEntry::Header(tr("Disposition")));
+    for (p, action) in PLANS.iter().zip(PLAN..) {
+        if known.contains(&p.name) {
+            let on = here == Some(p.name);
+            out.push(item(p.label, Some(p.detail), p.icon, on, action));
+        }
+    }
+    out
+}
+
+/// Applique l'entrée `action` du menu du module « bureau », sur l'écran de la
+/// barre qui l'a ouvert.
+fn desktop_act(app: &App, action: i64) -> Task<Msg> {
+    let msg = match action {
+        MODE_WINDOWS => Msg::Control(Command::Hide),
+        MODE_LAUNCHER => Msg::Control(Command::LauncherOnly),
+        MODE_DESKTOP => Msg::Control(Command::Show),
+        _ => {
+            let plan = usize::try_from(action - PLAN)
+                .ok()
+                .and_then(|i| super::surface::PLANS.get(i));
+            match plan {
+                Some(p) => Msg::SetLayout(p.name.to_string()),
+                None => return Task::none(),
+            }
+        }
+    };
+    let monitor = app
+        .popover
+        .as_ref()
+        .and_then(|p| app.bar_surfaces.get(&p.bar))
+        .map(|s| s.monitor.clone());
+    Task::done(match monitor {
+        Some(m) => Msg::On(m, Box::new(msg)),
+        None => msg,
+    })
+}
+
 /// Applique l'entrée `action` du menu contextuel d'un module de barre.
 pub(in crate::ui) fn module_act(app: &App, action: i64) -> Task<Msg> {
     let settings = |page: &str| Task::done(Msg::Control(Command::Settings(page.into())));
@@ -410,7 +485,7 @@ pub(in crate::ui) fn module_act(app: &App, action: i64) -> Task<Msg> {
                 })
             }
         }
-        _ => Task::none(),
+        _ => desktop_act(app, action),
     }
 }
 
@@ -459,6 +534,51 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// Le menu du bureau nomme chaque choix, et coche un mode et un rangement.
+    #[test]
+    fn menu_du_bureau_nomme_et_coche() {
+        let (mut app, _) = App::boot_with(
+            std::path::PathBuf::from("/tmp/hyprdesk-bar-tests/config.lua"),
+            true,
+        );
+        app.monitors = vec![crate::hypr::Monitor {
+            dpms_off: false,
+            name: "A".into(),
+            width: 1920,
+            height: 1080,
+            x: 0.0,
+            y: 0.0,
+            scale: 1.0,
+            workspace: "1".into(),
+            base: String::new(),
+            focused: true,
+            reserved: (0.0, 0.0, 0.0, 0.0),
+        }];
+        let json = serde_json::json!([
+            {"id": 1, "name": "1", "monitor": "A", "windows": 0, "tiledLayout": "master"}
+        ]);
+        app.workspaces = crate::hypr::parse_workspaces(&json);
+        let e = desktop_entries(&app, "A");
+        let coches: Vec<i64> = e
+            .iter()
+            .filter_map(|x| match x {
+                MenuEntry::Item {
+                    checked: Some(true),
+                    action,
+                    ..
+                } => *action,
+                _ => None,
+            })
+            .collect();
+        assert_eq!(coches.iter().filter(|a| **a < PLAN).count(), 1);
+        if app.bar_layouts().contains(&"master") {
+            assert_eq!(coches.iter().filter(|a| **a >= PLAN).count(), 1);
+            assert_eq!(coches[1], PLAN + 1);
+            assert!(libelles(&e).contains(&"Master".to_string()));
+        }
+        assert!(libelles(&e).iter().all(|l| !l.is_empty()));
     }
 
     fn icone(e: &[MenuEntry], i: usize) -> Option<String> {

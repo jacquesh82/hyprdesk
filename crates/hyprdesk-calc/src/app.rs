@@ -242,7 +242,7 @@ impl App {
     }
 
     pub fn titre(&self) -> String {
-        format!("HyprCalc — {}", self.mode.titre())
+        format!("KCalc — {}", self.mode.titre())
     }
 
     pub fn theme(&self) -> Theme {
@@ -396,7 +396,7 @@ impl App {
             return;
         }
         if let Err(e) = etat::ecrire(&self.etat()) {
-            eprintln!("hyprdesk-calc : état non gardé : {e}");
+            eprintln!("kinesis-calc : état non gardé : {e}");
         }
     }
 

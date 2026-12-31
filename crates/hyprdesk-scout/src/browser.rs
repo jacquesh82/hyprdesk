@@ -1027,7 +1027,9 @@ pub enum FileAction {
     Undo,
     /// Refaire ce qu'Annuler vient de défaire (MLG-602).
     Redo,
-    CancelJob,
+    /// Suspendre (`true`) ou reprendre une opération.
+    PauseJob(u64, bool),
+    StopJob(u64),
 }
 
 /// Agrandir une image, et la déplacer au glissé (MLG-605) : appui,
@@ -1075,18 +1077,54 @@ pub struct Job {
     pub operation: Operation,
     /// Reprise en administrateur : jouée par sudo, hors de la file.
     pub privileged: bool,
+    pub pace: crate::pace::Pace,
 }
 
 impl Job {
-    /// Part faite, de 0 à 1 : en octets quand l'opération copie, sinon en
-    /// éléments.
+    pub fn new(id: u64, operation: Operation, privileged: bool) -> Self {
+        Self {
+            id,
+            total: operation.len(),
+            progress: Default::default(),
+            cancel: Cancel::default(),
+            outcome: None,
+            operation,
+            privileged,
+            pace: Default::default(),
+        }
+    }
+
+    pub fn advance(&mut self, progress: crate::operations::Progress) {
+        self.progress = progress;
+        // Le dernier relevé d'une opération suspendue arrive après coup.
+        if !self.cancel.paused() {
+            self.pace.record(std::time::Instant::now(), progress);
+        }
+    }
+
+    pub fn pause(&mut self, on: bool) {
+        self.cancel.pause(on);
+        self.pace.hold();
+    }
+
+    /// Arrêt demandé, pas encore constaté.
+    pub fn stopping(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
+    /// La fin d'un déplacement (écriture, suppression de la source) ne se
+    /// suspend plus.
+    pub fn pausable(&self) -> bool {
+        self.operation.pausable() && self.progress.phase != crate::operations::Phase::Finish
+    }
+
+    /// Part faite, de 0 à 1 : en octets quand l'opération copie (et
+    /// compare), sinon en éléments.
     pub fn ratio(&self) -> f32 {
         let progress = self.progress;
-        let ratio = if progress.total_bytes > 0 {
-            progress.bytes as f64 / progress.total_bytes as f64
-        } else {
-            progress.items as f64 / self.total.max(1) as f64
-        };
+        let ratio = progress
+            .share()
+            .unwrap_or_else(|| progress.items as f64 / self.total.max(1) as f64);
         ratio.clamp(0., 1.) as f32
     }
 }

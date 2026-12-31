@@ -291,7 +291,7 @@ fn bridge_drop_args() {
             ctrl: false,
             shift: true,
         },
-        Some("Documents · HyprFiles"),
+        Some("Documents · KFiles"),
     );
     let args: Vec<String> = args.into_iter().map(|a| a.into_string().unwrap()).collect();
     assert_eq!(
@@ -300,7 +300,7 @@ fn bridge_drop_args() {
             "drop",
             "--move",
             "--window",
-            "Documents · HyprFiles",
+            "Documents · KFiles",
             "--",
             "/a"
         ]
@@ -490,6 +490,7 @@ fn icone_du_design_avant_le_theme() {
         icons_stamp: 0,
         smartui_pack: true,
         window_profile: None,
+        reduced_motion: false,
     };
     let trouve = crate::icons::find("text-x-generic", Some(&p), &apps, 48);
     assert_eq!(trouve, Some(pack.join("text-x-generic.svg")));

@@ -16,16 +16,16 @@ porte un paquet pour le bureau et un par application, chacun en `.deb` (amd64), 
 | Paquet | Ce qu'il contient | Demande le bureau |
 | --- | --- | --- |
 | `hyprdesk` | Le bureau : démon, écrans de verrouillage et de connexion, agent polkit, portails, moteur de thème, index de fichiers | — |
-| `hyprfiles` | HyprFiles, le gestionnaire de fichiers | non |
-| `hyprterm` | HyprTerm, le terminal | non |
-| `hyprperf` | HyprPerf, le moniteur système | non |
-| `hyprstore` | HyprStore, le centre logiciel (avant-première) | non |
-| `hyprnote` | HyprNote, l'éditeur de texte | non |
-| `hyprcalc` | HyprCalc, la calculatrice | non |
-| `hyprdisk` | HyprDisk, l'analyseur d'occupation des disques | non |
+| `hyprfiles` | KFiles, le gestionnaire de fichiers | non |
+| `hyprterm` | KTerm, le terminal | non |
+| `hyprperf` | KPerf, le moniteur système | non |
+| `hyprstore` | KStore, le centre logiciel (avant-première) | non |
+| `hyprnote` | KNotes, l'éditeur de texte | non |
+| `hyprcalc` | KCalc, la calculatrice | non |
+| `hyprdisk` | KDisk, l'analyseur d'occupation des disques | non |
 
-Jusqu'à la 0.5.1, le paquet `hyprdesk` contenait aussi HyprFiles, HyprTerm,
-HyprPerf et HyprStore, et `hyprdesk-apps` HyprNote et HyprCalc. **Pour une
+Jusqu'à la 0.5.1, le paquet `hyprdesk` contenait aussi KFiles, KTerm,
+KPerf et KStore, et `hyprdesk-apps` KNotes et KCalc. **Pour une
 mise à jour à la main, installez avec `hyprdesk` les paquets des
 applications dont vous vous servez** : mettre à jour `hyprdesk` seul retire
 les quatre qu'il contenait. `scripts/update.sh` s'en charge pour vous.
@@ -48,7 +48,9 @@ Le même code donne deux bureaux, chacun son compositeur et son paquet :
 | --- | --- | --- |
 | Compositeur | Hyprland, demandé à la distribution | Kinesis, dans le paquet |
 | Session | « hyprdesk » | « kinesis_desktop » |
-| Programmes | `/usr/bin` | `/usr/lib/kinesis_desktop`, commandes `kinesis_desktop` et `kinesis` |
+| Réglages du bureau | `~/.config/hypr/hyprdesk/settings.lua` | `~/.config/kinesis/kinesis.db` |
+| Écrans, clavier, raccourcis, règles | fichiers Lua à côté de `hyprland.lua` | `~/.config/kinesis/kinesis.db` |
+| Programmes | `/usr/bin` | `/usr/lib/kinesis_desktop`, commandes `kinesis_desktop`, `kinesis-settings` et `kinesis` |
 | Partage d'écran | `xdg-desktop-portal-hyprland` | `xdg-desktop-portal-wlr` |
 | Applications X11 | par le paquet d'Hyprland | `xwayland`, conseillé |
 | Éclairage nocturne | `hyprsunset` | pas encore |
@@ -57,11 +59,20 @@ Aucun fichier n'est commun : les deux s'installent côte à côte, et l'écran d
 connexion propose les deux sessions. Sur Debian et Ubuntu, où un nom de paquet
 n'accepte pas de `_`, le second s'appelle `kinesis-desktop`.
 
-`kinesis_desktop` n'est pas encore dans les releases. Il se construit depuis ce
-dépôt et celui de [Kinesis](https://github.com/lelabnet-creator/mindlog.kinesis) :
+L'installateur demande lequel poser (`--compositor kinesis|hyprland`), Kinesis
+d'abord. `scripts/update.sh` et `scripts/uninstall.sh` ont la même option, pour
+une machine qui a les deux. `kinesis_desktop` est dans les releases depuis la
+0.6.0. Pour le tout dernier code, `scripts/install_nightly_build.sh` compile le
+bureau et
+[Kinesis](https://github.com/lelabnet-creator/mindlog.kinesis), au commit écrit
+dans [`scripts/versions.sh`](../scripts/versions.sh), et pose les mêmes fichiers
+que le paquet ; leur liste, `/usr/lib/kinesis_desktop/fichiers`, sert à les
+retirer. Comptez 8 Gio libres et deux longues compilations.
+
+Pour faire les paquets soi-même :
 
 ```bash
-git clone https://github.com/lelabnet-creator/mindlog.kinesis ../mindlog.kinesis
+bash scripts/kinesis.sh sources ../mindlog.kinesis
 scripts/package.sh --conteneur --bureaux --kinesis ../mindlog.kinesis
 ```
 
@@ -96,13 +107,13 @@ Sur Arch, `makepkg -si` dans [`packaging/hyprfiles/`](../packaging/hyprfiles/) o
 
 ## Miroirs publics
 
-HyprFiles, HyprTerm, HyprPerf, HyprNote, HyprCalc et
+KFiles, KTerm, KPerf, KNotes, KCalc et
 HyprIndex (le démon d'index de fichiers, `crates/hyprdesk-index`) ont chacun
-leur dépôt ([hyprfiles](https://github.com/jacquesh82/hyprfiles),
-[hyprterm](https://github.com/jacquesh82/hyprterm),
-[hyprperf](https://github.com/jacquesh82/hyprperf),
-[hyprnote](https://github.com/jacquesh82/hyprnote),
-[hyprcalc](https://github.com/jacquesh82/hyprcalc),
+leur dépôt ([kinesis-scout](https://github.com/jacquesh82/kfiles),
+[kinesis-term](https://github.com/jacquesh82/kterm),
+[kinesis-perfmon](https://github.com/jacquesh82/kperf),
+[kinesis-note](https://github.com/jacquesh82/knotes),
+[kinesis-calc](https://github.com/jacquesh82/kcalc),
 [hyprindex](https://github.com/jacquesh82/hyprindex)), avec leur paquet et
 leur CI. Ce dépôt-ci fait foi : chaque push sur
 `main` qui les touche est synchronisé par `scripts/miroir.sh`

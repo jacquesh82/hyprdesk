@@ -1,4 +1,4 @@
-//! HyprStore (`hyprdesk-store`, lien `hyprstore`) : centre logiciel de
+//! HyprStore (`kinesis-store`, lien `hyprstore`) : centre logiciel de
 //! hyprdesk — paquets natifs, Flatpak et AppImage derrière un catalogue.
 
 mod ui;
@@ -7,11 +7,11 @@ use hyprdesk_store::{Registre, chemins::Chemins, diagnostics::Rapport, langue};
 use ui::{Demande, Page};
 
 const AIDE: &str = "\
-hyprdesk-store (HyprStore) — centre logiciel : paquets natifs, Flatpak, AppImage
+kinesis-store (KStore) — centre logiciel : paquets natifs, Flatpak, AppImage
 
-Usage : hyprdesk-store [--page <page>] [--search <texte>] [--app <id AppStream>] [--demo]
-        hyprdesk-store --diagnostics [--demo]
-        hyprdesk-store --version
+Usage : kinesis-store [--page <page>] [--search <texte>] [--app <id AppStream>] [--demo]
+        kinesis-store --diagnostics [--demo]
+        kinesis-store --version
 
   --page         page ouverte : accueil, applications, categories, installees,
                  mises-a-jour, operations, paquets, sources, parametres, diagnostics
@@ -66,12 +66,12 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::SUCCESS;
         }
         Err(e) => {
-            eprintln!("hyprdesk-store : {e}\n\n{AIDE}");
+            eprintln!("kinesis-store : {e}\n\n{AIDE}");
             return std::process::ExitCode::from(2);
         }
     };
     let Some(chemins) = Chemins::depuis_env() else {
-        eprintln!("hyprdesk-store : HOME absent, dossiers XDG introuvables");
+        eprintln!("kinesis-store : HOME absent, dossiers XDG introuvables");
         return std::process::ExitCode::FAILURE;
     };
     if diagnostics {
@@ -88,6 +88,9 @@ fn main() -> std::process::ExitCode {
     if let ui::instance::Role::Transmis = ui::instance::prendre(&chemins, &demande) {
         return std::process::ExitCode::SUCCESS;
     }
+    // « Mouvement réduit » du bureau, suivi tant que la fenêtre vit.
+    let _mouvement =
+        hyprdesk_theme_client::motion::follow_reduced(wonderful_iced::motion::set_reduced);
     let result = iced::application(
         move || ui::App::boot(chemins.clone(), demande.clone()),
         ui::App::update,
@@ -110,7 +113,7 @@ fn main() -> std::process::ExitCode {
     .default_font(iced::Font::with_name("Mindlog"))
     .run();
     if let Err(e) = result {
-        eprintln!("hyprdesk-store : {e}");
+        eprintln!("kinesis-store : {e}");
         return std::process::ExitCode::FAILURE;
     }
     std::process::ExitCode::SUCCESS

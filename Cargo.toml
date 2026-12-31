@@ -73,6 +73,10 @@ members = [
     "crates/hyprdesk-disk",
     "crates/hyprdesk-note",
     "crates/hyprnote-plugin",
+    # Cortex : moteur d'intelligence local partagé entre les applications
+    # (bureau, navigateur Frost, futures applications). Crates autonomes :
+    # ni hyprdesk, ni iced, ni Lua ; le socle ne dépend que de serde.
+    "crates/cortex-core",
 ]
 default-members = [
     ".",
@@ -150,6 +154,9 @@ iced = { version = "0.14", features = ["advanced", "canvas", "image", "svg", "to
 mlua = { version = "0.12", features = ["lua54", "vendored"] }
 # IPC Hyprland partagé avec mindlog.hyprland_tools (MIT), épinglé sur un commit poussé.
 hyprpanel-core = { version = "0.1.0", git = "https://github.com/jacquesh82/mindlog.hyprland_tools", rev = "275671f" }
+# Widgets animés pour iced (verre liquide, fondus, nombre roulant, contrôles),
+# communs au bureau et à ses applications ; épinglé sur un commit poussé.
+wonderful_iced = { version = "0.2.1", git = "https://github.com/jacquesh82/wonderful_iced", rev = "1ef063d" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "process", "sync", "fs", "signal"] }
 notify = "8.2"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "ico", "bmp", "gif"] }
@@ -167,7 +174,7 @@ serde_json = "1"
 rqrr = "0.11"
 # Cast vers la zone vidéo (MLG-217, MLG-218) : QR code de la page du
 # téléphone, socket SSDP partagée (SO_REUSEPORT) du récepteur DIAL.
-qrcode = { version = "0.14", default-features = false }
+qrcode = { version = "0.15", default-features = false }
 socket2 = { version = "0.6", features = ["all"] }
 toml = "1.2"
 thiserror = "2"

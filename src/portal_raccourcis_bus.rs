@@ -34,9 +34,10 @@ use crate::portal_socle::OBJECT_PATH;
 /// Liste `a(sa{sv})` de la spec.
 pub type ListeSpec = Vec<(String, HashMap<String, OwnedValue>)>;
 
-/// Le dossier de configuration de hyprdesk (celui de settings.lua).
+/// Le dossier qui accompagne la configuration de hyprdesk.
 pub fn dossier_config() -> PathBuf {
-    crate::config::default_path().with_file_name("hyprdesk")
+    let config = crate::config::default_path();
+    crate::config::dossier_annexe(config.parent().unwrap_or(std::path::Path::new(".")))
 }
 
 /// La réponse du dialogue sans le montrer (les tests) : les raccourcis de

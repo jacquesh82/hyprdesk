@@ -470,7 +470,7 @@ impl App {
     }
 
     pub fn title(&self) -> String {
-        format!("HyprPerf — {}", self.onglet.titre())
+        format!("KPerf — {}", self.onglet.titre())
     }
 
     pub fn theme(&self) -> Theme {

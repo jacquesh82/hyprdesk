@@ -13,7 +13,43 @@ use std::{
     time::SystemTime,
 };
 
-pub type Cancel = std::sync::Arc<AtomicBool>;
+/// Ce qui commande une tâche de fond : l'arrêt, et la pause que respectent
+/// les copies, les déplacements et les archives.
+#[derive(Debug, Default)]
+pub struct Signal {
+    cancel: AtomicBool,
+    paused: AtomicBool,
+}
+
+impl Signal {
+    pub fn pause(&self, on: bool) {
+        self.paused.store(on, Ordering::Relaxed);
+    }
+
+    pub fn paused(&self) -> bool {
+        self.paused.load(Ordering::Relaxed)
+    }
+}
+
+/// L'arrêt seul, pour ce qui ne se met pas en pause.
+impl std::ops::Deref for Signal {
+    type Target = AtomicBool;
+
+    fn deref(&self) -> &AtomicBool {
+        &self.cancel
+    }
+}
+
+pub type Cancel = std::sync::Arc<Signal>;
+
+/// Attend la fin d'une pause ; l'arrêt passe avant elle.
+pub fn checkpoint(signal: &Signal) -> io::Result<()> {
+    while signal.paused() {
+        cancelled(signal)?;
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    cancelled(signal)
+}
 
 pub fn cancelled(cancel: &AtomicBool) -> io::Result<()> {
     if cancel.load(Ordering::Relaxed) {

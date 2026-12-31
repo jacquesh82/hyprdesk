@@ -45,6 +45,9 @@ mkdir -p "$racine/usr/bin"
 ln -s "../lib/$nom/hyprdesk" "$racine/usr/bin/$nom"
 # Kinesis se règle par sa commande, dans sa session ou hors d'elle.
 ln -s "../lib/$nom/kinesis" "$racine/usr/bin/kinesis"
+# Les Réglages : le bureau sous un second nom (src/ui/reglages.rs), avec son
+# entrée de menu. Une fenêtre comme une autre, même bureau arrêté (MLG-800).
+ln -s "../lib/$nom/hyprdesk" "$racine/usr/bin/kinesis-settings"
 
 mkdir -p "$part/polkit-1/actions"
 "$lib/hyprdesk-helper" policy --path "/usr/lib/$nom/hyprdesk-helper" \
@@ -52,6 +55,9 @@ mkdir -p "$part/polkit-1/actions"
 chmod 644 "$part/polkit-1/actions"/*
 a=assets/kinesis_desktop
 install -Dm644 "$a/$nom.desktop" "$part/wayland-sessions/$nom.desktop"
+install -Dm644 "$a/kinesis-settings.desktop" "$part/applications/kinesis-settings.desktop"
+install -Dm644 packaging/reglages/hyprdesk-settings.svg \
+    "$part/icons/hicolor/scalable/apps/kinesis-settings.svg"
 install -Dm644 "$a/$nom.portal" "$part/xdg-desktop-portal/portals/$nom.portal"
 install -Dm644 "$a/kinesis-portals.conf" "$part/xdg-desktop-portal/kinesis-portals.conf"
 install -Dm644 "$a/$nom-portal.dbus.service" \

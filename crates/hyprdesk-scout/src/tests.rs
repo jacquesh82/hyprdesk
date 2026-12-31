@@ -7,6 +7,7 @@ use crate::{
     operations::{self, Collision, Operation},
     preview,
 };
+use std::time::Duration;
 use std::{
     ffi::OsString,
     fs,
@@ -595,6 +596,132 @@ fn cross_volume_move_preserves_contents_and_xattrs() {
     }
 }
 
+/// Un dossier de départ et un d'arrivée sur deux systèmes de fichiers.
+fn two_volumes() -> Option<(tempfile::TempDir, tempfile::TempDir)> {
+    use std::os::unix::fs::MetadataExt;
+    let destination = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let volume = destination.path().metadata().unwrap().dev();
+    let origin = [std::env::temp_dir(), "/dev/shm".into()]
+        .iter()
+        .filter_map(|root| tempfile::tempdir_in(root).ok())
+        .find(|dir| dir.path().metadata().is_ok_and(|meta| meta.dev() != volume));
+    if origin.is_none() {
+        eprintln!("Cross-volume check requires a second file system");
+    }
+    Some((origin?, destination))
+}
+
+fn cut_to(source: &Path, destination: &Path, collision: Collision) -> operations::Outcome {
+    operations::execute(
+        Operation::Transfer {
+            sources: vec![source.into()],
+            destination: destination.into(),
+            cut: true,
+            collision,
+        },
+        &Cancel::default(),
+        |_| {},
+    )
+}
+
+#[test]
+fn cross_volume_folder_move_keeps_the_whole_tree() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let Some((origin, destination)) = two_volumes() else {
+        return;
+    };
+    let source = origin.path().join("machines");
+    fs::create_dir_all(source.join("disques/vide")).unwrap();
+    fs::write(source.join("notes.txt"), "à garder").unwrap();
+    let disk = source.join("disques/disque.img");
+    let file = fs::File::create(&disk).unwrap();
+    // Fichier creux, comme l'image d'un disque.
+    file.set_len(64 << 20).unwrap();
+    drop(file);
+    fs::set_permissions(&disk, fs::Permissions::from_mode(0o600)).unwrap();
+    std::os::unix::fs::symlink("disques/disque.img", source.join("lien")).unwrap();
+    std::os::unix::fs::symlink("nulle-part", source.join("lien mort")).unwrap();
+    let before = disk.metadata().unwrap();
+
+    let outcome = cut_to(&source, destination.path(), Collision::Stop);
+
+    assert_eq!(outcome.completed, 1, "{:?}", outcome.errors);
+    let target = destination.path().join("machines");
+    assert_eq!(outcome.relocations, vec![(source.clone(), target.clone())]);
+    assert!(outcome.undo.is_empty());
+    // Ni source, ni dossier de préparation, d'un côté comme de l'autre.
+    assert_eq!(fs::read_dir(origin.path()).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(destination.path()).unwrap().count(), 1);
+    assert_eq!(
+        fs::read_to_string(target.join("notes.txt")).unwrap(),
+        "à garder"
+    );
+    assert!(target.join("disques/vide").is_dir());
+    let after = target.join("disques/disque.img").metadata().unwrap();
+    assert_eq!(
+        (after.len(), after.mode(), after.mtime_nsec()),
+        (before.len(), before.mode(), before.mtime_nsec())
+    );
+    assert!(after.blocks() * 512 < after.len(), "le fichier reste creux");
+    assert_eq!(
+        fs::read_link(target.join("lien mort")).unwrap(),
+        Path::new("nulle-part")
+    );
+}
+
+/// Ce qui ne pourra pas être lu ou retiré se dit avant de copier, et
+/// l'administrateur peut reprendre.
+#[test]
+fn cross_volume_folder_move_refuses_before_copying() {
+    use std::os::unix::fs::PermissionsExt;
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let Some((origin, destination)) = two_volumes() else {
+        return;
+    };
+    let source = origin.path().join("machines");
+    fs::create_dir_all(source.join("fermé")).unwrap();
+    fs::write(source.join("fermé/a.txt"), "a").unwrap();
+    for (path, mode) in [("fermé/a.txt", 0o000), ("fermé", 0o555)] {
+        let path = source.join(path);
+        let usual = path.metadata().unwrap().permissions();
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+        let outcome = cut_to(&source, destination.path(), Collision::Stop);
+        fs::set_permissions(&path, usual).unwrap();
+        assert!(outcome.denied, "{:?}", outcome.errors);
+        assert!(outcome.errors[0].contains("fermé"), "{:?}", outcome.errors);
+        assert_eq!(fs::read_dir(destination.path()).unwrap().count(), 0);
+        assert_eq!(fs::read_to_string(source.join("fermé/a.txt")).unwrap(), "a");
+    }
+}
+
+#[test]
+fn cross_volume_folder_move_respects_collisions() {
+    let Some((origin, destination)) = two_volumes() else {
+        return;
+    };
+    let source = origin.path().join("machines");
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("a.txt"), "nouveau").unwrap();
+    let taken = destination.path().join("machines");
+    fs::create_dir(&taken).unwrap();
+    fs::write(taken.join("a.txt"), "ancien").unwrap();
+
+    let stopped = cut_to(&source, destination.path(), Collision::Stop);
+    assert_eq!((stopped.completed, stopped.errors.len()), (0, 1));
+    let skipped = cut_to(&source, destination.path(), Collision::Skip);
+    assert_eq!(skipped.skipped, 1);
+    assert!(source.join("a.txt").exists());
+
+    let kept = cut_to(&source, destination.path(), Collision::KeepBoth);
+    assert_eq!(kept.completed, 1, "{:?}", kept.errors);
+    assert!(!source.exists());
+    let read = |name: &str| fs::read_to_string(destination.path().join(name)).unwrap();
+    assert_eq!(read("machines/a.txt"), "ancien");
+    assert_eq!(read("machines (1)/a.txt"), "nouveau");
+}
+
 #[test]
 fn pdf_provider_renders_a_local_page_when_available() {
     use std::{
@@ -916,6 +1043,7 @@ fn scout_reads_resolved_typography_and_validated_smartui_icons() {
         icons_stamp: 0,
         smartui_pack: true,
         window_profile: None,
+        reduced_motion: false,
     };
     fs::write(&desktop_file, serde_json::to_vec(&desktop).unwrap()).unwrap();
     fs::write(
@@ -1149,6 +1277,172 @@ fn transfers_report_bytes() {
     assert_eq!(reports.last().unwrap().total_bytes, 0);
 }
 
+/// Un fichier creux ne compte que pour ses données : c'est ce que le disque
+/// lit et écrit.
+#[test]
+fn a_sparse_file_counts_for_its_data() {
+    use std::os::unix::fs::{FileExt, MetadataExt};
+    let root = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let source = root.path().join("disque.img");
+    let file = std::fs::File::create(&source).unwrap();
+    file.write_all_at(&vec![7; 1 << 20], 0).unwrap();
+    file.set_len(256 << 20).unwrap();
+    file.sync_all().unwrap();
+    let used = file.metadata().unwrap().blocks() * 512;
+    if used >= 256 << 20 {
+        eprintln!("This file system has no sparse files");
+        return;
+    }
+    let destination = root.path().join("destination");
+    std::fs::create_dir(&destination).unwrap();
+    let mut reports = Vec::new();
+    operations::execute(
+        Operation::Transfer {
+            sources: vec![source],
+            destination,
+            cut: false,
+            collision: Collision::Stop,
+        },
+        &Cancel::default(),
+        |progress| reports.push(progress),
+    );
+    let last = reports.last().unwrap();
+    assert_eq!((last.bytes, last.total_bytes), (used, used));
+}
+
+/// Vers un autre volume, la comparaison se voit et compte dans la barre.
+/// Suspendue, elle n'avance plus et la source reste ; arrêtée pendant la
+/// pause, rien n'est laissé à l'arrivée.
+#[test]
+fn a_cross_volume_move_pauses_resumes_and_stops() {
+    use crate::operations::Phase;
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
+    for (phase, stop) in [
+        (Phase::Copy, false),
+        (Phase::Check, false),
+        (Phase::Copy, true),
+        (Phase::Check, true),
+    ] {
+        let Some((origin, destination)) = two_volumes() else {
+            return;
+        };
+        let source = origin.path().join("machines");
+        std::fs::create_dir(&source).unwrap();
+        for index in 0..4 {
+            std::fs::write(
+                source.join(format!("{index}.img")),
+                vec![index + 1; 4 << 20],
+            )
+            .unwrap();
+        }
+        let cancel = Cancel::default();
+        let count = AtomicUsize::new(0);
+        let reports = Mutex::new(Vec::new());
+        let outcome = std::thread::scope(|scope| {
+            let work = scope.spawn(|| {
+                operations::execute(
+                    Operation::Transfer {
+                        sources: vec![source.clone()],
+                        destination: destination.path().to_path_buf(),
+                        cut: true,
+                        collision: Collision::Stop,
+                    },
+                    &cancel,
+                    |progress| {
+                        let first = count.load(Ordering::SeqCst) == 0;
+                        if first && progress.phase == phase {
+                            cancel.pause(true);
+                            count.fetch_add(1, Ordering::SeqCst);
+                        }
+                        reports.lock().unwrap().push(progress);
+                    },
+                )
+            });
+            while count.load(Ordering::SeqCst) == 0 {
+                assert!(!work.is_finished());
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            std::thread::sleep(Duration::from_millis(150));
+            let seen = reports.lock().unwrap().len();
+            std::thread::sleep(Duration::from_millis(400));
+            assert_eq!(reports.lock().unwrap().len(), seen, "{phase:?}");
+            assert!(!work.is_finished());
+            assert_eq!(std::fs::read_dir(&source).unwrap().count(), 4);
+            assert!(!destination.path().join("machines").exists());
+            if stop {
+                cancel.store(true, Ordering::SeqCst);
+            } else {
+                cancel.pause(false);
+            }
+            work.join().unwrap()
+        });
+        let left = std::fs::read_dir(destination.path()).unwrap().count();
+        assert_eq!(outcome.cancelled, stop, "{:?}", outcome.errors);
+        assert_eq!(source.exists(), stop);
+        assert_eq!(left, usize::from(!stop));
+        if stop {
+            assert_eq!(std::fs::read_dir(&source).unwrap().count(), 4);
+            continue;
+        }
+        let reports = reports.into_inner().unwrap();
+        let total = 16 << 20;
+        assert!(reports.iter().any(|p| p.phase == Phase::Check));
+        assert!(reports.iter().any(|p| p.phase == Phase::Finish));
+        assert!(
+            reports
+                .windows(2)
+                .all(|pair| pair[0].share() <= pair[1].share())
+        );
+        let last = reports.last().unwrap();
+        assert_eq!((last.bytes, last.checked), (total, total));
+        assert_eq!((last.total_bytes, last.total_checked), (total, total));
+    }
+}
+
+/// Un outil lancé pour une opération (cp, 7z, tar) s'arrête vraiment
+/// pendant la pause, puis repart.
+#[test]
+fn a_pause_holds_the_tool() {
+    let root = tempfile::tempdir().unwrap();
+    let log = root.path().join("log");
+    let mut command = std::process::Command::new("sh");
+    command
+        .args(["-c", "while :; do echo x >> \"$0\"; sleep 0.01; done"])
+        .arg(&log);
+    let size = || std::fs::metadata(&log).map_or(0, |meta| meta.len());
+    let wait = |more_than: u64| {
+        let start = std::time::Instant::now();
+        while size() <= more_than {
+            assert!(start.elapsed().as_secs() < 10);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let signal = Cancel::default();
+    let mut tool = crate::archive::Tool::spawn(&mut command).unwrap();
+    wait(0);
+    signal.pause(true);
+    assert!(tool.poll(&signal).unwrap().is_none());
+    std::thread::sleep(Duration::from_millis(100));
+    let held = size();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(size(), held);
+    signal.pause(false);
+    assert!(tool.poll(&signal).unwrap().is_none());
+    wait(held);
+    // Arrêté en pleine pause.
+    signal.pause(true);
+    tool.poll(&signal).unwrap();
+    signal.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert!(tool.poll(&signal).is_err());
+    drop(tool);
+    let stopped = size();
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(size(), stopped);
+}
+
 #[test]
 fn lasso_finds_covered_items() {
     use crate::browser::{
@@ -1211,7 +1505,7 @@ fn lasso_finds_covered_items() {
     assert_eq!(lasso_hits(list, 3, width, area), vec![2]);
 }
 
-/// `hyprdesk-scout drop`, lancé par le bureau (MLG-515), avec les arguments
+/// `kinesis-scout drop`, lancé par le bureau (MLG-515), avec les arguments
 /// que construit `hyprdesk_files::bridge::drop_args`.
 #[test]
 fn drop_command_from_the_desktop() {
@@ -1228,7 +1522,7 @@ fn drop_command_from_the_desktop() {
             ctrl: true,
             shift: false,
         },
-        Some("Documents · HyprFiles"),
+        Some("Documents · KFiles"),
     );
     let Ok(crate::cli::Cli::Run(crate::cli::Request::Drop {
         paths,
@@ -1239,7 +1533,7 @@ fn drop_command_from_the_desktop() {
         panic!("drop");
     };
     assert_eq!(paths, vec![PathBuf::from("/home/u/Bureau/a b.txt")]);
-    assert_eq!(window.as_deref(), Some("Documents · HyprFiles"));
+    assert_eq!(window.as_deref(), Some("Documents · KFiles"));
     assert!(keys.ctrl && !keys.shift);
     assert!(crate::cli::parse(vec!["drop".into()], &roots).is_err());
     assert!(crate::cli::parse(vec!["drop".into(), "--jump".into(), "/a".into()], &roots).is_err());
@@ -1256,14 +1550,14 @@ fn windows_on_the_shown_workspace() {
           "specialWorkspace": { "id": -98, "name": "special:magic" } }
     ]);
     let clients = serde_json::json!([
-        { "pid": 10, "title": "Home · HyprFiles", "workspace": { "id": 4, "name": "4" } },
-        { "pid": 10, "title": "Docs · HyprFiles", "workspace": { "id": 7, "name": "7" } },
-        { "pid": 10, "title": "Magic · HyprFiles", "workspace": { "name": "special:magic" } },
+        { "pid": 10, "title": "Home · KFiles", "workspace": { "id": 4, "name": "4" } },
+        { "pid": 10, "title": "Docs · KFiles", "workspace": { "id": 7, "name": "7" } },
+        { "pid": 10, "title": "Magic · KFiles", "workspace": { "name": "special:magic" } },
         { "pid": 11, "title": "Autre", "workspace": { "id": 7, "name": "7" } }
     ]);
     assert_eq!(
         crate::hyprland::titles_shown(&monitors, &clients, 10),
-        ["Docs · HyprFiles", "Magic · HyprFiles"]
+        ["Docs · KFiles", "Magic · KFiles"]
     );
     assert!(crate::hyprland::titles_shown(&monitors, &clients, 12).is_empty());
     assert!(crate::hyprland::titles_shown(&serde_json::json!([]), &clients, 10).is_empty());
@@ -1274,16 +1568,16 @@ fn windows_on_the_shown_workspace() {
 #[test]
 fn window_brought_to_front() {
     let clients = serde_json::json!([
-        { "address": "0xa", "pid": 10, "title": "Home · HyprFiles", "focusHistoryID": 5,
+        { "address": "0xa", "pid": 10, "title": "Home · KFiles", "focusHistoryID": 5,
           "at": [0, 0], "size": [800, 600] },
-        { "address": "0xb", "pid": 10, "title": "Home · HyprFiles", "focusHistoryID": 2,
+        { "address": "0xb", "pid": 10, "title": "Home · KFiles", "focusHistoryID": 2,
           "at": [1000, 100], "size": [800, 600] },
-        { "address": "0xc", "pid": 11, "title": "Home · HyprFiles", "focusHistoryID": 0,
+        { "address": "0xc", "pid": 11, "title": "Home · KFiles", "focusHistoryID": 0,
           "at": [0, 0], "size": [800, 600] }
     ]);
     let find = |title, pid| crate::hyprland::address_in(&clients, title, pid);
-    assert_eq!(find("Home · HyprFiles", 10).as_deref(), Some("0xb"));
-    assert_eq!(find("Docs · HyprFiles", 10), None);
+    assert_eq!(find("Home · KFiles", 10).as_deref(), Some("0xb"));
+    assert_eq!(find("Docs · KFiles", 10), None);
     let warp = |x: i32, y: i32, address| {
         crate::hyprland::warp_target(&clients, &serde_json::json!({ "x": x, "y": y }), address)
     };
@@ -1479,7 +1773,7 @@ fn double_click_opens_the_default_app_of_the_name_not_the_content() {
             desktop_app("archives", "Archives", "archives %U", &["application/zstd"]),
             desktop_app(
                 crate::desktop::APP_ID,
-                "HyprFiles",
+                "KFiles",
                 "hyprfiles %U",
                 &["text/plain"],
             ),
@@ -1972,7 +2266,7 @@ fn the_default_app_is_shared_by_every_selected_type() {
         vec![
             desktop_app("vlc", "VLC", "vlc %U", &["video/mp4", "audio/flac"]),
             desktop_app("mpv", "mpv", "mpv %U", &["video/mp4", "audio/flac"]),
-            desktop_app(crate::desktop::APP_ID, "HyprFiles", "f %U", &["video/mp4"]),
+            desktop_app(crate::desktop::APP_ID, "KFiles", "f %U", &["video/mp4"]),
         ],
         &[
             "[Default Applications]\nvideo/mp4=io.github.jacquesh82.HyprFiles.desktop;mpv.desktop\naudio/flac=vlc.desktop\n",
@@ -2155,4 +2449,25 @@ fn live_search_bench() {
         listing.entries.len(),
         listing.partial
     );
+}
+
+/// Les réglages d'avant le nom KFiles le portent écrit : repris ; un nom
+/// choisi reste (MLG-830).
+#[test]
+fn saved_former_name_becomes_kfiles() {
+    let dir = tempfile::tempdir().unwrap();
+    let roots = crate::config::Roots {
+        home: dir.path().into(),
+        config: dir.path().join("config"),
+        data: dir.path().join("data"),
+        state: dir.path().join("state"),
+    };
+    for (saved, shown) in [("HyprFiles", "KFiles"), ("Mes fichiers", "Mes fichiers")] {
+        let settings = crate::config::Settings {
+            name: saved.into(),
+            ..Default::default()
+        };
+        config::save(&roots.settings(), &settings).unwrap();
+        assert_eq!(crate::config::Settings::load(&roots).unwrap().name, shown);
+    }
 }

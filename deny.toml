@@ -70,9 +70,12 @@ wildcards = "deny"
 allow-wildcard-paths = true
 
 [sources]
-# crates.io, et le seul dépôt git autorisé : mindlog.hyprland_tools
-# (hyprpanel-core, épinglé par commit dans Cargo.toml).
+# crates.io, et les deux seuls dépôts git autorisés, épinglés par commit dans
+# Cargo.toml : mindlog.hyprland_tools (hyprpanel-core) et wonderful_iced.
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = ["https://github.com/jacquesh82/mindlog.hyprland_tools"]
+allow-git = [
+    "https://github.com/jacquesh82/mindlog.hyprland_tools",
+    "https://github.com/jacquesh82/wonderful_iced",
+]

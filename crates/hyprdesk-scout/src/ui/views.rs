@@ -909,7 +909,7 @@ impl<'a> Ui<'a> {
                 .anchor_right()
                 .width(Fill),
         ]
-        .push(self.job_strip())
+        .push(self.job_strip(browser.size.width))
         .spacing(7)
         .align_y(Alignment::Center);
         self.panel(path, self.design.background, 9.)

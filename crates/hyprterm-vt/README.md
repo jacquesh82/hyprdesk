@@ -1,6 +1,6 @@
 # hyprterm-vt
 
-Moteur de terminal de HyprTerm : portage en Rust du cœur de
+Moteur de terminal de KTerm : portage en Rust du cœur de
 [kitty](https://sw.kovidgoyal.net/kitty/), sans entrée-sortie ni interface.
 
 | Module | Source kitty | État |

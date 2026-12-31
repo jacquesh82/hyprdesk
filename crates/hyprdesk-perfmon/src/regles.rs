@@ -214,6 +214,7 @@ pub(crate) fn nom_scope(programme: &str, n: u64) -> String {
 /// enveloppés.
 fn deja_place(prog: &str) -> bool {
     prog.starts_with("hyprdesk")
+        || prog.starts_with("kinesis")
         || prog.starts_with("hyprlock")
         || matches!(
             prog,

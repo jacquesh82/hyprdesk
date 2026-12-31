@@ -106,7 +106,7 @@ pub const ACTIONS: &[Action] = &[
     },
     Action {
         args: "files",
-        label: "Ouvrir les fichiers (HyprFiles)",
+        label: "Ouvrir les fichiers (KFiles)",
     },
     Action {
         args: "find",

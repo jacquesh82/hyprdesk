@@ -83,7 +83,7 @@ pub fn confier(
             .as_mut()
             .map(|m| m.remove(&id));
         if !pris {
-            tracing::info!("dialogue de fichiers : HyprFiles absent ou muet, carte du socle");
+            tracing::info!("dialogue de fichiers : KFiles absent ou muet, carte du socle");
             repli(Event::Ask { id, req, reply });
         }
     });
@@ -264,10 +264,11 @@ pub fn réponse_portail(req: &Request, réponse: Option<Reply>) -> Answer {
 /// portail. Hors Hyprland, rien.
 fn poser_règle() {
     let classe = CLASSE.replace('.', "\\\\.");
+    let épinglé = crate::portal_fenetre::demandeur_épinglé();
     let lua = format!(
         "if __hyprfiles_chooser then pcall(function() __hyprfiles_chooser:set_enabled(false) end) end\n\
          __hyprfiles_chooser = hl.window_rule({{ name = \"hyprfiles-chooser\", \
-         match = {{ class = \"^({classe})$\" }}, float = true, center = true }})\n"
+         match = {{ class = \"^({classe})$\" }}, float = true, pin = {épinglé}, center = true }})\n"
     );
     if let Err(e) = hyprpanel_core::ipc::eval(&lua) {
         tracing::debug!("règle des fenêtres de choix non posée : {e}");

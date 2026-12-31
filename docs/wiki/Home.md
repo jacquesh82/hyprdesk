@@ -1,6 +1,6 @@
 **A complete desktop environment for [Hyprland](https://hyprland.org), built on the freedesktop.org standards, that stays out of your way until you call it.**
 
-![hyprdesk desktop: HyprFiles showing a Pictures folder as thumbnails, HyprTerm with a colored git log, over the top bar, desktop icons, clock, calendar, and the dock](https://raw.githubusercontent.com/jacquesh82/hyprdesk/main/assets/screenshots/desktop.png)
+![hyprdesk desktop: KFiles showing a Pictures folder as thumbnails, KTerm with a colored git log, over the top bar, desktop icons, clock, calendar, and the dock](https://raw.githubusercontent.com/jacquesh82/hyprdesk/main/assets/screenshots/desktop.png)
 
 hyprdesk turns Hyprland into a full desktop without giving up tiling: a bar,
 a dock, a launcher, desktop icons and widgets, notifications, login and lock
@@ -28,7 +28,7 @@ expect from GNOME or KDE, drawn in hyprdesk's theme:
 - **XDG files**: desktop entries, icon themes, base and user directories,
   default apps in `hyprdesk-mimeapps.list`, and `~/.config/autostart`;
 - media players driven through **MPRIS**, recent files from
-  `recently-used.xbel` in the file dialog; HyprFiles follows the **Trash**
+  `recently-used.xbel` in the file dialog; KFiles follows the **Trash**
   specification and answers `org.freedesktop.FileManager1`, so *Show in
   folder* from any app opens it.
 
@@ -38,15 +38,18 @@ GTK, Qt, Electron and Flatpak apps find their dialogs and services in place.
 
 ## Current release: @VERSION@
 
-Settings open in a window of their own, and HyprDisk, a disk usage analyzer,
-joins the applications. HyprFiles manages partitions and remembers the view of
-every folder. Settings → Backup becomes a dashboard that restores from any
-repository. Two security fixes concern imported themes and automatic updates.
+hyprdesk now comes in two desktops: on Hyprland, and on Kinesis, our own
+compositor, as `kinesis_desktop`. Settings open in a window of their own, KDisk
+shows what takes up space on your disks, and the Panorama answers the finger.
+KFiles manages partitions, remembers the view of every folder and pauses its
+copies. Settings → Backup restores from any repository. The applications take
+Kinesis names, and three security fixes concern imported themes, automatic
+updates and D-Bus.
 
-Since 0.5, every application has a package of its own, HyprNote is a text
-editor with tabs and a file explorer, and hyprdesk runs without systemd, on
-OpenRC with elogind. In full desktop, windows can behave the Windows 11 or the
-macOS way, with matching title bars and snapping.
+Since 0.5, every application has a package of its own, KNotes is a text editor
+with tabs and a file explorer, and hyprdesk runs without systemd, on OpenRC
+with elogind. In full desktop, windows can behave the Windows 11 or the macOS
+way, with matching title bars and snapping.
 
 [What's new in @VERSION@](Release-Notes-@VERSION@) ·
 [What's new in 0.5.0](Release-Notes-0.5.0) ·
@@ -77,11 +80,11 @@ macOS way, with matching title bars and snapping.
 
 | Program | What it is | Repository |
 | --- | --- | --- |
-| **HyprFiles** (`hyprfiles`) | The file manager, native Rust and iced | [jacquesh82/hyprfiles](https://github.com/jacquesh82/hyprfiles) |
-| **HyprTerm** (`hyprterm`) | The terminal, with an engine ported from kitty | [jacquesh82/hyprterm](https://github.com/jacquesh82/hyprterm) |
-| **HyprPerf** (`hyprperf`) | The system monitor, with groups per application | [jacquesh82/hyprperf](https://github.com/jacquesh82/hyprperf) |
-| **HyprNote** (`hyprnote`) | The text editor, for notes, Markdown and configuration files | [jacquesh82/hyprnote](https://github.com/jacquesh82/hyprnote) |
-| **HyprCalc** (`hyprcalc`) | The calculator, scientific and graphing | [jacquesh82/hyprcalc](https://github.com/jacquesh82/hyprcalc) |
+| **KFiles** (`hyprfiles`) | The file manager, native Rust and iced | [jacquesh82/kfiles](https://github.com/jacquesh82/kfiles) |
+| **KTerm** (`hyprterm`) | The terminal, with an engine ported from kitty | [jacquesh82/kterm](https://github.com/jacquesh82/kterm) |
+| **KPerf** (`hyprperf`) | The system monitor, with groups per application | [jacquesh82/kperf](https://github.com/jacquesh82/kperf) |
+| **KNotes** (`hyprnote`) | The text editor, for notes, Markdown and configuration files | [jacquesh82/knotes](https://github.com/jacquesh82/knotes) |
+| **KCalc** (`hyprcalc`) | The calculator, scientific and graphing | [jacquesh82/kcalc](https://github.com/jacquesh82/kcalc) |
 | **HyprIndex** (`hyprdesk-index`) | The file index behind the `:f` search | [jacquesh82/hyprindex](https://github.com/jacquesh82/hyprindex) |
 
 These repositories are mirrors: [hyprdesk](https://github.com/jacquesh82/hyprdesk)

@@ -9,15 +9,20 @@ static FR: AtomicBool = AtomicBool::new(true);
 
 /// Choisit la langue au démarrage : `HYPRDESK_LANG`, sinon la langue
 /// réglée dans hyprdesk (`language = "fr"|"en"` de
-/// `~/.config/hypr/hyprdesk/settings.lua`, si hyprdesk est là), sinon
+/// `~/.config/hypr/hyprdesk/settings.lua`, si hyprdesk est là, ou de
+/// `kinesis.db`), sinon
 /// `LC_ALL`, `LC_MESSAGES`, `LANG`.
 pub fn choisir() {
     let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     let reglage = || {
         // Le bureau de cette session : hyprdesk, ou kinesis_desktop.
-        let dossier = hyprdesk_compositeur::bureau::dossier_config();
-        let src = std::fs::read_to_string(dossier.join("hyprdesk/settings.lua")).ok()?;
-        reglage_hyprdesk(&src).filter(|v| v != "auto")
+        hyprdesk_compositeur::base::reglage("language")
+            .or_else(|| {
+                let dossier = hyprdesk_compositeur::bureau::dossier_config();
+                let src = std::fs::read_to_string(dossier.join("hyprdesk/settings.lua")).ok()?;
+                reglage_hyprdesk(&src)
+            })
+            .filter(|v| v != "auto")
     };
     let choix = var("HYPRDESK_LANG")
         .or_else(reglage)
@@ -412,7 +417,7 @@ pub(crate) const EN: &[(&str, &str)] = &[
     ("Installation automatique", "Automatic install"),
     ("Télémétrie", "Telemetry"),
     ("Réglages lus dans {}", "Settings read from {}"),
-    ("Préférences de HyprStore.", "HyprStore preferences."),
+    ("Préférences de KStore.", "KStore preferences."),
     ("Diagnostic en cours…", "Running diagnostics…"),
     (
         "Lecture des outils et des caches.",

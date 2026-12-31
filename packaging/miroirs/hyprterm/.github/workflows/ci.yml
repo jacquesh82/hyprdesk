@@ -52,7 +52,7 @@ jobs:
 
           New-Item -ItemType Directory -Path unsigned | Out-Null
           $exe = 'unsigned/hyprterm-windows-x64.exe'
-          Copy-Item target/x86_64-pc-windows-msvc/dist/hyprdesk-term.exe $exe
+          Copy-Item target/x86_64-pc-windows-msvc/dist/kinesis-term.exe $exe
           $metadata = (Get-Item -LiteralPath $exe).VersionInfo
           $version = $metadata.ProductVersion
           if ($metadata.ProductName -cne 'HyprTerm' -or
@@ -143,7 +143,7 @@ jobs:
       - name: Archive
         run: |
           stage="hyprterm-${GITHUB_REF_NAME#v}-x86_64-linux"
-          bash packaging/hyprterm/install.sh --prefix "$stage/usr" --binary target/dist/hyprdesk-term
+          bash packaging/hyprterm/install.sh --prefix "$stage/usr" --binary target/dist/kinesis-term
           tar -czf "$stage.tar.gz" "$stage"
           sha256sum "$stage.tar.gz" > "$stage.tar.gz.sha256"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

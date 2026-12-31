@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
 license = "GPL-3.0-only"
-description = "Pseudo-terminal de HyprTerm : lancement du shell, lecture, écriture, taille, premier plan"
+description = "Pseudo-terminal de KTerm : lancement du shell, lecture, écriture, taille, premier plan"
 publish = false
 
 [target.'cfg(unix)'.dependencies]

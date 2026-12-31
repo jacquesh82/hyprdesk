@@ -7,14 +7,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 static FR: AtomicBool = AtomicBool::new(true);
 
 /// `HYPRDESK_LANG`, sinon la langue de hyprdesk quand il est là
-/// (`language = "…"` de settings.lua), sinon `LC_ALL`, `LC_MESSAGES`, `LANG`.
+/// (`language = "…"` de settings.lua, ou de kinesis.db), sinon `LC_ALL`, `LC_MESSAGES`, `LANG`.
 pub fn choisir() {
     let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     let reglage = || {
         // Le bureau de cette session : hyprdesk, ou kinesis_desktop.
-        let dossier = hyprdesk_compositeur::bureau::dossier_config();
-        let src = std::fs::read_to_string(dossier.join("hyprdesk/settings.lua")).ok()?;
-        reglage_hyprdesk(&src).filter(|v| v != "auto")
+        hyprdesk_compositeur::base::reglage("language")
+            .or_else(|| {
+                let dossier = hyprdesk_compositeur::bureau::dossier_config();
+                let src = std::fs::read_to_string(dossier.join("hyprdesk/settings.lua")).ok()?;
+                reglage_hyprdesk(&src)
+            })
+            .filter(|v| v != "auto")
     };
     let choix = var("HYPRDESK_LANG")
         .or_else(reglage)
@@ -219,10 +223,10 @@ const EN: &[(&str, &str)] = &[
     ("Appliquer", "Apply"),
     ("Écarter", "Discard"),
     (
-        "Les plugins ajoutent des fonctions à HyprNote. Les vôtres vont dans ~/.config/hyprnote/plugins ; ils n'agissent qu'avec les permissions affichées, et une modification vous est toujours proposée avant d'être appliquée.",
-        "Plugins add features to HyprNote. Yours go in ~/.config/hyprnote/plugins; they only act with the permissions shown, and a change is always shown to you before it is applied.",
+        "Les plugins ajoutent des fonctions à KNotes. Les vôtres vont dans ~/.config/hyprnote/plugins ; ils n'agissent qu'avec les permissions affichées, et une modification vous est toujours proposée avant d'être appliquée.",
+        "Plugins add features to KNotes. Yours go in ~/.config/hyprnote/plugins; they only act with the permissions shown, and a change is always shown to you before it is applied.",
     ),
-    ("livré avec HyprNote", "bundled with HyprNote"),
+    ("livré avec KNotes", "bundled with KNotes"),
     ("Couper", "Turn off"),
     ("Activer", "Turn on"),
     (
@@ -251,14 +255,14 @@ const EN: &[(&str, &str)] = &[
     ("Renommer", "Rename"),
     ("Prendre comme racine", "Use as root"),
     ("Copier le chemin", "Copy path"),
-    ("Montrer dans HyprFiles", "Show in HyprFiles"),
+    ("Montrer dans KFiles", "Show in KFiles"),
     ("Montrer dans les fichiers", "Show in file manager"),
     ("Mettre à la corbeille", "Move to trash"),
     ("« {} » mis à la corbeille", "“{}” moved to the trash"),
     ("Explorateur de fichiers", "File explorer"),
     (
-        "intégré à HyprNote, avec les composants de HyprFiles",
-        "built into HyprNote, with HyprFiles components",
+        "intégré à KNotes, avec les composants de KFiles",
+        "built into KNotes, with KFiles components",
     ),
     (
         "Parcourt les dossiers dans le volet de gauche (onglet Fichiers) : ouvrir dans un onglet, créer, renommer, mettre à la corbeille, glisser vers d'autres applications.",

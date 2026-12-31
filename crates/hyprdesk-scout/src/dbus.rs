@@ -40,7 +40,7 @@ impl FileManager {
             .ok_or_else(|| fdo::Error::InvalidArgs("Expected local file URIs".into()))?;
         self.0
             .try_send(create(paths))
-            .map_err(|_| fdo::Error::Failed("HyprFiles is busy".into()))
+            .map_err(|_| fdo::Error::Failed("KFiles is busy".into()))
     }
 }
 
@@ -100,7 +100,7 @@ pub fn subscription() -> impl Stream<Item = Result<Request, String>> {
     })
 }
 
-/// `hyprdesk-scout --show-in-folder on | off | serve`.
+/// `kinesis-scout --show-in-folder on | off | serve`.
 pub fn command(arguments: &[OsString]) -> ExitCode {
     let data = crate::config::Roots::new().data_home();
     let result = match arguments {
@@ -126,7 +126,7 @@ pub fn command(arguments: &[OsString]) -> ExitCode {
     match result {
         Ok(_) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("hyprdesk-scout · {NAME}: {error}");
+            eprintln!("kinesis-scout · {NAME}: {error}");
             ExitCode::FAILURE
         }
     }
@@ -142,7 +142,7 @@ fn program() -> std::io::Result<PathBuf> {
     Ok(std::env::var_os("PATH")
         .into_iter()
         .flat_map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
-        .map(|folder| folder.join("hyprdesk-scout"))
+        .map(|folder| folder.join("kinesis-scout"))
         .find(|program| program.is_absolute() && program.is_file())
         .unwrap_or(own))
 }
@@ -169,7 +169,7 @@ fn reload() {
     let _ = runtime.block_on(async { tokio::time::timeout(Duration::from_secs(3), ask).await });
 }
 
-/// Le service, sans fenêtre : chaque demande est confiée à `hyprdesk-scout
+/// Le service, sans fenêtre : chaque demande est confiée à `kinesis-scout
 /// reveal`, qui la passe à HyprFiles s'il tourne ou l'ouvre.
 fn serve() -> std::io::Result<()> {
     let program = std::env::current_exe()?;
@@ -223,7 +223,7 @@ fn launch(program: &Path, request: Request) {
         .spawn();
     // Le processus fini est ramassé par tokio.
     if let Err(error) = child {
-        eprintln!("hyprdesk-scout · {NAME}: {error}");
+        eprintln!("kinesis-scout · {NAME}: {error}");
     }
 }
 

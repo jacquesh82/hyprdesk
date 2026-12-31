@@ -27,7 +27,11 @@ pub enum Holder {
 pub fn holder_from(pid: Option<u32>, comm: Option<String>) -> Holder {
     match (pid, comm) {
         (None, _) => Holder::Free,
-        (Some(_), Some(c)) if c == "hyprdesk" || c.starts_with("hyprdesk-") => Holder::Hyprdesk(c),
+        (Some(_), Some(c))
+            if c == "hyprdesk" || c.starts_with("hyprdesk-") || c.starts_with("kinesis-") =>
+        {
+            Holder::Hyprdesk(c)
+        }
         (Some(p), c) => Holder::Other(c.unwrap_or_else(|| format!("pid {p}"))),
     }
 }

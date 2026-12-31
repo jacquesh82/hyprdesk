@@ -185,7 +185,7 @@ impl Keymap {
 
     pub fn name(self, lang: Lang) -> &'static str {
         match self {
-            Self::Hyprfiles => "HyprFiles",
+            Self::Hyprfiles => "KFiles",
             Self::Explorer => lang.get("Explorer"),
             Self::Finder => "Finder",
             Self::Nautilus => "Nautilus",

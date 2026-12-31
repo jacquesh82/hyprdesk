@@ -43,7 +43,7 @@ pub fn lance_hyprnote(commande: &str) -> bool {
         .split_whitespace()
         .next()
         .and_then(|c| std::path::Path::new(c).file_name())
-        .is_some_and(|n| n == "hyprnote" || n == "hyprdesk-note")
+        .is_some_and(|n| n == "hyprnote" || n == "kinesis-note" || n == "hyprdesk-note")
 }
 
 /// Lance la commande sur le workspace actif de l'écran (celui qui a le
@@ -82,6 +82,7 @@ mod tests {
     fn hyprnote_reconnu() {
         assert!(lance_hyprnote(HYPRNOTE));
         assert!(lance_hyprnote("/home/a/.local/bin/hyprnote --new"));
+        assert!(lance_hyprnote("kinesis-note"));
         assert!(lance_hyprnote("hyprdesk-note"));
         assert!(!lance_hyprnote("gnome-text-editor"));
         assert!(!lance_hyprnote(""));

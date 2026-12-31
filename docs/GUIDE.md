@@ -39,17 +39,21 @@ pick them, and nothing outside your session changes. If your Hyprland
 version is older than 0.57, the assistant offers to update it. Log back into
 Hyprland after that update.
 
-Its first question is the mode. **Inside Hyprland** (`--mode hyprland`, the
-default on a first install) keeps your Hyprland session and login manager;
-hyprdesk starts from `hyprland.lua`. **Full desktop** (`--mode full`) also
-sets up the hyprdesk login screen (greetd) and the “hyprdesk” session. The
-mode is kept (`install_mode`), shown by `hyprdesk doctor` (“Installation”
+Its first question is the compositor (`--compositor kinesis|hyprland`).
+**Kinesis**, the default, comes with the desktop and does not need Hyprland;
+**Hyprland** needs version 0.57 or newer, installed first. The second is the
+mode. **Full install** (`--mode full`, the default with Kinesis on a first
+install) sets up the Kinesis login screen (greetd) and its session entries.
+**In the current session** (`--mode session`, the default on Hyprland) keeps
+your session and login manager; on Hyprland, the desktop starts from
+`hyprland.lua`. The mode is kept (`install_mode`), shown by `hyprdesk doctor` (“Installation”
 section) and by Settings → About; running the install again changes it.
 
 Under Wayland, `./scripts/install.sh` without options opens the assistant in
-a hyprdesk window (`hyprdesk install-wizard`), in the desktop's theme: the
-same questions, the summary, then the progress of each step and the end of
-the log. On a first install, hyprdesk is not there yet: the release package
+a hyprdesk window (`hyprdesk install-wizard`), in the desktop's theme. Its
+steps are numbered on the left, and those already seen open again with a click:
+the prerequisites first (the state of the computer, what is missing), then the
+same questions, the summary, and last the progress with the terminal. On a first install, hyprdesk is not there yet: the release package
 is downloaded and verified first (checksum, and signature when cosign is
 installed), and the assistant opens from the cache without installing
 anything; the install then reuses that package. With a polkit agent in the
@@ -59,8 +63,8 @@ or when the assistant cannot open (release without it, network), the
 questions are asked in the terminal and the reason is given in one line.
 
 Installed from the package alone, hyprdesk prints both modes after the
-install: inside Hyprland, the `hyprdesk snippet` lines (`hyprdesk start`);
-full desktop, `sudo hyprdesk greeter setup enable` as well.
+install: in the current session, the `hyprdesk snippet` lines (`hyprdesk start`);
+full install, `sudo hyprdesk greeter setup enable` as well.
 `hyprdesk config set install_mode hyprland|full` keeps the mode for doctor
 and Settings.
 
@@ -74,7 +78,7 @@ them. A fourth one, `hyprdesk-theme-engine`, owns the theme: Settings → Theme
 and `hyprdesk config set theme.*` go through the same engine. Another comes
 along: `hyprdesk-portal`, the freedesktop portal backend (file dialog,
 screenshots, screen sharing picker, global shortcuts, printing…). The
-applications (HyprFiles, HyprTerm, HyprPerf, HyprStore, HyprNote, HyprCalc, HyprDisk)
+applications (KFiles, KTerm, KPerf, KStore, KNotes, KCalc, KDisk)
 each have a package of their own, next to the desktop's.
 `install.sh`, `update.sh` and `uninstall.sh` install, update and remove all
 of them the same way, from the package or from a build; the install report
@@ -125,8 +129,9 @@ Optional dependencies (screenshots, OCR, Quick Look with mpv, Firefox or
 LibreOffice, backup with restic, printing with CUPS…) come from
 one table, [`packaging/dependances.tsv`](../packaging/dependances.tsv): the
 feature, the package on Arch, Debian/Ubuntu, Fedora and openSUSE, and what is
-probed. The installer's "Optional dependencies" step offers the missing ones
-(`--optional-deps ask|all|none`), `update.sh` offers those still missing after
+probed. The installer lists the missing ones, with the prerequisites, in its
+preflight checks, before anything changes; its "Optional dependencies" step
+installs them (`--optional-deps ask|all|none`), `update.sh` offers those still missing after
 an update, and `hyprdesk doctor` and the packages follow the same table.
 
 The script also adds one startup line to `hyprland.lua`, the same with systemd,
@@ -179,7 +184,8 @@ The installer can install missing build dependencies and use rustup in
 
 | Option | What it controls |
 | --- | --- |
-| `--mode full\|hyprland` | Full desktop (hyprdesk login screen through greetd, “hyprdesk” session) or inside Hyprland (your Hyprland session and login manager stay). Without it: the mode kept by the last install, else `full` if the hyprdesk login screen is already there, else `hyprland`. Kept in the configuration (`install_mode`); run the install again to change it (going back to `hyprland` gives back the previous login manager) |
+| `--compositor kinesis\|hyprland` | The compositor: `kinesis` installs `kinesis_desktop`, which brings it; `hyprland` installs `hyprdesk`, on a Hyprland 0.57 or newer already there. Without it: the one of the session or of the desktop already installed, else `kinesis` when the release has its package (from 0.6.0) or when building, else `hyprland`. `update.sh` and `uninstall.sh` take it too, for a computer with both desktops |
+| `--mode full\|session` | Full install (Kinesis login screen through greetd, session entries) or in the current session (your session and login manager stay). Without it: the mode kept by the last install, else `full` if the Kinesis login screen is already there; else, on a first install, `full` with Kinesis when greetd is possible here, `session` on Hyprland. Kept in the configuration (`install_mode`, where `session` is written `hyprland`, its former name, still accepted); run the install again to change it (going back to `session` gives back the previous login manager) |
 | `--defaults` | Use the default choices without the setup assistant |
 | `--plan` | Print the choices and steps (format of `scripts/install-plan.sh`) without changing anything |
 | `--lang fr\|en\|auto` | Choose the interface and installer language |
@@ -188,7 +194,7 @@ The installer can install missing build dependencies and use rustup in
 | `--greeter` / `--no-greeter` | `--greeter` is `--mode full`; `--no-greeter` leaves the login screen untouched this time, whatever the mode |
 | `--optional-deps ask\|all\|none` | Choose how to handle optional dependencies |
 | `--widget-deps` / `--no-widget-deps` | Install the programs of the Network, Bluetooth and power widgets (NetworkManager, bluez, power-profiles-daemon, brightnessctl) and start their services, or leave them out. Checked in the setup assistant. NetworkManager is not offered when another program runs the network (dhcpcd, systemd-networkd, iwd…), nor power-profiles-daemon next to TLP, tuned or auto-cpufreq |
-| `--hyprfiles`, `--hyprterm`, `--hyprperf`, `--hyprstore`, `--hyprnote`, `--hyprcalc`, `--hyprdisk` / `--no-…` | Install that application, or leave it out. Each is a checkbox of the setup assistant, checked by default, and is updated with hyprdesk. HyprNote becomes the default editor of text files (text, Markdown, YAML, JSON, XML, TOML, CSV, logs) that have none yet; an editor you chose stays the default |
+| `--hyprfiles`, `--hyprterm`, `--hyprperf`, `--hyprstore`, `--hyprnote`, `--hyprcalc`, `--hyprdisk` / `--no-…` | Install that application, or leave it out. Each is a checkbox of the setup assistant, checked by default, and is updated with hyprdesk. KNotes becomes the default editor of text files (text, Markdown, YAML, JSON, XML, TOML, CSV, logs) that have none yet; an editor you chose stays the default |
 | `--no-apps` | Leave out all six: the desktop alone |
 | `--lyra` / `--no-lyra` | Install the LYRA assistant, or not (off unless asked; kept if already installed) |
 | `--mymfa` / `--no-mymfa` | Install the myMFA keyring, its Secret Service integration, and PAM module, or not (off unless asked; kept if already installed) |
@@ -261,8 +267,8 @@ deleted. Packages installed for hyprdesk are offered for removal
 install time is not rolled back.
 
 A plain uninstall follows the install mode (the kept one, or `--mode
-full|hyprland`). Full desktop: your previous login screen comes back and the
-“hyprdesk” session goes. Inside Hyprland: your login manager stays as it is.
+full|session`). Full install: your previous login screen comes back and the
+“hyprdesk” session goes. In the current session: your login manager stays as it is.
 In both, the startup line leaves `hyprland.lua`, and the service, binaries,
 and font are removed; files that belong to the hyprdesk package stay with
 it, and the final list gives the command that removes the package. It
@@ -494,6 +500,16 @@ wallpaper stay as they are.
 | Windows 11 | in full desktop | a click brings a window to front and acts in it |
 | macOS | in full desktop | the first click only brings the window to front |
 
+**Choose step by step…**, at the top of the page, asks for the profile, how
+windows respond, and the mouse and keyboard, then shows what will change.
+Nothing is written before **Apply**; **Restore previous state** undoes it.
+
+**Basic actions** shows, under the chosen style, how to handle a window, a
+workspace, its zoom (with Kinesis) and a screen. These are the keys that really
+work here: a key turned off or taken elsewhere is not listed. Setting things by
+hand (focus, title bars, edges, style keys) is in the advanced settings of the
+page; a section you changed stays visible.
+
 A tiled workspace always keeps Hyprland's behavior, and a forced mode always
 wins over the profile. Both styles add title bars, resize windows from their
 edges and snap them together. What you change (in **Style**, or the focus in
@@ -617,8 +633,8 @@ often gathers several processes: they are all killed, hence the number. The
 shortcut is set in **Settings → Shortcuts** (`keys.force_quit`), in every
 desktop mode.
 
-**Open files.** `SUPER + E` opens HyprFiles (`hyprdesk-scout`), in every
-desktop mode (`hyprdesk files` from the command line). Without HyprFiles, the
+**Open files.** `SUPER + E` opens KFiles (`kinesis-scout`), in every
+desktop mode (`hyprdesk files` from the command line). Without KFiles, the
 file manager chosen in **Settings → Applications** opens instead, and
 `hyprdesk doctor` says so. The shortcut is set in **Settings → Shortcuts**
 (`keys.files`, `none` turns it off). If `hyprland.lua` or a file it loads
@@ -627,22 +643,22 @@ as a duplicate, and `hyprdesk hyprland-fix binds.lua:<line>` comments the
 line out.
 
 **Open a terminal.** `SUPER + Return` opens the terminal chosen in
-**Settings → Applications** (`hyprdesk term` on the command line): HyprTerm,
+**Settings → Applications** (`hyprdesk term` on the command line): KTerm,
 hyprdesk's terminal, is listed there once installed, next to kitty or foot.
 The shortcut is set in **Settings → Shortcuts** (`keys.terminal`, `none`
 turns it off); a line of `hyprland.lua` already on `SUPER + Return` is
 reported by `hyprdesk hyprland-check`, as for `SUPER + E`. **Settings →
-Terminal** holds HyprTerm's main options, profiles and plugins; its own
+Terminal** holds KTerm's main options, profiles and plugins; its own
 Preferences (`Ctrl + ,`) have the rest.
 
-**System monitor.** `SUPER + ALT + Delete` opens HyprPerf (`hyprdesk
+**System monitor.** `SUPER + ALT + Delete` opens KPerf (`hyprdesk
 perfmon`, or `hyprperf`): performance, processes, resource groups. The
 shortcut is set in **Settings → Shortcuts** (`keys.perfmon`, `none` turns it
 off). Opening it again raises the open window.
 
 Each application started by hyprdesk (Launcher, Dock, desktop, Panorama)
-runs in its own group (cgroup), which HyprPerf caps, freezes or stops as a
-whole. HyprPerf's **Rules** tab sends a program to a group
+runs in its own group (cgroup), which KPerf caps, freezes or stops as a
+whole. KPerf's **Rules** tab sends a program to a group
 (`firefox → browsers.slice`) and sets what the daemon does on its own: more
 CPU for the focused window, a warning when a background application holds
 several cores for minutes, a memory guard for the desktop, Background
@@ -924,6 +940,13 @@ and disabled bindings are kept. A hand-written file is copied
 - **Screens and input.** Arrange monitors and set the keyboard and
   touchpad. Display layout changes revert after 12 seconds unless you keep
   them.
+- **Match two screens.** Settings → Screens → **Automatic align & color** opens
+  an assistant for a window that breaks into a step, or changes tint, from one
+  screen to the next. Choose the two screens, point your phone at the code (same
+  network), and photograph the chart shown on both. hyprdesk shows the offset and
+  the colour difference it measured, then applies them. You can touch both up by
+  eye, or go back to the previous state. Without a phone, choose a photo file or
+  adjust by eye. `hyprdesk screen-match` opens it too.
 - **Layouts and zones.** Pick a layout per workspace (Dwindle, Master,
   Scrolling, or Monocle). **Settings → Screens → Zones** splits one screen
   into 1×2, 1×3, 2×2, or 3×3 zones. Each window stays in its zone, and

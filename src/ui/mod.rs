@@ -187,6 +187,8 @@ pub enum Msg {
     BarWorkspace(String, String),
     /// Barre : molette sur les workspaces (écran, ±1).
     BarScroll(String, i32),
+    /// Barre : rangement des fenêtres (`dwindle`, `master`…).
+    SetLayout(String),
     BarAnchor(Id, String, iced::Rectangle),
     ConvexFrameReady(Id),
     /// Coins actifs (MLG-364).
@@ -694,6 +696,9 @@ pub struct App {
     control_since: HashMap<String, Instant>,
     bar_hidden: HashMap<Id, Vec<usize>>,
     bar_full_width: HashMap<Id, u32>,
+    /// Barres trop pleines pour un bouton par rangement : celui en cours
+    /// reste seul. Vaut jusqu'à la relecture de la configuration.
+    bar_layouts_folded: HashSet<Id>,
     /// Barres recréées par-dessus un plein écran (HIG PAT-03).
     bar_over_fullscreen: HashSet<Id>,
     /// Barres masquées hors survol : montrée, génération du dernier survol.
@@ -779,6 +784,10 @@ pub struct App {
     colors_applied: Option<crate::colors::Wanted>,
     /// Mire plein écran sur tous les écrans.
     color_test: plugins::colors::ColorTest,
+    /// Accord de deux écrans en cours.
+    accord: Option<plugins::screens::accord::Accord>,
+    /// Assistant de Réglages → Fenêtres → Style.
+    fenetres_assistant: Option<plugins::windows::assistant::Assistant>,
     identify_gen: u64,
     /// Surfaces du lanceur, une par écran où le bureau est affiché.
     launcher_surfaces: HashMap<Id, plugins::dock::LauncherSurface>,
@@ -794,6 +803,8 @@ pub struct App {
     /// Changement d'écrans appliqué mais pas confirmé : disposition d'avant
     /// et échéance du retour automatique.
     screens_pending: Option<(Vec<crate::screens::Screen>, Instant)>,
+    /// Ce que le compositeur a refusé des derniers réglages, avec ses raisons.
+    refus: Option<String>,
     popover: Option<popover::Popover>,
     menu_request: u64,
     /// Icônes du thème par nom (symboliques teintées), résolues à la demande.
@@ -1113,7 +1124,9 @@ fn watch_stream(path: &std::path::Path) -> impl Stream<Item = ()> + use<> {
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("."));
             let modules = dir.join("hyprdesk");
-            let (target, mods) = (path.clone(), modules.clone());
+            // Widgets installés : ailleurs que la configuration sur Kinesis.
+            let annexe = config::dossier_annexe(&dir);
+            let (target, mods) = (path.clone(), [modules.clone(), annexe.clone()]);
             // Historique de la configuration (MLG-138) : un fichier suivi a
             // changé ; instantané `main` s'il ne vient pas de hyprdesk, en
             // tâche de fond, regroupé.
@@ -1125,6 +1138,10 @@ fn watch_stream(path: &std::path::Path) -> impl Stream<Item = ()> + use<> {
                     while hrx.try_recv().is_ok() {}
                     let _ = tokio::task::spawn_blocking(crate::history::on_change).await;
                 }
+            });
+            let (reglages, historique) = (tx.clone(), htx.clone());
+            config::depot::suivre(&path, move || {
+                historique.send(()).is_ok() && reglages.send(()).is_ok()
             });
             let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
                 let Ok(ev) = res else { return };
@@ -1141,7 +1158,7 @@ fn watch_stream(path: &std::path::Path) -> impl Stream<Item = ()> + use<> {
                 if ev
                     .paths
                     .iter()
-                    .any(|p| p == &target || p.starts_with(&mods))
+                    .any(|p| p == &target || mods.iter().any(|m| p.starts_with(m)))
                 {
                     let _ = tx.send(());
                 }
@@ -1161,6 +1178,9 @@ fn watch_stream(path: &std::path::Path) -> impl Stream<Item = ()> + use<> {
             }
             if modules.is_dir() {
                 let _ = watcher.watch(&modules, RecursiveMode::Recursive);
+            }
+            if annexe != modules && annexe.is_dir() {
+                let _ = watcher.watch(&annexe, RecursiveMode::Recursive);
             }
             while rx.recv().await.is_some() {
                 // Les éditeurs écrivent en plusieurs fois : on regroupe.
@@ -1338,6 +1358,7 @@ impl App {
             control_since: HashMap::new(),
             bar_hidden: HashMap::new(),
             bar_full_width: HashMap::new(),
+            bar_layouts_folded: HashSet::new(),
             bar_over_fullscreen: HashSet::new(),
             bar_reveal: HashMap::new(),
             bar_zone_extents: HashMap::new(),
@@ -1384,6 +1405,8 @@ impl App {
             },
             colors_applied: None,
             color_test: Default::default(),
+            accord: None,
+            fenetres_assistant: None,
             identify_gen: 0,
             launcher_surfaces: HashMap::new(),
             launcher_runtime: plugins::dock::Runtime::default(),
@@ -1393,6 +1416,7 @@ impl App {
             launcher_popup_hover: false,
             screens: Vec::new(),
             screens_pending: None,
+            refus: None,
             popover: None,
             menu_request: 0,
             named_icons: HashMap::new(),
@@ -1633,7 +1657,11 @@ impl App {
                 .zip(&self.cfg.widgets)
                 .any(|(a, b)| !a.same_content(b));
         if widgets_changed {
-            self.values.clear();
+            // Fonctions Lua seulement renumérotées : leurs valeurs restent,
+            // le temps d'en redemander.
+            if !old.same_but_tiling(&self.cfg) {
+                self.values.clear();
+            }
             // Plus de valeur : plus de fondu de bascule à suivre (HIG SYS-06).
             self.hover_fades.retain(|k, _| !k.starts_with("toggle:"));
             self.last_poll.clear();
@@ -2065,18 +2093,20 @@ impl App {
         }
         // Aperçu et tests : lancés depuis une session Hyprland, ils y
         // chargeraient le plugin, que le démon n'attend pas et laisserait.
-        // Sans greffon, rien à compiler ni à charger.
-        if self.preview || !crate::compositeur::actuel().greffons() {
+        if self.preview {
             return Task::none();
         }
         let bars = crate::window_profile::prefs(&self.cfg).bars;
         // Recompilé dès que Hyprland est mis à jour, sauf chemin réglé ; rien
         // tant que le plein bureau n'a pas servi (le style par défaut a des
         // barres, même pour qui reste en mosaïque).
+        // Sans greffon, rien à compiler.
         crate::hyprbars_build::watch(
-            bars && (self.hyprbars_on
-                || self.cfg.general.hyprbars
-                || self.cfg.general.window_profile.full_desktop())
+            crate::compositeur::actuel().greffons()
+                && bars
+                && (self.hyprbars_on
+                    || self.cfg.general.hyprbars
+                    || self.cfg.general.window_profile.full_desktop())
                 && self.cfg.general.hyprbars_path.trim().is_empty(),
         );
         // Plugin global : chargé dès qu'un écran est en plein bureau.
@@ -2111,12 +2141,7 @@ impl App {
         };
         let done = crate::hyprbars::ORDER.run(move || {
             if want {
-                let path = crate::hyprbars::find_or_build(&custom)?;
-                if reload {
-                    crate::hyprbars::unload(&custom, blur_optimizations)?;
-                }
-                crate::hyprbars::load(&path)?;
-                let r = crate::hyprbars::add_buttons(look, fg, bg);
+                let r = crate::hyprbars::show(&custom, reload, blur_optimizations, look, fg, bg);
                 crate::hyprbars::set_tags(&tag, &[], true);
                 r
             } else {
@@ -2547,6 +2572,24 @@ impl App {
             return DesktopMode::NoDesktop;
         }
         self.ws_mode(ws)
+    }
+
+    /// Rangements proposés par la barre : ceux que connaît le compositeur.
+    /// Aucun si le paquet Layouts, qui les pose sur Hyprland, est coupé.
+    pub(super) fn bar_layouts(&self) -> &'static [&'static str] {
+        let compositor = crate::compositeur::actuel();
+        if compositor.retient_le_rangement() || self.cfg.plugin_on(plugins::layouts::INFO.id) {
+            compositor.rangements()
+        } else {
+            &[]
+        }
+    }
+
+    /// Rangement de l'espace affiché par cet écran.
+    pub(super) fn layout_on(&self, name: &str) -> Option<&str> {
+        let shown = &self.monitors.iter().find(|m| m.name == name)?.workspace;
+        let w = self.workspaces.iter().find(|w| w.name == *shown)?;
+        Some(w.layout.as_str()).filter(|l| !l.is_empty())
     }
 
     /// Mode appliqué à un écran (surfaces, fenêtres) à la dernière synchronisation.
@@ -3016,7 +3059,7 @@ impl App {
             async move {
                 tokio::task::spawn_blocking(move || {
                     if let Err(e) = crate::hypr::exec(&cmd) {
-                        tracing::warn!("HyprPerf : {e}");
+                        tracing::warn!("KPerf : {e}");
                     }
                 })
                 .await
@@ -3057,6 +3100,9 @@ impl App {
             let req = match &it {
                 config::BarItem::Workspaces if kind == "workspaces" => {
                     Some(("workspaces".into(), popover::Request::Workspaces))
+                }
+                config::BarItem::Desktop if kind == "desktop" => {
+                    Some(("desktop".into(), popover::Request::Desktop))
                 }
                 config::BarItem::Volume if kind == "volume" => {
                     Some(("volume".to_string(), popover::Request::Volume))
@@ -3386,6 +3432,7 @@ impl App {
     }
 
     fn close_panel(&mut self) -> Task<Msg> {
+        self.fenetres_assistant = None;
         self.bar_drag = None;
         // La valeur d'un curseur en cours de saisie se referme avec le tiroir
         // (HIG SEL-08).
@@ -5067,6 +5114,7 @@ impl App {
                         plugins::colors::Msg::TestClose
                     })
                 }
+                control::Command::ScreenMatch(a) => self.accord_command(&a),
                 control::Command::ForgetWindowPlaces => Self::window_result(self.windows.forget()),
                 control::Command::Defaults(t) => self.after_defaults(&t),
                 control::Command::Problem(t) => self.show_problem(t, false),
@@ -5214,6 +5262,12 @@ impl App {
                                 .chain(Task::done(Msg::Panel(PanelMsg::SearchOpen(e)))),
                         ]);
                     }
+                    // Une page demandée se montre : la recherche laissée dans la
+                    // fenêtre la cacherait.
+                    if let Some(p) = self.panel.as_mut() {
+                        p.search.clear();
+                        p.search_list = false;
+                    }
                     Task::batch([s, o, Task::done(Msg::Panel(PanelMsg::Tab(tab)))])
                 }
             },
@@ -5353,6 +5407,42 @@ impl App {
                 },
                 |_| Msg::Noop,
             ),
+            // Le bouton répond aussitôt ; le compositeur a le dernier mot. Un
+            // espace qui a son propre rangement (Réglages → Layouts) le garde.
+            Msg::SetLayout(name) => {
+                // Choisi dans la barre d'un écran : pour cet écran seul.
+                let screen = self.click_monitor.clone();
+                let own = &self.cfg.general.tiling.workspaces;
+                for w in &mut self.workspaces {
+                    if screen.as_ref().is_none_or(|s| *s == w.monitor)
+                        && !own.contains_key(&w.name)
+                        && !own.contains_key(&w.id.to_string())
+                    {
+                        w.layout.clone_from(&name);
+                    }
+                }
+                if let Some(screen) = screen {
+                    let key = crate::tiling::screen_key(&screen);
+                    Task::done(plugins::layouts::wrap(plugins::layouts::Msg::Workspace(
+                        key,
+                        Some(name),
+                    )))
+                } else if crate::compositeur::actuel().retient_le_rangement() {
+                    Task::perform(
+                        async move {
+                            let set = move || hypr::set_layout(&name);
+                            let _ = tokio::task::spawn_blocking(set).await;
+                            hypr::workspaces_async().await
+                        },
+                        |list| Msg::Hypr(hypr::Update::Workspaces(list)),
+                    )
+                } else {
+                    // Le même réglage que la page Layouts.
+                    Task::done(plugins::layouts::wrap(plugins::layouts::Msg::Default(
+                        Some(name),
+                    )))
+                }
+            }
             Msg::VolumeMute => self.volume_action(vec![
                 "set-mute".into(),
                 "@DEFAULT_AUDIO_SINK@".into(),
@@ -5789,9 +5879,16 @@ impl App {
             Msg::ThemeEngineChanged => self.on_theme_engine_changed(),
             Msg::ConfigLoaded(Ok(cfg)) => {
                 self.widget_generation += 1;
-                self.bar_hidden.clear();
-                self.bar_full_width.clear();
-                self.bar_zone_extents.clear();
+                // Un rangement choisi dans la barre n'y change rien d'autre :
+                // vidée ou remesurée, elle glisserait un instant sous le
+                // pointeur, et le clic suivant tomberait à côté.
+                if !self.cfg.same_but_tiling(&cfg) {
+                    self.values.clear();
+                    self.bar_hidden.clear();
+                    self.bar_full_width.clear();
+                    self.bar_layouts_folded.clear();
+                    self.bar_zone_extents.clear();
+                }
                 // Les ancres des modules restent : un module ne republie la
                 // sienne que si elle bouge (`motion::anchor`). Vidées ici, un
                 // titre resté en place n'en avait plus, et sa carte s'ouvrait
@@ -5799,7 +5896,6 @@ impl App {
                 // republie ; une barre recréée aussi.
                 self.control_actions.clear();
                 self.control_since.clear();
-                self.values.clear();
                 self.hover_fades.retain(|k, _| !k.starts_with("toggle:"));
                 self.last_poll.clear();
                 self.menu_request += 1;
@@ -5822,12 +5918,16 @@ impl App {
                 }
                 // Config lue sur le disque (enregistrée) : les fichiers de
                 // Hyprland générés par hyprdesk la suivent (rien si à jour).
-                // Le programme des Réglages les laisse au bureau.
-                let (files, a11y) = if self.fenetre {
-                    (Task::none(), Task::none())
-                } else {
-                    // Accessibilité portée aux applications (GSettings, MLG-483).
-                    (self.sync_genfiles(&cfg), self.sync_a11y_desktop(&cfg))
+                // Le programme des Réglages les laisse au bureau ; une base, il
+                // l'écrit aussi, pour montrer un refus sur la page.
+                let files = match self.fenetre && !crate::declarations::ici() {
+                    true => Task::none(),
+                    false => self.sync_genfiles(&cfg),
+                };
+                // Accessibilité portée aux applications (GSettings, MLG-483).
+                let a11y = match self.fenetre {
+                    true => Task::none(),
+                    false => self.sync_a11y_desktop(&cfg),
                 };
                 // Réglages → Écrans ouvert : la mise à l'échelle des
                 // applications relue (`config set app_scaling`, MLG-372),
@@ -6285,6 +6385,21 @@ impl App {
                         key,
                         popover::Kind::Workspaces,
                     )),
+                    popover::Request::Desktop => {
+                        let Some(s) = self.bar_surfaces.get(&bar_id) else {
+                            return Task::none();
+                        };
+                        let entries = plugins::bar::menus::desktop_entries(self, &s.monitor);
+                        Task::done(Msg::PopoverReady(
+                            request,
+                            bar_id,
+                            key,
+                            popover::Kind::Menu {
+                                entries,
+                                source: popover::MenuSource::Module,
+                            },
+                        ))
+                    }
                     // Menu « hyprdesk » (HIG MENU-01) : rien à lire, le contenu
                     // est fixe ; seule « Mettre à la corbeille » dépend de
                     // l'icône du bureau sélectionnée (HIG MENU-04).
@@ -6572,7 +6687,9 @@ impl App {
             Msg::BarLayout(id, hidden, full, zones) => {
                 self.bar_hidden.insert(id, hidden);
                 let mut resize = Task::none();
-                if full > 0 {
+                if full > 0 && self.bar_folds_layouts(id, full) {
+                    self.bar_layouts_folded.insert(id);
+                } else if full > 0 {
                     self.bar_full_width.insert(id, full);
                     resize = self.bar_fit_content(id, full);
                 }
@@ -6766,6 +6883,9 @@ impl App {
                 if self.panorama_closed(id) {
                     return self.sync_pip();
                 }
+                if let Some(t) = self.accord_perdu(id) {
+                    return t;
+                }
                 if self.osd.as_ref().is_some_and(|o| o.win == id) {
                     self.osd = None;
                     return Task::none();
@@ -6840,6 +6960,7 @@ impl App {
                 if self.panel.as_ref().is_some_and(|p| p.surface == id) {
                     self.panel = None;
                     self.panel_fade = None;
+                    self.fenetres_assistant = None;
                     return Task::batch([self.close_identify(), self.sync_window_gaps()]);
                 }
                 // Tiroir de l'assistant fermé : caché seulement, la session continue.
@@ -7411,6 +7532,7 @@ impl App {
                 popover::continuity::samples,
             ));
         }
+        subs.extend(self.accord_subscription());
         // Cast vers la zone vidéo (MLG-217, MLG-218) : page du téléphone et
         // récepteur YouTube, tant qu'un écran Panorama est là.
         if self.cfg.plugin_on("panorama")
@@ -7677,6 +7799,9 @@ impl App {
         }
         if let Some((_, label)) = self.identify.iter().find(|(i, _)| *i == id) {
             return self.view_identify(label);
+        }
+        if let Some(v) = self.view_accord(id) {
+            return v;
         }
         if let Some((mon, img)) = self.color_test_of(id) {
             return self.view_color_test(mon, img);
@@ -8030,6 +8155,41 @@ mod regression_tests {
         App::boot_with(PathBuf::from("/tmp/hyprdesk-ui-test/config.lua"), true).0
     }
 
+    /// L'assistant du style n'écrit rien avant « Appliquer », et rend tout.
+    #[test]
+    fn assistant_du_style_applique_et_rend() {
+        use crate::window_profile::Profile;
+        use plugins::windows::assistant::{Changement, Etape, Msg as A};
+        let mut a = app();
+        a.panel = Some(panel::Panel::new(Id::unique()));
+        let mut souris = crate::inputs::Inputs {
+            kb_layout: "fr".into(),
+            ..Default::default()
+        };
+        souris.natural_scroll = false;
+        a.panel.as_mut().unwrap().input.cur = Some(souris.clone());
+        let avant = a.settings.clone();
+        let lues = |a: &App| a.panel.as_ref().unwrap().input.cur.clone().unwrap();
+        for m in [
+            A::Ouvrir,
+            A::Modele(Profile::Macos),
+            A::Changer(Changement::DoubleClic(false)),
+            A::Aller(Etape::Resume),
+        ] {
+            let _ = a.style_assistant_update(m);
+        }
+        assert_eq!(a.settings, avant);
+        assert_eq!(lues(&a), souris);
+        let _ = a.style_assistant_update(A::Appliquer);
+        assert_eq!(a.cfg.general.window_profile, Profile::Macos);
+        assert!(!a.cfg.general.icon_double_click);
+        assert!(lues(&a).natural_scroll);
+        assert_eq!(lues(&a).kb_layout, "fr");
+        let _ = a.style_assistant_update(A::Annuler);
+        assert_eq!(a.settings, avant);
+        assert_eq!(lues(&a), souris);
+    }
+
     /// Un aperçu ou un test lancé depuis une session Hyprland n'y charge pas
     /// Hyprbars : le démon de la session ne le retirerait pas.
     #[test]
@@ -8247,6 +8407,7 @@ mod regression_tests {
             monitor: "DP-1".into(),
             windows: 1,
             fullscreen: true,
+            layout: String::new(),
         }];
         assert!(!app.screen_visible("DP-1"), "plein écran par-dessus");
         app.workspaces[0].fullscreen = false;
@@ -10007,6 +10168,110 @@ mod regression_tests {
         assert!(app.expose.as_ref().is_none_or(|e| e.visibility.to == 0.0));
     }
 
+    /// Barre, rangements : le bouton répond aussitôt, pour tous les espaces
+    /// sauf celui qui a le sien.
+    #[test]
+    fn rangement_choisi_dans_la_barre() {
+        let mut app = app();
+        app.monitors = vec![monitor("DP-1", true)];
+        let shown = app.monitors[0].workspace.clone();
+        let json = serde_json::json!([
+            {"id": 1, "name": shown, "monitor": "DP-1", "tiledLayout": "dwindle"},
+            {"id": 77, "name": "77", "monitor": "DP-1", "tiledLayout": "monocle"},
+            {"id": 78, "name": "78", "monitor": "DP-1"},
+        ]);
+        let list = hypr::parse_workspaces(&json);
+        let _ = app.update_inner(Msg::Hypr(hypr::Update::Workspaces(list)));
+        assert_eq!(app.layout_on("DP-1"), Some("dwindle"));
+        assert_eq!(app.layout_on("inconnu"), None);
+        let own = &mut std::sync::Arc::make_mut(&mut app.cfg)
+            .general
+            .tiling
+            .workspaces;
+        own.insert("77".into(), "monocle".into());
+        let _ = app.update_inner(Msg::SetLayout("master".into()));
+        assert_eq!(app.layout_on("DP-1"), Some("master"));
+        let layouts: Vec<&str> = app.workspaces.iter().map(|w| w.layout.as_str()).collect();
+        assert_eq!(layouts, ["master", "monocle", "master"]);
+    }
+
+    /// Choisi dans la barre d'un écran, le rangement ne change que cet écran.
+    #[test]
+    fn rangement_choisi_pour_un_seul_ecran() {
+        let mut app = app();
+        let json = serde_json::json!([
+            {"id": 1, "name": "1", "monitor": "DP-1", "tiledLayout": "dwindle"},
+            {"id": 3, "name": "3", "monitor": "DP-2", "tiledLayout": "dwindle"},
+            {"id": 4, "name": "4", "monitor": "DP-1", "tiledLayout": "dwindle"},
+        ]);
+        let list = hypr::parse_workspaces(&json);
+        let _ = app.update_inner(Msg::Hypr(hypr::Update::Workspaces(list)));
+        let set = Msg::SetLayout("scrolling".into());
+        let _ = app.update_inner(Msg::On("DP-1".into(), Box::new(set)));
+        let on = |app: &App, m: &str| -> Vec<String> {
+            let shown = app.workspaces.iter().filter(|w| w.monitor == m);
+            shown.map(|w| w.layout.clone()).collect()
+        };
+        assert_eq!(on(&app, "DP-1"), ["scrolling", "scrolling"]);
+        assert_eq!(on(&app, "DP-2"), ["dwindle"]);
+    }
+
+    /// Barre trop pleine : le nom du rangement se retire d'abord,
+    /// la barre ne devient compacte qu'ensuite.
+    #[test]
+    fn rangements_replies_avant_la_barre_compacte() {
+        let id = Id::unique();
+        let read = |lua: &str| {
+            let chunk = [(lua.into(), "test.lua".into(), config::Origin::User)];
+            let dir = std::path::Path::new("/tmp/hyprdesk-ui-test");
+            config::lua::load_chunks(&chunk, dir).unwrap().config
+        };
+        let with_bar = |lua: &str| {
+            let mut app = app();
+            app.monitors = vec![monitor("DP-1", true)];
+            app.cfg = Arc::new(read(lua));
+            app.bar_surfaces.insert(
+                id,
+                bar::BarSurface {
+                    monitor: "DP-1".into(),
+                    ..Default::default()
+                },
+            );
+            app
+        };
+        let measured = |w| Msg::BarLayout(id, Vec::new(), w, Default::default());
+        let lua = "hd.widget('lua', {render=function() return 'x' end}) \
+                   hd.bar({right={'desktop'}})";
+        let mut app = with_bar(lua);
+        let _ = app.update_inner(measured(1400));
+        assert!(!app.bar_layouts_folded.contains(&id));
+        let _ = app.update_inner(measured(1430));
+        assert!(app.bar_layouts_folded.contains(&id));
+        assert!(!app.bar_compact("DP-1"), "repliés, la barre reste entière");
+        let _ = app.update_inner(measured(1320));
+        assert!(!app.bar_compact("DP-1"));
+        // Un rangement choisi relit la configuration : rien ne se déplie.
+        let mut cfg = read(lua);
+        assert_ne!(cfg.widgets, app.cfg.widgets, "fonctions renumérotées");
+        cfg.general.tiling.layout = Some("master".into());
+        cfg.keys_settings.insert("tiling.layout".into());
+        app.values
+            .insert("lua".into(), widgets::Value::Text("x".into()));
+        let _ = app.update_inner(Msg::ConfigLoaded(Ok(Arc::new(cfg.clone()))));
+        assert!(app.bar_layouts_folded.contains(&id));
+        assert!(app.values.contains_key("lua"), "les modules restent pleins");
+        let _ = app.update_inner(measured(1430));
+        assert!(app.bar_compact("DP-1"), "repliés, cela ne suffit plus");
+        cfg.bar.as_mut().unwrap().height += 4;
+        let _ = app.update_inner(Msg::ConfigLoaded(Ok(Arc::new(cfg))));
+        assert!(app.bar_layouts_folded.is_empty() && !app.bar_compact("DP-1"));
+        assert!(!app.values.contains_key("lua"));
+        // Sans l'interrupteur du bureau, rien à replier.
+        let mut app = with_bar("hd.bar({right={'clock'}})");
+        let _ = app.update_inner(measured(1430));
+        assert!(app.bar_layouts_folded.is_empty() && app.bar_compact("DP-1"));
+    }
+
     /// MLG-363 : la rangée des espaces de l'écran surmonte les vignettes ;
     /// une vignette glissée sur un autre espace y envoie sa fenêtre (elle
     /// quitte la vue) et le départ s'annule ; un clic sans glisser l'affiche ;
@@ -10022,6 +10287,7 @@ mod regression_tests {
             monitor: mon.into(),
             windows: 0,
             fullscreen: false,
+            layout: String::new(),
         };
         app.workspaces = vec![
             ws(2, "2", "DP-1"),

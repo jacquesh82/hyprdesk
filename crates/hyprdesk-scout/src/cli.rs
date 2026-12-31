@@ -5,18 +5,18 @@ use std::{
     path::PathBuf,
 };
 
-pub const USAGE: &str = "HyprFiles · hyprdesk-scout
-Usage: hyprdesk-scout [--detach] [PATH ...]
-       hyprdesk-scout open [--new-tab | --new-window] PATH ...
-       hyprdesk-scout reveal [--properties] PATH ...
-       hyprdesk-scout preview PATH
-       hyprdesk-scout search QUERY [PATH]
-       hyprdesk-scout search \":f QUERY\" [PATH]
-       hyprdesk-scout trash
-       hyprdesk-scout settings | plugins
-       hyprdesk-scout drop [--copy | --move] [--window TITLE] PATH ...
-       hyprdesk-scout choose < REQUEST   (file chooser of the hyprdesk portal)
-       hyprdesk-scout --show-in-folder on | off   (answer Show in folder of other apps)";
+pub const USAGE: &str = "KFiles · kinesis-scout
+Usage: kinesis-scout [--detach] [PATH ...]
+       kinesis-scout open [--new-tab | --new-window] PATH ...
+       kinesis-scout reveal [--properties] PATH ...
+       kinesis-scout preview PATH
+       kinesis-scout search QUERY [PATH]
+       kinesis-scout search \":f QUERY\" [PATH]
+       kinesis-scout trash
+       kinesis-scout settings | plugins
+       kinesis-scout drop [--copy | --move] [--window TITLE] PATH ...
+       kinesis-scout choose < REQUEST   (file chooser of the hyprdesk portal)
+       kinesis-scout --show-in-folder on | off   (answer Show in folder of other apps)";
 
 #[derive(Debug, Clone)]
 pub enum Request {
@@ -72,7 +72,7 @@ pub fn parse(mut args: Vec<OsString>, roots: &Roots) -> Result<Cli, String> {
         "-h" | "--help" => return Ok(Cli::Print(USAGE)),
         "-V" | "--version" => {
             return Ok(Cli::Print(concat!(
-                "hyprdesk-scout ",
+                "kinesis-scout ",
                 env!("CARGO_PKG_VERSION")
             )));
         }

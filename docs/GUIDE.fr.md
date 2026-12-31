@@ -40,18 +40,23 @@ choisissez pas, et rien ne change hors de votre session. Si Hyprland est plus
 ancien que 0.57, l'assistant propose de le mettre à jour ; reconnectez-vous
 ensuite à Hyprland.
 
-Sa première question est le mode. **Dans Hyprland** (`--mode hyprland`, le
-choix par défaut d'une première installation) garde votre session Hyprland et
-votre gestionnaire de connexion ; hyprdesk démarre depuis `hyprland.lua`.
-**Bureau complet** (`--mode full`) pose en plus l'écran de connexion hyprdesk
-(greetd) et la session « hyprdesk ». Le mode est retenu (`install_mode`),
+Sa première question est le compositeur (`--compositor kinesis|hyprland`).
+**Kinesis**, par défaut, vient avec le bureau et ne demande pas Hyprland ;
+**Hyprland** demande la version 0.57 ou plus, installée avant. La seconde est le
+mode. **Installation complète** (`--mode full`, le choix par défaut avec
+Kinesis, à la première installation) pose l'écran de connexion Kinesis
+(greetd) et ses entrées de session. **Dans la session courante**
+(`--mode session`, le choix par défaut sur Hyprland) garde votre session et
+votre gestionnaire de connexion ; sur Hyprland, le bureau démarre depuis
+`hyprland.lua`. Le mode est retenu (`install_mode`),
 montré par `hyprdesk doctor` (section « Installation ») et par Réglages → À
 propos ; relancer l'installation le change.
 
 Sous Wayland, `./scripts/install.sh` sans option ouvre l'assistant dans une
-fenêtre de hyprdesk (`hyprdesk install-wizard`), au thème du bureau : les
-mêmes questions, le récapitulatif, puis l'avancement des étapes et la fin du
-journal. À la première installation, hyprdesk n'est pas encore là : le
+fenêtre de hyprdesk (`hyprdesk install-wizard`), au thème du bureau. Ses
+étapes sont numérotées à gauche, et celles déjà vues se rouvrent d'un clic :
+les prérequis d'abord (l'état du poste, ce qui manque), puis les mêmes
+questions, le récapitulatif, et enfin l'avancement avec le terminal. À la première installation, hyprdesk n'est pas encore là : le
 paquet de la release est d'abord téléchargé et vérifié (empreinte, signature
 si cosign est là), et l'assistant s'ouvre depuis le cache, sans rien
 installer ; l'installation reprend ensuite ce paquet. Avec un agent polkit
@@ -61,8 +66,8 @@ par sudo au terminal, et le récapitulatif le dit. Hors Wayland, avec
 les questions sont posées au terminal et la raison est dite en une ligne.
 
 Installé par le paquet seul, hyprdesk affiche les deux modes après
-l'installation : dans Hyprland, les lignes de `hyprdesk snippet`
-(`hyprdesk start`) ; bureau complet, en plus
+l'installation : dans la session courante, les lignes de `hyprdesk snippet`
+(`hyprdesk start`) ; installation complète, en plus
 `sudo hyprdesk greeter setup enable`. `hyprdesk config set install_mode
 hyprland|full` retient le mode pour doctor et Réglages.
 
@@ -77,8 +82,8 @@ et `hyprdesk polkit-ui` leur passent la main. Un quatrième,
 `hyprdesk config set theme.*` passent par le même moteur. Un autre les
 accompagne : `hyprdesk-portal`, le backend des portails freedesktop
 (dialogue de fichiers, captures, sélecteur du partage d'écran, raccourcis
-globaux, impression…). Les applications (HyprFiles, HyprTerm, HyprPerf,
-HyprStore, HyprNote, HyprCalc, HyprDisk) ont chacune leur paquet, à côté de celui du
+globaux, impression…). Les applications (KFiles, KTerm, KPerf,
+KStore, KNotes, KCalc, KDisk) ont chacune leur paquet, à côté de celui du
 bureau. `install.sh`, `update.sh` et
 `uninstall.sh` les posent, les mettent à jour et les retirent tous de la
 même façon, par le paquet comme en compilation ; le bilan de l'installation
@@ -132,8 +137,9 @@ ou LibreOffice, sauvegarde par restic, impression par CUPS…)
 viennent d'une seule table,
 [`packaging/dependances.tsv`](../packaging/dependances.tsv) : la fonction,
 le paquet sur Arch, Debian et Ubuntu, Fedora et openSUSE, et ce qui est
-sondé. L'étape « Dépendances facultatives » de l'installation propose
-celles qui manquent (`--optional-deps ask|all|none`), `update.sh` propose
+sondé. L'installation dit celles qui manquent, avec les prérequis, dès ses
+contrôles préalables, avant toute modification ; son étape « Dépendances
+facultatives » les installe (`--optional-deps ask|all|none`), `update.sh` propose
 celles qui manquent encore après une mise à jour, et `hyprdesk doctor` comme
 les paquets suivent la même table.
 
@@ -187,7 +193,8 @@ dans `~/.cargo` si la Rust du système est trop ancienne.
 
 | Option | Ce qu'elle contrôle |
 | --- | --- |
-| `--mode full\|hyprland` | bureau complet (écran de connexion hyprdesk par greetd, session « hyprdesk ») ou dans Hyprland (votre session Hyprland et votre gestionnaire de connexion restent). Sans elle : le mode retenu à la dernière installation, sinon `full` si l'écran de connexion de hyprdesk est déjà là, sinon `hyprland`. Retenu dans la configuration (`install_mode`) ; relancer l'installation le change (revenir à `hyprland` rend le gestionnaire de connexion d'avant) |
+| `--compositor kinesis\|hyprland` | le compositeur : `kinesis` installe `kinesis_desktop`, qui l'apporte ; `hyprland` installe `hyprdesk`, sur un Hyprland 0.57 ou plus déjà là. Sans elle : celui de la session ou du bureau déjà installé, sinon `kinesis` si la release a son paquet (à partir de la 0.6.0) ou en compilation, sinon `hyprland`. `update.sh` et `uninstall.sh` l'ont aussi, pour une machine qui a les deux bureaux |
+| `--mode full\|session` | installation complète (écran de connexion Kinesis par greetd, entrées de session) ou dans la session courante (votre session et votre gestionnaire de connexion restent). Sans elle : le mode retenu à la dernière installation, sinon `full` si l'écran de connexion de Kinesis est déjà là ; sinon, à la première installation, `full` avec Kinesis si greetd est possible ici, `session` sur Hyprland. Retenu dans la configuration (`install_mode`, où `session` s'écrit `hyprland`, son ancien nom, encore accepté) ; relancer l'installation le change (revenir à `session` rend le gestionnaire de connexion d'avant) |
 | `--defaults` | choix par défaut, sans assistant |
 | `--plan` | imprime les choix et les étapes (format de `scripts/install-plan.sh`) sans rien modifier |
 | `--lang fr\|en\|auto` | langue de l'interface et de l'installateur |
@@ -196,7 +203,7 @@ dans `~/.cargo` si la Rust du système est trop ancienne.
 | `--greeter` / `--no-greeter` | `--greeter` vaut `--mode full` ; `--no-greeter` laisse l'écran de connexion tel quel cette fois, quel que soit le mode |
 | `--optional-deps ask\|all\|none` | comment traiter les dépendances facultatives |
 | `--widget-deps` / `--no-widget-deps` | installe les programmes des widgets Réseau, Bluetooth et énergie (NetworkManager, bluez, power-profiles-daemon, brightnessctl) et démarre leurs services, ou les laisse de côté. Coché dans l'assistant. NetworkManager n'est pas proposé quand un autre programme tient le réseau (dhcpcd, systemd-networkd, iwd…), ni power-profiles-daemon à côté de TLP, tuned ou auto-cpufreq |
-| `--hyprfiles`, `--hyprterm`, `--hyprperf`, `--hyprstore`, `--hyprnote`, `--hyprcalc`, `--hyprdisk` / `--no-…` | installe cette application, ou la laisse de côté. Chacune a sa case dans l'assistant, cochée par défaut, et se met à jour avec hyprdesk. HyprNote devient l'éditeur par défaut des fichiers texte (texte, Markdown, YAML, JSON, XML, TOML, CSV, journaux) qui n'en ont pas encore ; un éditeur que vous avez choisi le reste |
+| `--hyprfiles`, `--hyprterm`, `--hyprperf`, `--hyprstore`, `--hyprnote`, `--hyprcalc`, `--hyprdisk` / `--no-…` | installe cette application, ou la laisse de côté. Chacune a sa case dans l'assistant, cochée par défaut, et se met à jour avec hyprdesk. KNotes devient l'éditeur par défaut des fichiers texte (texte, Markdown, YAML, JSON, XML, TOML, CSV, journaux) qui n'en ont pas encore ; un éditeur que vous avez choisi le reste |
 | `--no-apps` | écarte les six : le bureau seul |
 | `--lyra` / `--no-lyra` | installe l'assistante LYRA, ou non (non, sauf demandée ; gardée si déjà là) |
 | `--mymfa` / `--no-mymfa` | installe le trousseau myMFA, l'intégration Secret Service et le module PAM, ou non (non, sauf demandé ; gardé si déjà là) |
@@ -270,8 +277,8 @@ paquets installés pour hyprdesk sont proposés au retrait
 l'installation n'est pas défaite.
 
 Une désinstallation simple suit le mode d'installation (celui retenu, ou
-`--mode full|hyprland`). Bureau complet : l'écran de connexion d'avant
-revient et la session « hyprdesk » part. Dans Hyprland : votre gestionnaire
+`--mode full|session`). Installation complète : l'écran de connexion d'avant
+revient et la session « hyprdesk » part. Dans la session courante : votre gestionnaire
 de connexion reste tel quel. Dans les deux, la ligne de démarrage quitte
 `hyprland.lua`, et le service, les binaires et la police sont retirés ; les
 fichiers du paquet hyprdesk restent avec lui, et la liste finale donne la
@@ -325,6 +332,14 @@ et LYRA peut le ranger avec vous.
 - **Disposition des écrans** (écrite dans `monitors.lua`) : position,
   rotation, échelle, écran principal et branchement à chaud, appliqués en
   direct ; un `monitors.lua` existant est repris, pas écrasé.
+- **Accord de deux écrans** : Réglages → Écrans → **Alignement et couleurs
+  automatiques** ouvre un assistant, pour une fenêtre coupée en escalier ou qui
+  change de teinte d'un écran à l'autre. Choisir les deux écrans, viser le code
+  avec le téléphone (même réseau), photographier la mire affichée sur les deux :
+  hyprdesk montre le décalage et l'écart de couleur mesurés, puis les corrige.
+  La position et les couleurs se retouchent à l'œil, ou reviennent à avant. Sans
+  téléphone : choisir une photo, ou régler à l'œil. `hyprdesk screen-match`
+  l'ouvre aussi.
 
 **Fournis, en cohabitation** : hyprdesk ne prend le service que si personne
 ne le tient. Cela vaut pour le démon de notifications (`mako`, `dunst`…
@@ -506,6 +521,16 @@ la barre, le dock, le thème et le fond d'écran restent les vôtres.
 | Windows 11 | en bureau complet | un clic met la fenêtre devant et agit dedans |
 | macOS | en bureau complet | le premier clic ne fait que mettre la fenêtre devant |
 
+**Choisir pas à pas…**, en haut de la page, demande le profil, la façon dont les
+fenêtres répondent, la souris et le clavier, puis montre ce qui changera. Rien
+n'est écrit avant **Appliquer** ; **Revenir à avant** remet tout.
+
+**Gestes de base** montre, sous le style choisi, comment manipuler une fenêtre,
+un workspace, son zoom (avec Kinesis) et un écran. Ce sont les touches qui
+agissent vraiment ici : une touche coupée ou prise ailleurs n'y figure pas. Le
+réglage à la main (focus, barres de titre, bords, touches du style) est dans les
+réglages avancés de la page ; une section modifiée y reste visible.
+
 Un workspace en mosaïque garde toujours le comportement de Hyprland, et un
 mode imposé l'emporte toujours sur le profil. Les deux styles ajoutent des
 barres de titre, redimensionnent les fenêtres par leurs bords et les
@@ -635,9 +660,9 @@ Hyprland, une classe d'application rassemble souvent plusieurs processus :
 ils sont tous tués, d'où le nombre. Le raccourci se règle dans
 **Réglages → Raccourcis** (`keys.force_quit`), dans tous les modes du bureau.
 
-**Ouvrir les fichiers.** `SUPER + E` ouvre HyprFiles (`hyprdesk-scout`), dans
+**Ouvrir les fichiers.** `SUPER + E` ouvre KFiles (`kinesis-scout`), dans
 tous les modes du bureau (`hyprdesk files` en ligne de commande). Sans
-HyprFiles, c'est le gestionnaire choisi dans **Réglages → Applications** qui
+KFiles, c'est le gestionnaire choisi dans **Réglages → Applications** qui
 s'ouvre, et `hyprdesk doctor` le dit. Le raccourci se règle dans
 **Réglages → Raccourcis** (`keys.files`, `none` le coupe). Si `hyprland.lua`
 ou un fichier qu'il charge (`binds.lua`) lie déjà `SUPER + E`, `hyprdesk
@@ -645,22 +670,22 @@ hyprland-check` le signale comme doublon, et `hyprdesk hyprland-fix
 binds.lua:<ligne>` met la ligne en commentaire.
 
 **Ouvrir un terminal.** `SUPER + Return` ouvre le terminal choisi dans
-**Réglages → Applications** (`hyprdesk term` en ligne de commande) : HyprTerm,
+**Réglages → Applications** (`hyprdesk term` en ligne de commande) : KTerm,
 le terminal de hyprdesk, y figure dès qu'il est installé, à côté de kitty ou
 foot. Le raccourci se règle dans **Réglages → Raccourcis** (`keys.terminal`,
 `none` le coupe) ; une ligne de `hyprland.lua` déjà sur `SUPER + Return` est
 signalée par `hyprdesk hyprland-check` comme pour `SUPER + E`. **Réglages →
-Terminal** réunit l'essentiel de HyprTerm, ses profils et ses plugins ; ses
+Terminal** réunit l'essentiel de KTerm, ses profils et ses plugins ; ses
 Préférences (`Ctrl + ,`) ont le reste.
 
-**Moniteur système.** `SUPER + ALT + Suppr` ouvre HyprPerf (`hyprdesk
+**Moniteur système.** `SUPER + ALT + Suppr` ouvre KPerf (`hyprdesk
 perfmon`, ou `hyprperf`) : performances, processus, groupes de ressources.
 Le raccourci se règle dans **Réglages → Raccourcis** (`keys.perfmon`, `none`
 le coupe). Le rouvrir lève la fenêtre déjà ouverte.
 
 Chaque application lancée par hyprdesk (Lanceur, Dock, bureau, Panorama)
-tourne dans son propre groupe (cgroup), que HyprPerf plafonne, gèle ou arrête
-d'un bloc. L'onglet **Règles** de HyprPerf envoie un programme dans un
+tourne dans son propre groupe (cgroup), que KPerf plafonne, gèle ou arrête
+d'un bloc. L'onglet **Règles** de KPerf envoie un programme dans un
 groupe (`firefox → navigateurs.slice`) et dit ce que le démon fait seul :
 plus de processeur pour la fenêtre active, une alerte quand une application
 d'arrière-plan tient plusieurs cœurs pendant des minutes, une garde mémoire

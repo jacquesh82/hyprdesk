@@ -1,6 +1,7 @@
 //! Dialogues, reprise en administrateur et opérations en cours.
 
 use super::*;
+use crate::operations::Phase;
 use iced::widget::column;
 
 impl<'a> Ui<'a> {
@@ -658,19 +659,20 @@ impl<'a> Ui<'a> {
                 Operation::Extract { .. } => "Extract here",
                 Operation::ExtractPart { .. } => "Extract",
             };
-            let (status, count) =
-                job.outcome
-                    .as_ref()
-                    .map_or(("Working…", job.progress.items), |outcome| {
-                        let label = if outcome.cancelled {
-                            "Cancelled"
-                        } else if !outcome.errors.is_empty() {
-                            "Failed"
-                        } else {
-                            "Completed"
-                        };
-                        (label, outcome.completed)
-                    });
+            let running = self.app.running(job);
+            let (status, count) = job.outcome.as_ref().map_or(
+                (job_state(job, running), job.progress.items),
+                |outcome| {
+                    let label = if outcome.cancelled {
+                        "Cancelled"
+                    } else if !outcome.errors.is_empty() {
+                        "Failed"
+                    } else {
+                        "Completed"
+                    };
+                    (label, outcome.completed)
+                },
+            );
             let header = row![
                 self.body(self.tr_label(title)),
                 Space::new().width(Fill),
@@ -692,12 +694,35 @@ impl<'a> Ui<'a> {
                 }
             } else {
                 info = info.push(self.job_bar(job).length(Fill).girth(5));
-                if job.progress.total_bytes > 0 {
-                    info = info.push(self.caption(format!(
-                        "{} / {}",
-                        byte_size(job.progress.bytes),
-                        byte_size(job.progress.total_bytes)
-                    )));
+                let mut notes = Vec::new();
+                notes.extend(job_amount(job));
+                notes.extend(job_speed(job));
+                if !notes.is_empty() {
+                    info = info.push(self.caption(notes.join(" · ")));
+                }
+                if let Some(time) = job_remaining(job) {
+                    let now = chrono::Local::now().naive_local();
+                    let mut notes = vec![crate::pace::left(self.lang, time)];
+                    notes.extend(crate::pace::end(self.lang, now, time));
+                    info = info.push(self.caption(notes.join(" · ")));
+                }
+                if !job.stopping() {
+                    let mut buttons = row![Space::new().width(Fill)].spacing(6);
+                    if job.cancel.paused() {
+                        buttons =
+                            buttons.push(self.control(
+                                "Resume",
+                                Action::File(FileAction::PauseJob(job.id, false)),
+                            ));
+                    } else if running && job.pausable() {
+                        buttons = buttons.push(
+                            self.control("Pause", Action::File(FileAction::PauseJob(job.id, true))),
+                        );
+                    }
+                    info = info.push(
+                        buttons
+                            .push(self.control("Stop", Action::File(FileAction::StopJob(job.id)))),
+                    );
                 }
             }
             jobs = jobs.push(
@@ -705,9 +730,6 @@ impl<'a> Ui<'a> {
                     .padding(9)
                     .width(Fill),
             );
-        }
-        if self.app.jobs.iter().any(|job| job.outcome.is_none()) {
-            jobs = jobs.push(self.control("Cancel", Action::File(FileAction::CancelJob)));
         }
         jobs.into()
     }
@@ -726,49 +748,98 @@ impl<'a> Ui<'a> {
         })
     }
 
-    /// L'opération en cours, au pied de la fenêtre : titre, barre et part
-    /// faite ; un clic ouvre la liste des opérations.
-    pub(super) fn job_strip(self) -> Option<El<'a>> {
-        let job = self.app.jobs.iter().find(|job| {
-            job.outcome.is_none() && (job.privileged || Some(job.id) == self.app.active_job)
-        })?;
-        let title = match &job.operation {
-            Operation::Transfer { cut: true, .. } => "Moving",
-            Operation::Transfer { cut: false, .. } => "Copying",
-            Operation::Trash(_) => "Move to Trash",
-            Operation::Erase(_) | Operation::Purge(_) | Operation::EmptyTrash(_) => {
-                "Delete permanently"
+    /// L'opération en cours, au bout du chemin : ce qu'elle fait, à quelle
+    /// vitesse et pour combien de temps, sa barre, puis la pause et l'arrêt ;
+    /// un clic ouvre la liste des opérations. `width` : largeur de la
+    /// fenêtre, étroite, seul le nécessaire reste.
+    pub(super) fn job_strip(self, width: f32) -> Option<El<'a>> {
+        let job = self.app.jobs.iter().find(|job| self.app.running(job))?;
+        let mut notes = vec![self.tr_label(job_state(job, true)).to_owned()];
+        if width >= 900. {
+            let speed = job_speed(job);
+            let time = job_remaining(job).map(|time| crate::pace::left(self.lang, time));
+            // Sans mesure encore : la quantité, sinon les éléments.
+            if speed.is_none() && time.is_none() {
+                notes.push(
+                    job_amount(job)
+                        .unwrap_or_else(|| format!("{}/{}", job.progress.items, job.total)),
+                );
             }
-            Operation::Compress { .. } => "Compressing",
-            Operation::Extract { .. } | Operation::ExtractPart { .. } => "Extracting",
-            _ => "Working…",
-        };
-        let detail = if job.progress.total_bytes > 0 {
-            format!(
-                "{} · {} / {}",
-                self.tr_label(title),
-                byte_size(job.progress.bytes),
-                byte_size(job.progress.total_bytes)
-            )
-        } else {
-            format!(
-                "{} · {}/{}",
-                self.tr_label(title),
-                job.progress.items,
-                job.total
-            )
-        };
+            notes.extend(speed);
+            notes.extend(time);
+        }
         let content = row![
-            self.caption(detail).wrapping(text::Wrapping::None),
-            self.job_bar(job).length(120).girth(5),
-            self.caption(format!("{:.0} %", job.ratio() * 100.))
+            self.caption(notes.join(" · "))
+                .wrapping(text::Wrapping::None),
+            self.job_bar(job)
+                .length(if width >= 900. { 120 } else { 60 })
+                .girth(5),
+            self.caption(format!("{:.0} %", (job.ratio() * 100.).floor()))
                 .wrapping(text::Wrapping::None),
         ]
         .spacing(7)
         .align_y(Alignment::Center);
-        Some(
-            self.button(content, Some(Action::Panel(PanelAction::Jobs)), false)
-                .into(),
-        )
+        let mut strip = row![self.button(content, Some(Action::Panel(PanelAction::Jobs)), false)]
+            .align_y(Alignment::Center);
+        if !job.stopping() {
+            let pause = |on| Some(Action::File(FileAction::PauseJob(job.id, on)));
+            if job.cancel.paused() {
+                strip = strip.push(self.glyph("resume", pause(false), "Resume", true));
+            } else if job.pausable() {
+                strip = strip.push(self.glyph("pause", pause(true), "Pause", false));
+            }
+            strip = strip.push(self.glyph(
+                "stop",
+                Some(Action::File(FileAction::StopJob(job.id))),
+                "Stop",
+                false,
+            ));
+        }
+        Some(strip.into())
     }
+}
+
+/// Ce que fait une opération qui n'est pas finie.
+fn job_state(job: &crate::browser::Job, running: bool) -> &'static str {
+    if job.stopping() {
+        return "Stopping…";
+    }
+    if job.cancel.paused() {
+        return "Paused";
+    }
+    if !running {
+        return "Waiting";
+    }
+    match (&job.operation, job.progress.phase) {
+        (_, Phase::Check) => "Checking the copy",
+        (_, Phase::Finish) => "Finishing",
+        (Operation::Transfer { cut: true, .. }, _) => "Moving",
+        (Operation::Transfer { cut: false, .. }, _) => "Copying",
+        (Operation::Trash(_), _) => "Move to Trash",
+        (Operation::Erase(_) | Operation::Purge(_) | Operation::EmptyTrash(_), _) => {
+            "Delete permanently"
+        }
+        (Operation::Compress { .. }, _) => "Compressing",
+        (Operation::Extract { .. } | Operation::ExtractPart { .. }, _) => "Extracting",
+        _ => "Working…",
+    }
+}
+
+/// Octets faits sur ceux de l'étape en cours.
+fn job_amount(job: &crate::browser::Job) -> Option<String> {
+    let progress = job.progress;
+    let (done, total) = match progress.phase {
+        Phase::Check => (progress.checked, progress.total_checked),
+        Phase::Copy | Phase::Finish => (progress.bytes, progress.total_bytes),
+    };
+    (total > 0).then(|| format!("{} / {}", byte_size(done), byte_size(total)))
+}
+
+fn job_speed(job: &crate::browser::Job) -> Option<String> {
+    let speed = job.pace.speed().filter(|_| !job.stopping())?;
+    Some(format!("{}/s", byte_size(speed)))
+}
+
+fn job_remaining(job: &crate::browser::Job) -> Option<std::time::Duration> {
+    job.pace.remaining().filter(|_| !job.stopping())
 }

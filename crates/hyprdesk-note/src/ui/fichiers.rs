@@ -299,7 +299,7 @@ fn menu<'a>(app: &'a App, prof: usize, e: &'a Entree) -> Element<'a, Message> {
     }
     c = c.push(choix(t("Copier le chemin"), Geste::CopierChemin(p.clone())));
     let montrer = if app.fichiers.hyprfiles {
-        t("Montrer dans HyprFiles")
+        t("Montrer dans KFiles")
     } else {
         t("Montrer dans les fichiers")
     };

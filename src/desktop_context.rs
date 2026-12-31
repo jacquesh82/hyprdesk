@@ -21,6 +21,7 @@ pub fn preferences(g: &General) -> Preferences {
         icons_stamp: crate::smartui::stamp(),
         smartui_pack: g.icon_pack,
         window_profile: Some(g.window_profile.as_str().into()),
+        reduced_motion: g.reduced_motion,
     }
 }
 
@@ -37,6 +38,7 @@ pub fn changed(o: &General, n: &General) -> bool {
         || o.terminal != n.terminal
         || o.apps.get("terminal") != n.apps.get("terminal")
         || o.window_profile != n.window_profile
+        || o.reduced_motion != n.reduced_motion
 }
 
 pub fn publish(path: &Path, preferences: &Preferences) -> anyhow::Result<()> {
@@ -65,6 +67,18 @@ pub fn publish_change(change: u64, general: &General) -> anyhow::Result<()> {
 mod tests {
     use super::*;
     use crate::window_profile::Profile;
+
+    #[test]
+    fn le_mouvement_reduit_est_publie_a_chaud() {
+        let before = General::default();
+        let after = General {
+            reduced_motion: true,
+            ..before.clone()
+        };
+        assert!(changed(&before, &after));
+        assert!(!preferences(&before).reduced_motion);
+        assert!(preferences(&after).reduced_motion);
+    }
 
     /// MLG-648 : changer le profil de fenêtres republie, et le profil se
     /// relit tel que HyprFiles l'attend.

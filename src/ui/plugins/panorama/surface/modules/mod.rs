@@ -76,17 +76,18 @@ impl App {
     ) -> Element<'a, Msg> {
         let (_, fg, accent) = self.panorama_palette();
         let d = &self.cfg.general.panorama.design;
+        let target = self.panorama_target(screen);
         match id {
             "notes" => self.panorama_notes(inner),
             "terminal" => self.panorama_terminal(screen, inner),
-            "hue" => self.panorama_hue(inner),
+            "hue" => self.panorama_hue(inner, target),
             "voice" => self.panorama_voice_module(inner),
             "meteo" => self.panorama_meteo(inner),
             "news" => self.panorama_news(inner),
             "youtube" => self.panorama_youtube(inner),
-            "playlist" => self.panorama_playlist(inner),
+            "playlist" => self.panorama_playlist(inner, target),
             "calendar" => self.panorama_calendar(inner),
-            "media" => self.panorama_compact_media(inner),
+            "media" => self.panorama_compact_media(inner, target),
             "clock" => {
                 let z = crate::panorama::layout::zones(inner.width, inner.height, None);
                 self.panorama_clock(&z, fg)
@@ -246,20 +247,18 @@ impl App {
         } else {
             let plus = (h * 0.42).min(150.0);
             for m in d.modules() {
-                // Largeur selon le module : Hue et Système plus larges ;
-                // Météo et Stream Deck, au plus la bande moins la tuile « + »
-                // (bande en portrait : carrés, ils seraient plus larges que
-                // l'écran) — le pavé passe alors à trois colonnes.
+                // Largeur selon le module : Hue et Système plus larges. Au
+                // plus la bande moins la tuile « + » : en portrait, un carré
+                // serait plus large que l'écran (le pavé du Stream Deck passe
+                // alors à trois colonnes).
                 let w = match m.as_str() {
                     "hue" => h * 1.8,
                     "system" | "playlist" => h * 1.4,
                     "media" | "calendar" => h * 1.15,
-                    "meteo" | "streamdeck" => h.min((size.width - gap - plus).max(120.0)),
-                    "news" | "youtube" | "quicklook" => {
-                        (h * 1.6).min((size.width - gap - plus).max(120.0))
-                    }
+                    "news" | "youtube" | "quicklook" => h * 1.6,
                     _ => h,
-                };
+                }
+                .min((size.width - gap - plus).max(120.0));
                 let body = self.panorama_module_body(screen, &m, Size::new(w, h));
                 // L'appui long sur la tuile ouvre les réglages du module.
                 let tile: Element<'a, Msg> = super::hold::hold(

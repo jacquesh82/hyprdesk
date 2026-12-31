@@ -93,7 +93,7 @@ pub fn lire(f: &Path) -> (Config, bool) {
         Ok(o) => match serde_json::from_slice(&o) {
             Ok(c) => c,
             Err(e) => {
-                eprintln!("hyprdesk-note : {} : {e}", f.display());
+                eprintln!("kinesis-note : {} : {e}", f.display());
                 return (Config::default(), false);
             }
         },

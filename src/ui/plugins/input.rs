@@ -362,26 +362,31 @@ impl App {
                     ),
                 ),
             );
-            col = col.push(
-                self.field(
-                    "Désactiver pendant la frappe",
-                    "",
-                    self.focusable(
-                        self.toggle(cur.tp_disable_while_typing)
-                            .on_toggle(toggle(&cur, |i, v| i.tp_disable_while_typing = v)),
+            let reglable = crate::declarations::reglable;
+            if reglable("input.touchpad.disable_while_typing") {
+                col = col.push(
+                    self.field(
+                        "Désactiver pendant la frappe",
+                        "",
+                        self.focusable(
+                            self.toggle(cur.tp_disable_while_typing)
+                                .on_toggle(toggle(&cur, |i, v| i.tp_disable_while_typing = v)),
+                        ),
                     ),
-                ),
-            );
-            col = col.push(
-                self.field(
-                    "Clic droit à deux doigts",
-                    "",
-                    self.focusable(
-                        self.toggle(cur.tp_clickfinger)
-                            .on_toggle(toggle(&cur, |i, v| i.tp_clickfinger = v)),
+                );
+            }
+            if reglable("input.touchpad.clickfinger_behavior") {
+                col = col.push(
+                    self.field(
+                        "Clic droit à deux doigts",
+                        "",
+                        self.focusable(
+                            self.toggle(cur.tp_clickfinger)
+                                .on_toggle(toggle(&cur, |i, v| i.tp_clickfinger = v)),
+                        ),
                     ),
-                ),
-            );
+                );
+            }
             let c = cur.clone();
             col = col.push(self.field(
                 "Vitesse de défilement",
@@ -542,10 +547,15 @@ impl App {
             );
         }
         col = col.push(
-            text("Appliqué aussitôt, et enregistré dans inputs.lua (tenu par hyprdesk).")
-                .font(self.font)
-                .size(crate::ui::tokens::ts(12.0))
-                .color(dim),
+            text(match crate::declarations::ici() {
+                true => crate::i18n::tr("Appliqué aussitôt, et gardé par Kinesis."),
+                false => crate::i18n::tr(
+                    "Appliqué aussitôt, et enregistré dans inputs.lua (tenu par hyprdesk).",
+                ),
+            })
+            .font(self.font)
+            .size(crate::ui::tokens::ts(12.0))
+            .color(dim),
         );
         if let Some(e) = &s.error {
             col = col.push(
@@ -733,6 +743,7 @@ impl App {
                 *s = *n;
                 // Options xkb posées (inputs.lua) : leur section se montre.
                 self.adv_sweep(INFO.id);
+                self.style_assistant_entrees();
                 Task::none()
             }
             Msg::Set(i) => {

@@ -34,18 +34,34 @@ pub const IDLE_VIDEO: &str = "hyprdesk-idle-video";
 
 /// HyprStore (`crates/hyprdesk-store`) : le centre logiciel, ouvert par
 /// les Réglages sur un paquet facultatif qui manque.
-pub const STORE: &str = "hyprdesk-store";
+pub const STORE: &str = "kinesis-store";
 
 /// HyprTerm (`crates/hyprdesk-term`) : le terminal, réglé par Réglages →
-/// Terminal et par LYRA avec `hyprdesk-term config`.
-pub const TERM: &str = "hyprdesk-term";
+/// Terminal et par LYRA avec `kinesis-term config`.
+pub const TERM: &str = "kinesis-term";
+
+/// Le nom d'une application autonome jusqu'à la 0.5.2 (`hyprdesk-term` pour
+/// `kinesis-term`, MLG-822). Chacune a son paquet : la sienne peut être plus
+/// ancienne que hyprdesk.
+fn ancien(name: &str) -> Option<String> {
+    name.strip_prefix("kinesis-")
+        .map(|n| format!("hyprdesk-{n}"))
+}
+
+/// Le nom sous lequel l'application `name` est dans le PATH : le sien, sinon
+/// celui d'avant.
+pub fn dans_le_path(name: &str) -> Option<String> {
+    std::iter::once(name.to_string())
+        .chain(ancien(name))
+        .find(|n| crate::launch::executable(n))
+}
 
 /// Commande shell lançant l'application dédiée `name` avec `args`, si elle
 /// est installée (à côté de hyprdesk ou dans le PATH).
 fn app_command(name: &str, args: &[&str]) -> Option<String> {
     let bin = path(name)
         .map(|p| p.display().to_string())
-        .or_else(|| crate::launch::executable(name).then(|| name.to_string()))?;
+        .or_else(|| dans_le_path(name))?;
     let mut cmd = crate::launch::sh_quote(&bin);
     for a in args {
         cmd.push(' ');
@@ -86,9 +102,11 @@ pub fn beside(exe: &Path, name: &str) -> Option<PathBuf> {
     (m.is_file() && m.permissions().mode() & 0o111 != 0).then_some(p)
 }
 
-/// Le binaire dédié `name` à côté de l'exécutable courant.
+/// Le binaire dédié `name` à côté de l'exécutable courant, sous son nom ou
+/// celui d'avant.
 pub fn path(name: &str) -> Option<PathBuf> {
-    beside(&std::env::current_exe().ok()?, name)
+    let exe = std::env::current_exe().ok()?;
+    beside(&exe, name).or_else(|| beside(&exe, &ancien(name)?))
 }
 
 /// Commande shell lançant `name` (binaire dédié), sinon `hyprdesk <fallback>`
@@ -217,8 +235,11 @@ mod tests {
         for m in membres.split('"').skip(1).step_by(2) {
             let d = racine.join(m);
             let t = std::fs::read_to_string(d.join("Cargo.toml")).unwrap();
-            bins.extend(noms_de_bin(&t));
-            if d.join("src/main.rs").exists() {
+            let declares = noms_de_bin(&t);
+            // Sans [[bin]], src/main.rs porte le nom du paquet.
+            let implicite = declares.is_empty() && d.join("src/main.rs").exists();
+            bins.extend(declares);
+            if implicite {
                 let nom = t
                     .lines()
                     .find_map(|l| l.strip_prefix("name = "))
@@ -239,7 +260,7 @@ mod tests {
         let declares: Vec<&str> = desktop
             .lines()
             .find_map(|l| l.strip_prefix("MimeType="))
-            .expect("MimeType du .desktop de HyprNote")
+            .expect("MimeType du .desktop de KNotes")
             .split(';')
             .filter(|t| !t.is_empty())
             .collect();
@@ -296,8 +317,20 @@ mod tests {
         let reste = format!("\npackage_hyprfiles() {{{reste}");
         let applis = applications();
         assert_eq!(applis.len(), 7);
-        for (nom, seul) in &applis {
+        for (nom, seul, crate_) in &applis {
             assert!(workspace.remove(*seul), "{seul} absent du workspace");
+            assert_eq!(
+                Some(crate_.to_string()),
+                ancien(seul),
+                "{nom} : nom d'avant"
+            );
+            assert!(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("crates")
+                    .join(crate_)
+                    .is_dir(),
+                "crates/{crate_} absent"
+            );
             let lire = |f: String| {
                 std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(&f))
                     .unwrap_or_else(|e| panic!("{f} : {e}"))
@@ -307,8 +340,19 @@ mod tests {
                     .contains(&format!(r#"ln -snf -- {seul} "$bin_dir/{nom}""#)),
                 "packaging/{nom}/install.sh : lien {nom}"
             );
-            assert!(lire(format!("packaging/{nom}/uninstall.sh")).contains(seul));
-            for n in [nom, seul] {
+            assert!(
+                lire(format!("packaging/{nom}/install.sh"))
+                    .contains(&format!(r#"ln -snf -- {seul} "$bin_dir/{crate_}""#)),
+                "packaging/{nom}/install.sh : lien du nom d'avant, {crate_}"
+            );
+            for n in [seul, crate_] {
+                assert!(
+                    lire(format!("packaging/{nom}/uninstall.sh"))
+                        .contains(&format!(r#""$bin_dir/{n}""#)),
+                    "packaging/{nom}/uninstall.sh : {n}"
+                );
+            }
+            for n in [nom, seul, crate_] {
                 assert!(
                     !nfpm.contains(&format!("/usr/bin/{n}\n")),
                     "paquet hyprdesk : {n} a son propre paquet"
@@ -423,17 +467,25 @@ mod tests {
         }
     }
 
+    /// Une application posée sous son nom d'avant est encore trouvée.
+    #[test]
+    fn application_plus_ancienne_que_le_bureau() {
+        assert_eq!(ancien(TERM).as_deref(), Some("hyprdesk-term"));
+        assert_eq!(ancien(PORTAL), None);
+        assert_eq!(ancien("hyprterm"), None);
+    }
+
     /// Les applications autonomes (`packaging/applications.tsv`) : nom du
-    /// paquet et de la commande, binaire.
-    fn applications() -> Vec<(&'static str, &'static str)> {
+    /// paquet et de la commande, binaire, crate.
+    fn applications() -> Vec<(&'static str, &'static str, &'static str)> {
         include_str!("../packaging/applications.tsv")
             .lines()
             .filter(|l| !l.starts_with('#') && !l.is_empty())
             .map(|l| {
                 let c: Vec<&str> = l.split('\t').collect();
-                assert_eq!(c.len(), 5, "ligne de 5 colonnes attendue : {l:?}");
+                assert_eq!(c.len(), 6, "ligne de 6 colonnes attendue : {l:?}");
                 assert!(c.iter().all(|x| !x.is_empty()), "colonne vide : {l:?}");
-                (c[0], c[1])
+                (c[0], c[1], c[5])
             })
             .collect()
     }

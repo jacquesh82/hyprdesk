@@ -350,10 +350,20 @@ impl App {
             .spacing(6.0)
             .width(Length::Fill)
             .into(),
-            (None, None) => text(crate::i18n::tr("Lecture…"))
-                .size(13.0 * scale)
-                .color(ink.dim)
-                .into(),
+            // La place du bulletin : le temps qu'il fait, puis les heures.
+            (None, None) => {
+                let bar = |w: Length, h: f32| wonderful_iced::skeleton(w, h).color(fg);
+                column![
+                    text(crate::i18n::tr("Lecture…"))
+                        .size(13.0 * scale)
+                        .color(ink.dim),
+                    bar(Length::FillPortion(1), 34.0 * scale),
+                    bar(Length::Fill, 14.0 * scale),
+                ]
+                .spacing(10.0)
+                .width(Length::Fill)
+                .into()
+            }
         };
         // Le bulletin au milieu en hauteur : sur une grande tuile, le reste
         // se partage entre le dessus et le dessous.

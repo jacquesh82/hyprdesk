@@ -4,12 +4,12 @@
 #  HD_HINT, MYMFA_NEW…), shellcheck ne voit pas les scripts entre eux ;
 #  SC2153 : LYRA_REF et MYMFA_REF viennent de versions.sh sourcé ;
 #  SC1111 : “ ” typographiques des traductions anglaises.)
-# Installation de hyprdesk sur la machine locale.
+# Installation de Kinesis sur la machine locale.
 #
 #   ./scripts/install.sh               au terminal : l'assistant (mode, langue,
 #                                      clavier, options, récapitulatif), puis
 #                                      l'installation avec les choix faits. Sous
-#                                      Wayland, l'assistant iced de hyprdesk ; à
+#                                      Wayland, l'assistant iced de Kinesis ; à
 #                                      la première installation, le paquet de la
 #                                      release est d'abord téléchargé et vérifié
 #                                      pour l'ouvrir (rien n'est installé avant
@@ -18,7 +18,7 @@
 #   ./scripts/install.sh [options]     installation directe, sans assistant (aussi
 #                                      sans terminal : scripts, conteneurs)
 #
-# hyprdesk est installé depuis la release de la version de ce dépôt
+# Kinesis est installé depuis la release de la version de ce dépôt
 # (Cargo.toml, pas « la dernière » : scripts relus et paquet vont ensemble) :
 # le paquet précompilé (deb, rpm ou pkg.tar.zst selon le gestionnaire de
 # paquets) est téléchargé depuis GitHub, vérifié AVANT toute élévation —
@@ -28,39 +28,57 @@
 # l'arbre de travail modifié — hors release) : ./scripts/install_nightly_build.sh,
 # ou --from-source ici (binaire dans ~/.local/bin).
 #
+# Deux compositeurs (MLG-823), au choix (--compositor) :
+#   kinesis   par défaut : le paquet kinesis_desktop, qui apporte le
+#             compositeur Kinesis et le bureau. Rien d'autre n'est demandé ;
+#             Hyprland, s'il est là, reste avec sa session. En compilation, les
+#             sources de Kinesis sont prises au commit de scripts/versions.sh ;
+#   hyprland  le paquet hyprdesk, sur votre Hyprland : 0.57 ou plus, installé
+#             avant (contrôle préalable, bloquant).
+# Un bureau déjà installé garde le sien quand l'installation est relancée.
+#
 # Rien n'est lancé en root depuis ~/.local/bin, que tout programme de
 # l'utilisateur peut remplacer (MLG-152) : les étapes root visent
 # /usr/bin/hyprdesk (paquet) ou, en compilation, la copie installée en root
 # dans /usr/local/bin.
 #
 # Deux modes (MLG-423), retenus dans la configuration (install_mode) et
-# changeables en relançant l'installation : « bureau complet » (full : écran
-# de connexion hyprdesk par greetd, session « hyprdesk » dans
-# wayland-sessions) ou « dans Hyprland » (hyprland : la session Hyprland et
-# le gestionnaire de connexion restent). Dans les deux, hyprdesk démarre par
-# hyprland.lua et tient dialogue de fichiers, applications par défaut et
+# changeables en relançant l'installation : « installation complète » (full :
+# écran de connexion Kinesis par greetd, sessions déclarées dans
+# wayland-sessions), le défaut avec le compositeur Kinesis ; ou « dans la
+# session courante » (session, ou hyprland, son ancien nom : votre session et
+# votre gestionnaire de connexion restent), le défaut sur Hyprland. Sur
+# Hyprland, le bureau démarre par hyprland.lua dans les deux cas. Il tient
+# dialogue de fichiers, applications par défaut et
 # portails. LYRA et myMFA ne s'installent que demandés (cochés dans
 # l'assistant, ou --lyra, --mymfa) ; déjà présents, ils sont gardés et suivis.
 # Choix et étapes : scripts/install-plan.sh, source unique des interfaces.
 # Désinstallation : ./scripts/uninstall.sh.
 #
-#   --mode full|hyprland     bureau complet, ou dans Hyprland (sans : le mode
-#                            retenu, sinon full si l'écran de connexion de
-#                            hyprdesk est déjà là, sinon hyprland)
+#   --compositor kinesis|hyprland
+#                            le compositeur (sans : celui du bureau déjà
+#                            installé, sinon kinesis ; hyprland demande
+#                            Hyprland 0.57 ou plus)
+#   --mode full|session      installation complète, ou dans la session courante
+#                            (sans : le mode retenu, sinon full si l'écran de
+#                            connexion de Kinesis est déjà là ; sinon, première
+#                            installation : full avec Kinesis si greetd est
+#                            possible ici, session sur Hyprland). « hyprland »,
+#                            l'ancien nom de « session », marche encore
 #   --defaults               choix par défaut, sans assistant
 #   --no-gui                 assistant au terminal même sous Wayland
 #   --plan                   imprime les choix et les étapes (format de
 #                            scripts/install-plan.sh) sans rien modifier
-#   --lang fr|en|auto        langue de hyprdesk et de ces messages (sans : la langue
-#                            de hyprdesk ne change pas, messages dans celle du système)
+#   --lang fr|en|auto        langue de Kinesis et de ces messages (sans : la langue
+#                            de Kinesis ne change pas, messages dans celle du système)
 #   --keyboard L[:V[:O]]     clavier de la session (inputs.lua), ex. fr:azerty
 #   --system-keyboard        le même clavier pour le système (localectl : GDM, TTY…)
 #   --no-deps                ne pas installer les prérequis manquants
 #   --no-autostart           ne pas ajouter le démarrage à la connexion
 #   --no-lock-key            ne pas poser SUPER + L -> hyprdesk lock
-#   --remove-hyprpaper       retirer hyprpaper de l'autostart (hyprdesk dessine le fond)
+#   --remove-hyprpaper       retirer hyprpaper de l'autostart (Kinesis dessine le fond)
 #   --keep-polkit-agent      garder l'agent polkit déjà lancé (polkit-kde…) ; sinon
-#                            celui de hyprdesk prend sa place (MLG-703)
+#                            celui de Kinesis prend sa place (MLG-703)
 #   --greeter                comme --mode full
 #   --no-greeter             l'écran de connexion n'est pas touché cette fois,
 #                            quel que soit le mode (update.sh)
@@ -93,7 +111,7 @@
 #   --no-hyprbars            ne pas installer Hyprbars, les barres de titre du plein
 #                            bureau (plugin Hyprland compilé par hyprpm ; installé
 #                            par défaut, refait par update.sh quand Hyprland change)
-#   --from-source            compile hyprdesk depuis ce dépôt (dernier commit ou
+#   --from-source            compile Kinesis depuis ce dépôt (dernier commit ou
 #                            arbre de travail) au lieu d'installer la release ;
 #                            c'est ce que fait scripts/install_nightly_build.sh
 #   --verbose                sortie complète des commandes (sinon : journal)
@@ -122,6 +140,8 @@ POLKIT_TAKE=1
 GREETER=""
 MODE=""
 MODE_FROM=""
+COMPOSITEUR=""
+COMPOSITEUR_FROM=""
 PLAN_ONLY=0
 NO_GUI=0
 REMOVE_HYPRPAPER_SET=0
@@ -151,7 +171,8 @@ while [ $# -gt 0 ]; do
         --no-lock-key) LOCK_KEY=0 ;;
         --remove-hyprpaper) REMOVE_HYPRPAPER=1; REMOVE_HYPRPAPER_SET=1 ;;
         --keep-polkit-agent) POLKIT_TAKE=0 ;;
-        --mode) MODE="${2:?--mode full|hyprland}"; MODE_FROM=explicit; shift ;;
+        --compositor) COMPOSITEUR="${2:?--compositor kinesis|hyprland}"; COMPOSITEUR_FROM=explicit; shift ;;
+        --mode) MODE="${2:?--mode full|session}"; MODE_FROM=explicit; shift ;;
         --greeter) GREETER=yes ;;
         --no-greeter) GREETER=no; GREETER_KEEP=1 ;;
         --plan) PLAN_ONLY=1 ;;
@@ -183,7 +204,9 @@ while [ $# -gt 0 ]; do
     shift
 done
 case "$LANG_CHOICE" in ""|fr|en|auto) ;; *) echo "--lang : fr, en ou auto" >&2; exit 2 ;; esac
-case "$MODE" in ""|full|hyprland) ;; *) echo "--mode : full ou hyprland" >&2; exit 2 ;; esac
+[[ "$MODE" == session ]] && MODE=hyprland
+case "$MODE" in ""|full|hyprland) ;; *) echo "--mode : full ou session" >&2; exit 2 ;; esac
+case "$COMPOSITEUR" in ""|kinesis|hyprland) ;; *) echo "--compositor : kinesis ou hyprland" >&2; exit 2 ;; esac
 if [[ "$GREETER" == yes ]]; then
     [[ "$MODE" == hyprland ]] && { echo "--greeter et --mode hyprland : contradictoires / contradictory" >&2; exit 2; }
     MODE=full MODE_FROM=explicit
@@ -198,6 +221,18 @@ if { [[ "$ARGC" == 0 ]] || [[ "$ARGC" == 1 && "$NO_GUI" == 1 ]]; } \
     && [[ -t 0 && -t 1 ]] && [[ "${HYPRDESK_WIZARD:-1}" != 0 ]]; then
     gui_t() { if [[ "${LANG:-}" == fr* ]]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
     GUI_WHY="" GUI_BIN=""
+    # D'abord ce qui manque, quel que soit l'assistant : celui d'un Kinesis
+    # déjà installé a les pages de sa version (MLG-831). Un sous-shell : le
+    # reste du script source ces fichiers plus loin, à son heure.
+    printf '\n%s\n' "$(gui_t "Prérequis et dépendances :" "Prerequisites and dependencies:")"
+    (
+        HYPRDESK_ROOT="$PWD"
+        # shellcheck source=ui.sh disable=SC1091
+        source scripts/ui.sh
+        # shellcheck source=deps.sh disable=SC1091
+        source scripts/deps.sh
+        hyprdesk_deps_report
+    ) || true
     if [[ "$NO_GUI" == 1 ]]; then
         :
     elif [[ -z "${WAYLAND_DISPLAY:-}" ]]; then
@@ -205,7 +240,7 @@ if { [[ "$ARGC" == 0 ]] || [[ "$ARGC" == 1 && "$NO_GUI" == 1 ]]; } \
     else
         gui_probe() { [[ "$(timeout 10 "$1" install-wizard --probe 2>/dev/null)" == "install-wizard 1" ]]; }
         # Un binaire en place, ou celui que la compilation du dépôt a laissé.
-        for GUI_CAND in "$(command -v hyprdesk 2>/dev/null || true)" "$HOME/.local/bin/hyprdesk" /usr/bin/hyprdesk target/release/hyprdesk; do
+        for GUI_CAND in "$(command -v hyprdesk 2>/dev/null || true)" "$HOME/.local/bin/hyprdesk" /usr/bin/hyprdesk /usr/lib/kinesis_desktop/hyprdesk target/release/hyprdesk; do
             [[ -n "$GUI_CAND" && -x "$GUI_CAND" ]] || continue
             if gui_probe "$GUI_CAND"; then
                 GUI_BIN="$GUI_CAND"
@@ -221,15 +256,23 @@ if { [[ "$ARGC" == 0 ]] || [[ "$ARGC" == 1 && "$NO_GUI" == 1 ]]; } \
         # prend le relais.
         GUI_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/hyprdesk/install-wizard"
         gui_fetch() {
-            local rel pm url pkg
+            local rel pm url pkg nom=hyprdesk dedans=usr/bin/hyprdesk
             # shellcheck source=release.sh disable=SC1091
             source scripts/release.sh
             rel="$(release_version)"
             [[ -n "$rel" ]] || { GUI_WHY="$(gui_t "version illisible dans Cargo.toml" "unreadable version in Cargo.toml")"; return 1; }
             for pm in pacman apt-get dnf zypper ""; do command -v "$pm" >/dev/null 2>&1 && break; done
-            printf '%s\n' "$(gui_t "Assistant d'installation : hyprdesk n'est pas encore là. Le paquet de la release $rel est téléchargé et vérifié pour l'ouvrir ; rien n'est installé avant vos choix." \
-                "Install assistant: hyprdesk is not here yet. The $rel release package is downloaded and verified to open it; nothing is installed before your choices.")"
-            url="$(release_pkg_url "$rel" "$pm" || true)"
+            printf '%s\n' "$(gui_t "Assistant d'installation : Kinesis n'est pas encore là. Le paquet de la release $rel est téléchargé et vérifié pour l'ouvrir ; rien n'est installé avant vos choix." \
+                "Install assistant: Kinesis is not here yet. The $rel release package is downloaded and verified to open it; nothing is installed before your choices.")"
+            # Le paquet du compositeur proposé d'abord : l'installation le
+            # reprend si c'est lui qui est choisi.
+            # shellcheck disable=SC2016 # développé par le bash appelé
+            if [[ "$(bash -c 'HYPRDESK_ROOT=$PWD; source scripts/deps.sh; source scripts/install-plan.sh
+                    plan_compositeur_resolve; echo "$COMPOSITEUR"' 2>/dev/null)" == kinesis ]]; then
+                nom=kinesis_desktop dedans=usr/lib/kinesis_desktop/hyprdesk
+                [[ "$pm" != apt-get ]] || nom=kinesis-desktop
+            fi
+            url="$(release_pkg_url "$rel" "$pm" "$nom" || true)"
             [[ -n "$url" ]] || { GUI_WHY="$(gui_t "pas de paquet $rel pour $(uname -m)${pm:+ / $pm}, ou GitHub injoignable" "no $rel package for $(uname -m)${pm:+ / $pm}, or GitHub unreachable")"; return 1; }
             rm -rf -- "$GUI_CACHE"
             mkdir -p "$GUI_CACHE/root" || { GUI_WHY="$(gui_t "cache $GUI_CACHE impossible à créer" "cannot create the $GUI_CACHE cache")"; return 1; }
@@ -241,12 +284,12 @@ if { [[ "$ARGC" == 0 ]] || [[ "$ARGC" == 1 && "$NO_GUI" == 1 ]]; } \
             release_verify "$rel" "$pkg" > "$GUI_CACHE/verification.log" 2>&1 \
                 || { rm -f -- "$pkg"; GUI_WHY="$(gui_t "paquet refusé, empreinte ou signature invalide ($GUI_CACHE/verification.log)" "package refused, invalid checksum or signature ($GUI_CACHE/verification.log)")"; return 1; }
             export HYPRDESK_RELEASE_PKG="$pkg"
-            release_pkg_extract "$pkg" "$pm" "$GUI_CACHE/root" \
+            release_pkg_extract "$pkg" "$pm" "$GUI_CACHE/root" "$dedans" \
                 || { GUI_WHY="$(gui_t "binaire illisible dans le paquet (tar, bsdtar ou rpm2cpio manquant ?)" "unreadable binary in the package (tar, bsdtar or rpm2cpio missing?)")"; return 1; }
-            gui_probe "$GUI_CACHE/root/usr/bin/hyprdesk" \
+            gui_probe "$GUI_CACHE/root/$dedans" \
                 || { GUI_WHY="$(gui_t "la release $rel n'a pas l'assistant iced, ou il ne se lance pas ici" "the $rel release has no iced assistant, or it does not start here")"; return 1; }
             printf '  ✓ %s\n' "$(gui_t "paquet vérifié, ouverture de l'assistant" "package verified, opening the assistant")"
-            GUI_BIN="$GUI_CACHE/root/usr/bin/hyprdesk"
+            GUI_BIN="$GUI_CACHE/root/$dedans"
         }
         [[ -n "$GUI_BIN" ]] || gui_fetch || true
     fi
@@ -254,6 +297,9 @@ if { [[ "$ARGC" == 0 ]] || [[ "$ARGC" == 1 && "$NO_GUI" == 1 ]]; } \
         # 75 : l'assistant n'a pas pu s'ouvrir et rien n'a été lancé ;
         # sinon, le code de l'installation qu'il a conduite (ou 0 : annulée).
         GUI_RC=0
+        [[ "$GUI_BIN" == "$GUI_CACHE"/* ]] || printf '\n%s\n' "$(gui_t \
+            "L'assistant s'ouvre avec le Kinesis déjà installé ($("$GUI_BIN" --version 2>/dev/null)) : ses pages sont celles de cette version." \
+            "The assistant opens from the Kinesis already installed ($("$GUI_BIN" --version 2>/dev/null)): its pages are those of that version.")"
         "$GUI_BIN" install-wizard --script-dir "$PWD" || GUI_RC=$?
         if [[ "$GUI_RC" != 75 ]]; then
             [[ "$GUI_BIN" == "$GUI_CACHE"/* ]] && rm -rf -- "$GUI_CACHE"
@@ -290,11 +336,13 @@ source scripts/release.sh
 source scripts/install-plan.sh
 # shellcheck source=demarrage.sh disable=SC1091
 source scripts/demarrage.sh
-# Sur Kinesis (QUO-17) : sa session ouvre hyprdesk, il n'a pas de greffon, et
+# Avec Kinesis (QUO-17) : sa session ouvre le bureau, il n'a pas de greffon, et
 # hyprland.lua n'est pas lu. Rien n'y est donc écrit.
-COMPOSITEUR="$(hyprdesk_compositeur)"
+plan_compositeur_resolve
+KINESIS=0
 if [[ "$COMPOSITEUR" == kinesis ]]; then
-    HYPRBARS=0 AUTOSTART=0 LOCK_KEY=0
+    KINESIS=1
+    HYPRBARS=0 AUTOSTART=0 LOCK_KEY=0 REMOVE_HYPRPAPER=0 POLKIT_TAKE=0
 fi
 t() { hyprdesk_t "$@"; }
 
@@ -312,7 +360,7 @@ import_session_env() {
 }
 
 # Mode d'installation (MLG-423) et, d'après lui, l'écran de connexion :
-# bureau complet → celui de hyprdesk ; dans Hyprland → celui en place.
+# installation complète → celui de Kinesis ; session courante → celui en place.
 # --no-greeter : pas touché cette fois, quel que soit le mode.
 plan_mode_resolve
 if [[ -z "$GREETER" ]]; then
@@ -326,6 +374,15 @@ FONT_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/fonts/hyprdesk/Mindlog"
 HYPR_CONF="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprland.lua"
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/hypr"
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+# Ce qu'on tape, et le nom du paquet : hyprdesk, ou kinesis_desktop.
+# SUFFIXE : chacun retient ses options et son commit (scripts/update.sh).
+BUREAU=hyprdesk
+SUFFIXE=""
+if ((KINESIS)); then
+    BUREAU=kinesis_desktop
+    SUFFIXE=-kinesis
+    BIN=/usr/bin/kinesis_desktop
+fi
 
 # LYRA et myMFA sans choix explicite : gardés (et mis à jour) s'ils sont déjà
 # là, laissés de côté sinon (installation minimale par défaut).
@@ -380,9 +437,15 @@ lyra_serveur() {
 if [[ "$LYRA" == 1 ]] && [[ -z "$(lyra_bin)" ]]; then
     export HYPRDESK_DISK_MIN=8
 fi
+# Kinesis compilé en plus du bureau : autant.
+if ((KINESIS)) && [[ "${FROM_SOURCE:-0}" == 1 ]]; then
+    export HYPRDESK_DISK_MIN=$((${HYPRDESK_DISK_MIN:-4} + 4))
+fi
 
 hd_log_init
-hd_banner "hyprdesk ${VERSION:+$VERSION }· $(t "installation" "installation")" \
+hd_banner "$PRODUIT ${VERSION:+$VERSION }· $(t "installation" "installation")" \
+    "$(t "compositeur : $(plan_compositeur_label "$COMPOSITEUR")" "compositor: $(plan_compositeur_label "$COMPOSITEUR")")$(
+        [[ "$COMPOSITEUR_FROM" != repli ]] || t " (Kinesis : pas encore dans la release $VERSION, install_nightly_build.sh le compile)" " (Kinesis: not in the $VERSION release yet, install_nightly_build.sh builds it)")" \
     "$(t "$HD_STEP_TOTAL étapes, puis un bilan et ce qu'il reste à faire." "$HD_STEP_TOTAL steps, then a report and what is left to do.")" \
     "$(t "Journal complet : $HD_LOG" "Full log: $HD_LOG")"
 
@@ -439,7 +502,7 @@ if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
     # Le bureau et les applications choisies, rien d'autre.
     mapfile -t APPS < <(plan_apps)
     mapfile -t BUILD_ARGS < <(hyprdesk_build_args "${APPS[@]}")
-    hd_run "$(t "compilation de hyprdesk" "building hyprdesk")${APPS[*]:+, ${APPS[*]}}" \
+    hd_run "$(t "compilation du bureau" "building the desktop")${APPS[*]:+, $(hyprdesk_apps_noms "${APPS[@]}")}" \
         env CARGO_PROFILE_RELEASE_STRIP=none cargo build --release --locked "${BUILD_ARGS[@]}"
     # Symboles à part, binaires allégés comme avant : la pile d'un gel reste
     # lisible (MLG-739). Jamais bloquant.
@@ -449,9 +512,31 @@ if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
     hyprdesk_symbols_split "${CARGO_TARGET_DIR:-target}/release" "$SYMBOLS" "${SYMBOLS_OF[@]}" \
         || hd_warn "$(t "symboles de débogage non gardés (binutils absent ?)" "debug symbols not kept (binutils missing?)")"
     PKG_FILE=""
+    if ((KINESIS)); then
+        # Kinesis, au commit épinglé, puis le tout aux places du paquet.
+        KINESIS_SRC="${HYPRDESK_KINESIS_SRC:-${XDG_DATA_HOME:-$HOME/.local/share}/hyprdesk/src/mindlog.kinesis}"
+        HD_HINT="$(t "Kinesis n'a pas pu être compilé : lisez l'erreur ci-dessus ; --compositor hyprland s'en passe (Hyprland 0.57 ou plus)" \
+                     "Kinesis could not be built: read the error above; --compositor hyprland does without it (Hyprland 0.57 or newer)")"
+        if [[ -n "${HYPRDESK_KINESIS_SRC:-}" ]]; then
+            hd_ok "$(t "sources locales de Kinesis :" "local Kinesis sources:") $KINESIS_SRC"
+        else
+            [[ -n "$KINESIS_COMMIT" ]] || hd_warn "$(t "Kinesis : référence choisie à la main ($KINESIS_REF), commit non vérifié" "Kinesis: reference chosen by hand ($KINESIS_REF), commit not checked")"
+            hd_run "$(t "sources de Kinesis" "Kinesis sources") (${KINESIS_REF:0:12})" kinesis_sources "$KINESIS_SRC"
+        fi
+        KINESIS_CIBLE="${CARGO_TARGET_DIR:-target}/kinesis"
+        hd_run "$(t "compilation de Kinesis" "building Kinesis")" kinesis_compile "$KINESIS_SRC" "$KINESIS_CIBLE"
+        KINESIS_TAR="$(mktemp --suffix=.tar)"
+        hd_run "$(t "assemblage de kinesis_desktop" "assembling kinesis_desktop")" \
+            kinesis_archive "${CARGO_TARGET_DIR:-target}/release" "$KINESIS_CIBLE/release" "$KINESIS_SRC/CREDITS.md" "$KINESIS_TAR"
+        hd_sudo_ready "$(t "installer kinesis_desktop dans /usr/lib/kinesis_desktop" "install kinesis_desktop into /usr/lib/kinesis_desktop")" || exit 1
+        hd_run "$(t "installation de kinesis_desktop" "installing kinesis_desktop")" kinesis_pose "$KINESIS_TAR"
+        rm -f -- "$KINESIS_TAR"
+        mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}/hyprdesk"
+        git rev-parse HEAD > "${XDG_STATE_HOME:-$HOME/.local/state}/hyprdesk/install-commit-kinesis" 2>/dev/null || true
+        hd_ok "$("$BIN" --version) → $KINESIS_DOSSIER"
     # Pile PAM du verrouillage, que le paquet pose sinon (postinstall.sh) :
     # sans elle, hyprdesk se replie sur « login ». Jamais écrasée.
-    if [[ ! -e /etc/pam.d/hyprdesk-lock ]]; then
+    elif [[ ! -e /etc/pam.d/hyprdesk-lock ]]; then
         PAM_LOCK_SRC="$(hyprdesk_lock_pam_source)"
         if [[ -n "$PAM_LOCK_SRC" ]] \
             && hd_sudo_ready "$(t "poser la pile PAM du verrouillage" "install the lock screen PAM stack")" \
@@ -472,9 +557,11 @@ else
     [[ -n "$REL" ]] || { hd_die_line "$(t "version illisible dans Cargo.toml" \
         "unreadable version in Cargo.toml")"; exit 1; }
     PM="$(hyprdesk_pm)"
-    PKG_URL="$(release_pkg_url "$REL" "$PM")"
-    [[ -n "$PKG_URL" ]] || { hd_die_line "$(t "pas de paquet $REL pour $(uname -m) / $PM : install_nightly_build.sh compile le dépôt" \
-        "no $REL package for $(uname -m) / $PM: install_nightly_build.sh builds this repository")"; exit 1; }
+    PAQUET=hyprdesk
+    ((!KINESIS)) || PAQUET="$(kinesis_paquet "$PM")"
+    PKG_URL="$(release_pkg_url "$REL" "$PM" "$PAQUET" || true)"
+    [[ -n "$PKG_URL" ]] || { hd_die_line "$(t "pas de paquet $PAQUET $REL pour $(uname -m) / $PM : install_nightly_build.sh compile le dépôt" \
+        "no $PAQUET $REL package for $(uname -m) / $PM: install_nightly_build.sh builds this repository")"; exit 1; }
     PKG_FILE="$(mktemp -d)/$(basename "$PKG_URL")"
     # Le paquet que l'assistant a déjà téléchargé pour s'ouvrir (première
     # installation) : repris tel quel, et vérifié de nouveau ci-dessous.
@@ -483,20 +570,21 @@ else
         hd_ok "$(t "paquet déjà téléchargé pour l'assistant :" "package already downloaded for the assistant:") $(basename "$PKG_URL")"
         rm -f -- "$HYPRDESK_RELEASE_PKG"
     else
-        hd_run "$(t "téléchargement de" "downloading") hyprdesk $REL" \
+        hd_run "$(t "téléchargement de" "downloading") $PAQUET $REL" \
             curl -fsSL --proto '=https' --max-time 300 -o "$PKG_FILE" "$PKG_URL"
     fi
     # Vérifié avant toute élévation : un paquet refusé n'atteint jamais sudo.
     if ! hd_run "$(t "empreinte et signature du paquet" "package checksum and signature")" release_verify "$REL" "$PKG_FILE"; then
-        hd_die_line "$(t "paquet hyprdesk $REL refusé : empreinte ou signature invalide, ou release non vérifiable (détail : $HD_LOG) ; install_nightly_build.sh compile le dépôt" \
-            "hyprdesk $REL package refused: invalid checksum or signature, or unverifiable release (details: $HD_LOG); install_nightly_build.sh builds this repository")"
+        hd_die_line "$(t "paquet $PAQUET $REL refusé : empreinte ou signature invalide, ou release non vérifiable (détail : $HD_LOG) ; install_nightly_build.sh compile le dépôt" \
+            "$PAQUET $REL package refused: invalid checksum or signature, or unverifiable release (details: $HD_LOG); install_nightly_build.sh builds this repository")"
         exit 1
     fi
-    hd_sudo_ready "$(t "installer le paquet hyprdesk $REL" "install the hyprdesk $REL package")" || exit 1
+    hd_sudo_ready "$(t "installer le paquet $PAQUET $REL" "install the $PAQUET $REL package")" || exit 1
     hd_run "$(t "installation du paquet" "installing the package")" release_pkg_install "$PM" "$PKG_FILE"
-    hd_ok "hyprdesk $REL → /usr/bin/hyprdesk"
+    hd_ok "$PAQUET $REL → $( ((KINESIS)) && echo "$BIN" || echo /usr/bin/hyprdesk)"
 fi
 
+if ((!KINESIS)); then
 # -- Police ----------------------------------------------------------------------------
 plan_step font \
     "Les icônes de la barre et des Réglages ; dans $FONT_DIR." "Bar and Settings icons; into $FONT_DIR."
@@ -543,6 +631,8 @@ else
         || hd_warn "$(t "absents du paquet, dans /usr/bin :" "missing from the package, in /usr/bin:") $BINS_ABSENT"
 fi
 hd_ok "$("$BIN" --version 2>/dev/null || echo hyprdesk) → $BIN"
+fi # sans Kinesis
+mkdir -p "$BIN_DIR"
 
 # -- Applications autonomes --------------------------------------------------------------
 # HyprFiles, HyprTerm, HyprPerf, HyprStore, HyprNote, HyprCalc, HyprDisk
@@ -583,14 +673,14 @@ if ((${#APPS[@]} > 0)); then
                 continue
             fi
             APP_FILE="$APPS_TMP/$(basename "$APP_URL")"
-            if hd_run "$(t "téléchargement de" "downloading") $a $REL" \
+            if hd_run "$(t "téléchargement de" "downloading") $(hyprdesk_apps_noms "$a") $REL" \
                     curl -fsSL --proto '=https' --max-time 300 -o "$APP_FILE" "$APP_URL" \
-                && hd_run "$(t "empreinte et signature de" "checksum and signature of") $a" release_verify "$REL" "$APP_FILE"; then
+                && hd_run "$(t "empreinte et signature de" "checksum and signature of") $(hyprdesk_apps_noms "$a")" release_verify "$REL" "$APP_FILE"; then
                 APPS_PKGS+=("$APP_FILE") APPS_READY+=("$a")
             fi
         done
         if ((${#APPS_PKGS[@]} > 0)) \
-            && hd_sudo_ready "$(t "installer les applications :" "install the applications:") ${APPS_READY[*]}" \
+            && hd_sudo_ready "$(t "installer les applications :" "install the applications:") $(hyprdesk_apps_noms "${APPS_READY[@]}")" \
             && hd_run "$(t "installation des paquets" "installing the packages")" release_pkg_install "$PM" "${APPS_PKGS[@]}"; then
             APPS_DONE+=("${APPS_READY[@]}")
         fi
@@ -605,7 +695,7 @@ if ((${#APPS[@]} > 0)); then
         if [[ "$APPS_DIR" == "$BIN_DIR" ]] && command -v update-desktop-database >/dev/null 2>&1; then
             update-desktop-database "${XDG_DATA_HOME:-$HOME/.local/share}/applications" >>"$HD_LOG" 2>&1 || true
         fi
-        hd_ok "${APPS_DONE[*]} → ${APPS_DIR/#$HOME/\~}"
+        hd_ok "$(hyprdesk_apps_noms "${APPS_DONE[@]}") → ${APPS_DIR/#$HOME/\~}"
         if [[ " ${APPS_DONE[*]} " == *" hyprnote "* ]]; then
             POSES=()
             while IFS=$'\t' read -r quoi m app; do
@@ -616,7 +706,7 @@ if ((${#APPS[@]} > 0)); then
                 fi
             done < <(hyprdesk_hyprnote_defaults)
             if ((${#POSES[@]} > 0)); then
-                hd_ok "$(t "HyprNote ouvre par défaut :" "HyprNote opens by default:") ${POSES[*]}"
+                hd_ok "$(t "KNotes ouvre par défaut :" "KNotes opens by default:") ${POSES[*]}"
             fi
         fi
     fi
@@ -627,7 +717,7 @@ for a in "${APPS[@]}"; do
     [[ " ${APPS_DONE[*]:-} " == *" $a "* ]] || APPS_KO+=("$a")
 done
 ((${#APPS_KO[@]} == 0)) \
-    || hd_warn "$(t "non installées, hyprdesk continue sans elles :" "not installed, hyprdesk goes on without them:") ${APPS_KO[*]}"
+    || hd_warn "$(t "non installées, Kinesis continue sans elles :" "not installed, Kinesis goes on without them:") $(hyprdesk_apps_noms "${APPS_KO[@]}")"
 
 # -- Helper root -----------------------------------------------------------------------
 # MLG-507 : le seul binaire que hyprdesk lance en root, posé par root dans
@@ -635,11 +725,12 @@ done
 # polkit (une action par famille de gestes), en une seule autorisation. Rien à
 # faire s'il est à jour ; sans droits root (installation sans terminal), les
 # gestes d'administration gardent leur ancien chemin (pkexec direct). Paquet :
-# le helper et sa politique sont dans le paquet, pas d'étape.
-if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
+# le helper et sa politique sont dans le paquet, pas d'étape. Avec Kinesis, de
+# même : ils sont dans son dossier.
+if [[ "${FROM_SOURCE:-0}" == 1 ]] && ((!KINESIS)); then
     plan_step helper \
-        "Gestes root (imprimantes, groupes, ménage, langues, GPU, mises à jour, écran de connexion, groupes de HyprPerf sans systemd) : un binaire vérifié, une autorisation polkit par geste." \
-        "Root actions (printers, groups, cleanup, languages, GPU, updates, login screen, HyprPerf groups without systemd): one checked binary, one polkit authorization per action."
+        "Gestes root (imprimantes, groupes, ménage, langues, GPU, mises à jour, écran de connexion, groupes de KPerf sans systemd) : un binaire vérifié, une autorisation polkit par geste." \
+        "Root actions (printers, groups, cleanup, languages, GPU, updates, login screen, KPerf groups without systemd): one checked binary, one polkit authorization per action."
     HELPER_BUILD="${CARGO_TARGET_DIR:-target}/release/hyprdesk-helper"
     HELPER_DST=/usr/local/bin/hyprdesk-helper
     HELPER_POLICY=/usr/share/polkit-1/actions/io.github.jacquesh82.hyprdesk.helper-local.policy
@@ -649,7 +740,7 @@ if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
         # shellcheck disable=SC2016 # $1…$4 : développés par le sh lancé en root
         if cmp -s "$HELPER_BUILD" "$HELPER_DST" && cmp -s "$HELPER_POLICY_NEW" "$HELPER_POLICY"; then
             hd_ok "$(t "helper root à jour" "root helper up to date") ($HELPER_DST)"
-        elif hd_sudo_ready "$(t "poser le helper root de hyprdesk" "install the hyprdesk root helper")" \
+        elif hd_sudo_ready "$(t "poser le helper root de Kinesis" "install the Kinesis root helper")" \
             && hd_run "$(t "helper root et sa politique polkit" "root helper and its polkit policy") ($HELPER_DST)" \
                 hyprdesk_root /bin/sh -c 'install -o root -g root -m0755 "$1" "$2" && install -o root -g root -m0644 "$3" "$4"' \
                     hyprdesk-helper-install "$HELPER_BUILD" "$HELPER_DST" "$HELPER_POLICY_NEW" "$HELPER_POLICY"; then
@@ -658,8 +749,8 @@ if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
             hd_warn "$(t "helper root non posé : les gestes d'administration gardent leur ancien chemin (pkexec direct)" \
                          "root helper not installed: administrator actions keep their former path (direct pkexec)")"
             [[ "$(hyprdesk_init)" == systemd ]] \
-                || hd_note "$(t "sans lui et sans systemd, les groupes de HyprPerf (plafonds, gel, règles) restent inactifs ; un administrateur peut le poser une fois pour tous les comptes" \
-                                "without it and without systemd, HyprPerf groups (caps, freeze, rules) stay inactive; an administrator can install it once for every account")"
+                || hd_note "$(t "sans lui et sans systemd, les groupes de KPerf (plafonds, gel, règles) restent inactifs ; un administrateur peut le poser une fois pour tous les comptes" \
+                                "without it and without systemd, KPerf groups (caps, freeze, rules) stay inactive; an administrator can install it once for every account")"
         fi
         rm -f "$HELPER_POLICY_NEW"
     fi
@@ -677,9 +768,15 @@ fi
 # copie absente (MLG-459) : celle d'avant lançait Hyprland sans son veilleur
 # start-hyprland, d'où l'avertissement de Hyprland 0.57 au démarrage.
 if [[ "$MODE" == full ]]; then
-    plan_step session \
-        "la session « hyprdesk » déclarée dans /usr/share/wayland-sessions, bureaux hyprdesk:Hyprland." \
-        "the “hyprdesk” session declared in /usr/share/wayland-sessions, hyprdesk:Hyprland desktops."
+    if ((KINESIS)); then
+        plan_step session \
+            "la session « kinesis_desktop », dans /usr/share/wayland-sessions." \
+            "the “kinesis_desktop” session, in /usr/share/wayland-sessions."
+    else
+        plan_step session \
+            "la session « hyprdesk » déclarée dans /usr/share/wayland-sessions, bureaux hyprdesk:Hyprland." \
+            "the “hyprdesk” session declared in /usr/share/wayland-sessions, hyprdesk:Hyprland desktops."
+    fi
     SESSION_STATE="$(hyprdesk_session_state)"
     if [[ "$COMPOSITEUR" == kinesis ]]; then
         # Celle d'Hyprland ne mènerait nulle part ici.
@@ -714,11 +811,14 @@ fi
 # Le bureau hyprdesk a ses préférences de portail (MLG-382) : capture et
 # raccourcis globaux à hyprland, le reste à gtk ; la copie de l'utilisateur
 # (choix du dialogue de fichiers, Réglages → Applications) l'emporte sur elle.
-if [[ -e /usr/share/xdg-desktop-portal/hyprdesk-portals.conf ]]; then
+# Celles de Kinesis sont posées avec lui.
+if ((KINESIS)); then
+    :
+elif [[ -e /usr/share/xdg-desktop-portal/hyprdesk-portals.conf ]]; then
     hd_ok "$(t "préférences du portail déjà posées par le paquet" "portal preferences already installed by the package")"
 else
     mkdir -p /usr/share/xdg-desktop-portal 2>/dev/null || true
-    if hd_sudo_ready "$(t "poser les préférences du portail de hyprdesk" "install hyprdesk's portal preferences")" \
+    if hd_sudo_ready "$(t "poser les préférences du portail de Kinesis" "install Kinesis's portal preferences")" \
         && hd_run "$(t "préférences du portail" "portal preferences") (/usr/share/xdg-desktop-portal)" \
             hyprdesk_root install -o root -g root -m0644 assets/hyprdesk-portals.conf /usr/share/xdg-desktop-portal/hyprdesk-portals.conf; then
         hd_ok "$(t "capture et raccourcis globaux à hyprland, le reste à gtk" "capture and global shortcuts to hyprland, the rest to gtk")"
@@ -728,29 +828,23 @@ else
     fi
 fi
 
-# Celles de Kinesis, lues avant celles de hyprdesk dans sa session : le partage
-# d'écran au portail wlr. L'installateur de Kinesis pose les mêmes.
-if [[ "$COMPOSITEUR" == kinesis && ! -e /usr/share/xdg-desktop-portal/kinesis-portals.conf ]]; then
-    if hd_sudo_ready "$(t "poser les préférences du portail de Kinesis" "install Kinesis's portal preferences")" \
-        && hd_run "$(t "préférences du portail" "portal preferences") (Kinesis)" \
-            hyprdesk_root install -D -o root -g root -m0644 assets/kinesis-portals.conf /usr/share/xdg-desktop-portal/kinesis-portals.conf; then
-        hd_ok "$(t "partage d'écran au portail wlr" "screen sharing through the wlr portal")"
-    else
-        hd_warn "$(t "préférences du portail de Kinesis non posées : le partage d'écran attendra" \
-                     "Kinesis's portal preferences not installed: screen sharing will wait")"
-    fi
-fi
-
 # -- Configuration ---------------------------------------------------------------------
 # Les chemins « ~/.config/… » sont affichés tels quels : tilde volontaire.
 # shellcheck disable=SC2088
+if ((KINESIS)); then
+    plan_step config \
+        "réglages de départ rangés dans ~/.config/kinesis/kinesis.db s'il n'y en a pas ; ceux qui y sont restent." \
+        "starting settings stored in ~/.config/kinesis/kinesis.db if there are none; existing ones are kept."
+else
 plan_step config \
     "configuration de départ créée s'il n'y en a pas (hyprdesk.lua commenté, bureau dans les Réglages) ; une configuration existante est gardée." \
     "starting configuration created if there is none (commented hyprdesk.lua, desktop in Settings); an existing configuration is kept."
+fi
 HD_HINT="$(t "hyprdesk check signale une erreur dans ~/.config/hypr/hyprdesk.lua : corrigez la ligne indiquée dans le journal" \
              "hyprdesk check reports an error in ~/.config/hypr/hyprdesk.lua: fix the line shown in the log")"
 hd_run "$(t "configuration de départ" "starter configuration")" "$BIN" init
-hd_run "$(t "définitions pour l'éditeur (stubs Lua)" "editor definitions (Lua stubs)")" "$BIN" stubs
+# Les réglages de Kinesis sont dans sa base : pas de Lua à écrire à côté.
+((KINESIS)) || hd_run "$(t "définitions pour l'éditeur (stubs Lua)" "editor definitions (Lua stubs)")" "$BIN" stubs
 hd_run "$(t "configuration vérifiée" "configuration checked")" "$BIN" check
 # Mode retenu : doctor et Réglages le montrent ; relancer l'installation le change.
 if "$BIN" config set install_mode "$MODE" >>"$HD_LOG" 2>&1; then
@@ -767,8 +861,8 @@ fi
 # ou par hyprdesk config n'est jamais remplacé. config set apps.<rôle> pose
 # aussi la valeur du système : xdg-terminals.list, et inode/directory dans
 # hyprdesk-mimeapps.list (le mimeapps.list commun reste tel quel).
-for spec in "terminal:io.github.jacquesh82.HyprTerm:HyprTerm:hyprdesk-term" \
-            "files:io.github.jacquesh82.HyprFiles:HyprFiles:hyprdesk-scout"; do
+for spec in "terminal:io.github.jacquesh82.HyprTerm:HyprTerm:kinesis-term" \
+            "files:io.github.jacquesh82.HyprFiles:HyprFiles:kinesis-scout"; do
     IFS=: read -r role app_id app_name app_bin <<< "$spec"
     current="$(HYPRDESK_LANG=fr "$BIN" config get "apps.$role" 2>/dev/null || true)"
     if [[ -n "$current" && "$current" != *" (système)" ]]; then
@@ -786,8 +880,8 @@ if [[ "$LYRA" == 1 ]]; then
     plan_step lyra \
         "Le tiroir IA du dock, « Demander à LYRA », SmartUI. Compilée depuis GitHub : 3 à 8 min la première fois." \
         "The dock's AI drawer, “Ask LYRA”, SmartUI. Built from GitHub: 3 to 8 min the first time."
-    HD_HINT="$(t "LYRA n'a pas pu s'installer : relancez, ou installez sans elle (--no-lyra) ; hyprdesk marche sans, seules les fonctions IA restent coupées" \
-                 "LYRA could not be installed: run again, or install without her (--no-lyra); hyprdesk works without, only the AI features stay off")"
+    HD_HINT="$(t "LYRA n'a pas pu s'installer : relancez, ou installez sans elle (--no-lyra) ; Kinesis marche sans, seules les fonctions IA restent coupées" \
+                 "LYRA could not be installed: run again, or install without her (--no-lyra); Kinesis works without, only the AI features stay off")"
     if [[ -n "$(lyra_bin)" ]]; then
         hd_ok "$(t "déjà installée :" "already installed:") $(lyra_bin)"
     else
@@ -822,7 +916,7 @@ if [[ "$LYRA" == 1 ]]; then
         if [[ -f "$UNIT_DIR/hyprpanel.service" ]]; then
             systemctl --user disable --now hyprpanel.service >/dev/null 2>&1 || true
         fi
-        hd_ok "$(t "serveur d'outils de LYRA (hyprpanel) : lancé par hyprdesk" "LYRA tool server (hyprpanel): started by hyprdesk")"
+        hd_ok "$(t "serveur d'outils de LYRA (hyprpanel) : lancé par Kinesis" "LYRA tool server (hyprpanel): started by Kinesis")"
     fi
     if ! command -v claude >/dev/null 2>&1 && ! command -v codex >/dev/null 2>&1 && ! command -v zcode >/dev/null 2>&1; then
         hd_warn "$(t "aucun abonnement trouvé (Claude Code, Codex ou Zcode) : LYRA en a besoin pour répondre" "no subscription found (Claude Code, Codex or Zcode): LYRA needs one to answer")"
@@ -979,7 +1073,7 @@ if [[ "$MYMFA" == 1 ]]; then
     if [[ "$PAM_SRC_OK" == 1 ]] && [[ -n "$(mymfa_bin)" ]] && [[ -f "$PAM_LIB" ]] && ! cmp -s "$PAM_LIB" "$PAM_DEST"; then
         if hd_sudo_ready "$(t "installer le module PAM de myMFA" "install the myMFA PAM module")" \
             && hd_run "$(t "module PAM" "PAM module") ($PAM_DEST)" hyprdesk_root install -D -o root -g root -m0755 "$PAM_LIB" "$PAM_DEST"; then
-            hd_ok "$(t "coffre ouvert à la connexion (avec l'écran de connexion de hyprdesk)" "vault opened at login (with the hyprdesk login screen)")"
+            hd_ok "$(t "coffre ouvert à la connexion (avec l'écran de connexion de Kinesis)" "vault opened at login (with the Kinesis login screen)")"
         else
             hd_warn "$(t "module PAM non installé : le coffre se déverrouillera à la main" "PAM module not installed: the vault will be unlocked by hand")"
         fi
@@ -995,7 +1089,7 @@ fi
 # bureau et le décharge en sortant (src/hyprbars.rs).
 hyprbars_so() {
     local f
-    for f in /var/cache/hyprpm/"$USER"/hyprland-plugins/hyprbars.so \
+    for f in /var/cache/hyprpm/"${USER:-$(id -un)}"/hyprland-plugins/hyprbars.so \
              /usr/lib/hyprland/plugins/hyprbars.so /usr/lib/hyprland/plugins/libhyprbars.so \
              /usr/lib/hyprland-plugins/hyprbars.so /usr/lib64/hyprland/plugins/hyprbars.so \
              /usr/local/lib/hyprland/plugins/hyprbars.so "$HOME/.local/share/hyprland/plugins/hyprbars.so"; do
@@ -1087,18 +1181,29 @@ fi
 if [[ -n "$LANG_CHOICE" ]]; then
     plan_step language
     "$BIN" config set language "$LANG_CHOICE" >>"$HD_LOG" 2>&1
-    hd_ok "$(t "hyprdesk en :" "hyprdesk in:") $LANG_CHOICE"
+    hd_ok "$(t "Kinesis en :" "Kinesis in:") $LANG_CHOICE"
 fi
 
 if [[ -n "$KEYBOARD" ]]; then
-    plan_step keyboard \
-        "inputs.lua, chargé par hyprland.lua." "inputs.lua, loaded by hyprland.lua."
+    if ((KINESIS)); then
+        plan_step keyboard "rangé dans kinesis.db." "stored in kinesis.db."
+    else
+        plan_step keyboard \
+            "inputs.lua, chargé par hyprland.lua." "inputs.lua, loaded by hyprland.lua."
+    fi
     HD_HINT="$(t "disposition ou variante inconnue : localectl list-x11-keymap-layouts (et -variants <disposition>)" \
                  "unknown layout or variant: localectl list-x11-keymap-layouts (and -variants <layout>)")"
     IFS=: read -r KB_LAYOUT KB_VARIANT KB_OPTIONS <<< "$KEYBOARD"
-    hd_run "$(t "clavier" "keyboard") $KB_LAYOUT${KB_VARIANT:+ ($KB_VARIANT)}" "$BIN" keyboard "$KB_LAYOUT" "${KB_VARIANT:-}" "${KB_OPTIONS:-}"
+    if ((KINESIS)); then
+        KB_JSON="$(mktemp --suffix=.json)"
+        kinesis_clavier "$KB_LAYOUT" "${KB_VARIANT:-}" "${KB_OPTIONS:-}" > "$KB_JSON"
+        hd_run "$(t "clavier" "keyboard") $KB_LAYOUT${KB_VARIANT:+ ($KB_VARIANT)}" "$KINESIS_DOSSIER/kinesis" config apply "$KB_JSON"
+        rm -f -- "$KB_JSON"
+    else
+        hd_run "$(t "clavier" "keyboard") $KB_LAYOUT${KB_VARIANT:+ ($KB_VARIANT)}" "$BIN" keyboard "$KB_LAYOUT" "${KB_VARIANT:-}" "${KB_OPTIONS:-}"
+    fi
     # inputs.lua n'agit que si hyprland.lua le charge.
-    if [[ -f "$HYPR_CONF" ]] && [[ -f "$CONFIG_DIR/inputs.lua" ]] && ! grep -qE '^[[:space:]]*require\("inputs"\)' "$HYPR_CONF"; then
+    if ((!KINESIS)) && [[ -f "$HYPR_CONF" ]] && [[ -f "$CONFIG_DIR/inputs.lua" ]] && ! grep -qE '^[[:space:]]*require\("inputs"\)' "$HYPR_CONF"; then
         backup clavier
         printf '\n-- hyprdesk : clavier et souris (Réglages → Clavier et souris ; écrit par scripts/install.sh)\nrequire("inputs")\n' >> "$HYPR_CONF"
         hd_ok "$(t "require(\"inputs\") ajouté à hyprland.lua" "require(\"inputs\") added to hyprland.lua")"
@@ -1166,9 +1271,9 @@ has_cmd() { command -v "$1" >/dev/null 2>&1; }
 hyprdesk_greeter_probe "$PM"
 printf '   %s%s%s\n' "$C_GREY" "$(t "Pour la suite :" "Next:")" "$C_RESET"
 case "$HYPRDESK_GREETER" in
-    ready) hd_note "$I_OK $(t "greetd présent : l'écran de connexion de hyprdesk est possible (étape « Écran de connexion »)" "greetd present: the hyprdesk login screen is possible (“Login screen” step)")" ;;
-    installable) hd_note "$I_DOT $(t "écran de connexion de hyprdesk : demande greetd (installé seulement si vous le choisissez)" "hyprdesk login screen: needs greetd (installed only if you choose it)")" ;;
-    *) hd_note "$I_DOT $(t "écran de connexion de hyprdesk : non proposé," "hyprdesk login screen: not offered,") $HYPRDESK_GREETER_WHY" ;;
+    ready) hd_note "$I_OK $(t "greetd présent : l'écran de connexion de Kinesis est possible (étape « Écran de connexion »)" "greetd present: the Kinesis login screen is possible (“Login screen” step)")" ;;
+    installable) hd_note "$I_DOT $(t "écran de connexion de Kinesis : demande greetd (installé seulement si vous le choisissez)" "Kinesis login screen: needs greetd (installed only if you choose it)")" ;;
+    *) hd_note "$I_DOT $(t "écran de connexion de Kinesis : non proposé," "Kinesis login screen: not offered,") $HYPRDESK_GREETER_WHY" ;;
 esac
 ((${#OPT_PKGS[@]} + ${#OPT_MANUAL[@]} > 0)) \
     && hd_note "$I_DOT $(t "fonctions encore inopérantes : leurs dépendances restent dans « Ce qu'il reste à faire »" "features still off: their dependencies stay in “What is left to do”")"
@@ -1177,21 +1282,22 @@ esac
 # `hyprdesk start` tient le démon et le relance après un plantage, avec ou sans
 # systemd (MLG-626). hyprland.lua le lance ; l'unit systemd ne reste que pour
 # une session sans cette ligne, ou dont la ligne, écrite à la main, la démarre.
-START_CMD="hl.exec_cmd(\"$BIN start\")"
-START_STATE="$(demarrage_etat "$HYPR_CONF" "$START_CMD")"
+# La session de Kinesis lance elle-même le bureau, et son paquet déclare le
+# portail : rien à faire ici.
+UNIT=0
 SYSTEMD_USER=0
 if hyprdesk_systemd_user; then SYSTEMD_USER=1; fi
-UNIT=0
+if ((!KINESIS)); then
+START_CMD="hl.exec_cmd(\"$BIN start\")"
+START_STATE="$(demarrage_etat "$HYPR_CONF" "$START_CMD")"
 case "$START_STATE" in
     absent | utilisateur) UNIT=1 ;;
     ancien | vide) [[ "$AUTOSTART" == 1 ]] || UNIT=1 ;;
 esac
-# La session de Kinesis lance hyprdesk start : un service le doublerait.
-[[ "$COMPOSITEUR" == kinesis ]] && UNIT=0
 plan_step service \
-    "hyprdesk start relance hyprdesk s'il s'arrête, avec ou sans systemd." \
-    "hyprdesk start restarts hyprdesk if it stops, with or without systemd."
-HD_HINT="$(t "hyprdesk ne démarre pas : hyprdesk logs -n 50" "hyprdesk does not start: hyprdesk logs -n 50")"
+    "hyprdesk start relance Kinesis s'il s'arrête, avec ou sans systemd." \
+    "hyprdesk start restarts Kinesis if it stops, with or without systemd."
+HD_HINT="$(t "Kinesis ne démarre pas : hyprdesk logs -n 50" "Kinesis does not start: hyprdesk logs -n 50")"
 # Le portail et LYRA ne démarrent plus par l'unit de hyprdesk.
 rm -f "$UNIT_DIR/hyprdesk.service.d/portail.conf" "$UNIT_DIR/hyprdesk.service.d/lyra.conf"
 # Agent polkit posé seul avant (packaging/polkit, MLG-461) : le démon tient
@@ -1216,10 +1322,10 @@ if ((UNIT && SYSTEMD_USER)); then
     systemctl --user enable hyprdesk.service >/dev/null 2>&1
     hd_ok "$(t "service systemd gardé : hyprland.lua ne lance pas hyprdesk start" "systemd service kept: hyprland.lua does not run hyprdesk start")"
 elif ((UNIT)); then
-    hd_warn "$(t "rien ne lancera hyprdesk à la connexion ; à ajouter dans hl.on(\"hyprland.start\", …) :" "nothing will start hyprdesk at login; add inside hl.on(\"hyprland.start\", …):")"
+    hd_warn "$(t "rien ne lancera Kinesis à la connexion ; à ajouter dans hl.on(\"hyprland.start\", …) :" "nothing will start Kinesis at login; add inside hl.on(\"hyprland.start\", …):")"
     hd_cmd "$START_CMD"
 else
-    hd_ok "$(t "hyprdesk se relance lui-même, sans service systemd" "hyprdesk restarts itself, without a systemd service")"
+    hd_ok "$(t "Kinesis se relance lui-même, sans service systemd" "Kinesis restarts itself, without a systemd service")"
 fi
 
 # -- Backend de portail -------------------------------------------------------------------
@@ -1227,8 +1333,8 @@ fi
 # le bus de session, qui le lance à la première demande ; redémarrer ou mettre
 # à jour le démon ne le coupe pas.
 plan_step portal \
-    "hyprdesk-portal tient le nom du backend ; les interfaces servies par hyprdesk s'y branchent." \
-    "hyprdesk-portal holds the backend name; hyprdesk's portal interfaces plug into it."
+    "hyprdesk-portal tient le nom du backend ; les interfaces servies par Kinesis s'y branchent." \
+    "hyprdesk-portal holds the backend name; Kinesis's portal interfaces plug into it."
 # L'unit des versions d'avant (MLG-627) : retirée sans arrêter le socle, une
 # demande peut être en cours. Le démon le relance à son démarrage.
 if [[ -f "$UNIT_DIR/hyprdesk-portal.service" ]]; then
@@ -1273,8 +1379,16 @@ else
     hd_ok "$(t "backend déclaré dans" "backend declared in") ${PORTALS_DIR/#$HOME/\~}"
 fi
 hd_ok "$(t "backend de portail installé, lancé par D-Bus" "portal backend installed, started by D-Bus")"
+fi # sans Kinesis
 
-if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
+if ((KINESIS)); then
+    if hyprdesk_session_kinesis; then
+        # Le superviseur reste, le bureau repart avec les programmes neufs ;
+        # Kinesis, lui, garde les fenêtres jusqu'à la prochaine connexion.
+        hd_run "$(t "redémarrage du bureau" "restarting the desktop")" "$BIN" restart \
+            || hd_warn "$(t "le bureau reprendra la nouvelle version à la prochaine connexion" "the desktop takes the new version at next login")"
+    fi
+elif [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
     # Le socle et le portail ne sont pas relancés ici : le démon, à son
     # démarrage, relance un hyprdesk-portal remplacé d'abord, puis
     # xdg-desktop-portal, sans demande en cours (MLG-439).
@@ -1312,11 +1426,11 @@ if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
         done
         return 1
     }
-    hd_run "$(t "démarrage de hyprdesk" "starting hyprdesk")" wait_ready \
-        || hd_warn "$(t "hyprdesk ne répond pas encore : voir le bilan" "hyprdesk does not answer yet: see the report")"
+    hd_run "$(t "démarrage de Kinesis" "starting Kinesis")" wait_ready \
+        || hd_warn "$(t "Kinesis ne répond pas encore : voir le bilan" "Kinesis does not answer yet: see the report")"
 else
-    hd_info "$(t "hors d'une session Hyprland : hyprdesk démarrera à la prochaine connexion" \
-                 "outside a Hyprland session: hyprdesk starts at next login")"
+    hd_info "$(t "hors d'une session Hyprland : Kinesis démarrera à la prochaine connexion" \
+                 "outside a Hyprland session: Kinesis starts at next login")"
 fi
 
 # -- Agent polkit (MLG-703) ----------------------------------------------------------------
@@ -1327,8 +1441,8 @@ fi
 # la désinstallation les remet (polkit-take, dans le dossier d'état).
 if [[ "$POLKIT_TAKE" == 1 ]]; then
     plan_step polkit \
-        "Un seul agent par session : celui de hyprdesk demande les mots de passe d'administration." \
-        "One agent per session: the hyprdesk one asks for administrator passwords."
+        "Un seul agent par session : celui de Kinesis demande les mots de passe d'administration." \
+        "One agent per session: the Kinesis one asks for administrator passwords."
     POLKIT_OK=1
     POLKIT_OUT="$("$BIN" polkit-take 2>&1)" || POLKIT_OK=0
     printf '%s\n' "$POLKIT_OUT" >>"$HD_LOG"
@@ -1423,7 +1537,7 @@ fi
 
 if [[ "$REMOVE_HYPRPAPER" == 1 ]]; then
     plan_step hyprpaper \
-        "hyprdesk dessine lui-même le fond d'écran." "hyprdesk draws the wallpaper itself."
+        "Kinesis dessine lui-même le fond d'écran." "Kinesis draws the wallpaper itself."
     DONE_PAPER=0
     if [[ -f "$HYPR_CONF" ]] && grep -qE '^[[:space:]]*hl\.exec_cmd\(.*hyprpaper' "$HYPR_CONF"; then
         backup hyprpaper
@@ -1442,19 +1556,23 @@ fi
 # -- Écran de connexion ----------------------------------------------------------------
 if [[ "$MODE" == full ]]; then
     plan_step greeter \
-        "Bureau complet : l'écran de hyprdesk (greetd) à la place de GDM, SDDM…" \
-        "Full desktop: the hyprdesk screen (greetd) instead of GDM, SDDM…"
+        "Installation complète : l'écran de Kinesis (greetd) à la place de GDM, SDDM…" \
+        "Full install: the Kinesis screen (greetd) instead of GDM, SDDM…"
+elif ((KINESIS)); then
+    plan_step greeter \
+        "Le gestionnaire de connexion en place reste ; il propose la session « kinesis_desktop »." \
+        "The current login manager stays; it offers the “kinesis_desktop” session."
 else
     plan_step greeter \
-        "Dans Hyprland : le gestionnaire de connexion en place reste." \
-        "Inside Hyprland: the current login manager stays."
+        "Dans la session courante : le gestionnaire de connexion en place reste." \
+        "In the current session: the login manager in place stays."
 fi
 DM="$(hyprdesk_dm)"
 GREETER_NEW=0
 GREETER_RESTORED=0
 GREETER_WHY=""
 if hyprdesk_greeter_ours && [[ "$MODE" == hyprland && "$MODE_FROM" == explicit && "$GREETER_KEEP" != 1 ]]; then
-    # Passage au mode « dans Hyprland » : le gestionnaire d'avant revient
+    # Passage au mode « dans la session courante » : le gestionnaire d'avant revient
     # (greeter setup restore ne coupe greetd qu'une fois l'autre activé).
     GREETER=no
     ROOT_BIN="$(hyprdesk_root_bin || true)"
@@ -1465,11 +1583,11 @@ if hyprdesk_greeter_ours && [[ "$MODE" == hyprland && "$MODE_FROM" == explicit &
         GREETER_RESTORED=1
         hd_ok "$(t "rendu :" "given back:") ${DM:-$(t "connexion en console" "console login")} $(t "(au prochain démarrage)" "(at next boot)")"
     else
-        hd_warn "$(t "l'écran de hyprdesk reste en place (voir le journal) ; à la main : sudo hyprdesk greeter setup restore" \
-                     "the hyprdesk login screen stays (see the log); by hand: sudo hyprdesk greeter setup restore")"
+        hd_warn "$(t "l'écran de Kinesis reste en place (voir le journal) ; à la main : sudo $BUREAU greeter setup restore" \
+                     "the Kinesis login screen stays (see the log); by hand: sudo $BUREAU greeter setup restore")"
     fi
 elif hyprdesk_greeter_ours; then
-    hd_ok "$(t "déjà l'écran de hyprdesk (greetd)" "already the hyprdesk login screen (greetd)")"
+    hd_ok "$(t "déjà l'écran de Kinesis (greetd)" "already the Kinesis login screen (greetd)")"
     GREETER=no
 elif [[ "$HYPRDESK_GREETER" == unavailable ]]; then
     GREETER_WHY="$HYPRDESK_GREETER_WHY"
@@ -1492,9 +1610,10 @@ if [[ "$GREETER" == yes ]]; then
     chmod 644 "$PROFILE"
     # Binaire lancé en root : jamais celui de ~/.local/bin (MLG-152). Paquet :
     # /usr/bin/hyprdesk ; compilation : le binaire construit, installé d'abord
-    # en root dans /usr/local/bin (c'est aussi celui que lance greetd).
+    # en root dans /usr/local/bin (c'est aussi celui que lance greetd). Avec
+    # Kinesis, celui de son dossier, root dans les deux cas.
     ROOT_BIN=""
-    if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
+    if [[ "${FROM_SOURCE:-0}" == 1 ]] && ((!KINESIS)); then
         hd_sudo_ready "$(t "installer l'écran de connexion" "install the login screen")" \
             && hd_run "$(t "binaire root de l'écran de connexion" "login screen root binary") (/usr/local/bin/hyprdesk)" \
                 hyprdesk_root_install_build target/release/hyprdesk \
@@ -1510,7 +1629,7 @@ if [[ "$GREETER" == yes ]]; then
         && hd_run "$(t "bascule vers greetd" "switch to greetd")" hyprdesk_greeter_root "$ROOT_BIN" enable; then
         GREETER_NEW=1
         hd_ok "$(t "activé : il s'affichera au prochain démarrage" "enabled: shown at next boot")"
-        hd_note "$(t "retour en arrière : sudo hyprdesk greeter setup restore" "undo: sudo hyprdesk greeter setup restore")"
+        hd_note "$(t "retour en arrière : sudo $BUREAU greeter setup restore" "undo: sudo $BUREAU greeter setup restore")"
     else
         hd_warn "$(t "écran de connexion non mis en place ; rien n'est basculé tant que « enable » n'a pas réussi" \
                      "login screen not set up; nothing is switched until “enable” succeeds")"
@@ -1542,7 +1661,7 @@ if [[ "$FINGERPRINT" == 1 ]]; then
     if [[ "$FP_OK" == 1 ]]; then
         hd_run "$(t "déverrouillage au doigt activé" "fingerprint unlock enabled")" "$BIN" config set lock_fingerprint on || true
         # Aucun doigt enregistré : proposé tout de suite, sinon dans les Réglages.
-        if grep -q -- ' - #' < <(fprintd-list "$USER" 2>/dev/null); then
+        if grep -q -- ' - #' < <(fprintd-list "${USER:-$(id -un)}" 2>/dev/null); then
             hd_ok "$(t "empreinte déjà enregistrée" "fingerprint already enrolled")"
         elif [[ -t 0 && -t 1 ]]; then
             printf '\n  %s?%s ' "$C_ACCENT$C_BOLD" "$C_RESET"
@@ -1593,34 +1712,44 @@ check() {
     fi
     return 0
 }
-JOURNAL="hyprdesk logs -n 50"
+JOURNAL="$BUREAU logs -n 50"
 check 1 "binaire $BIN ($("$BIN" --version 2>/dev/null))" "binary $BIN ($("$BIN" --version 2>/dev/null))" \
     "relancez l'installation" "run the install again" test -x "$BIN"
 # Tous les binaires du bureau, là où ils doivent être
 # (MLG-442) : ~/.local/bin en compilation, /usr/bin avec le paquet.
 BINS_DIR="$(dirname "$BIN")"
+((!KINESIS)) || BINS_DIR="$KINESIS_DOSSIER"
 check 1 "binaires du bureau dans $BINS_DIR (${HYPRDESK_BINARIES[*]})" \
     "desktop binaries in $BINS_DIR (${HYPRDESK_BINARIES[*]})" \
     "absents : $(hyprdesk_bins_missing "$BINS_DIR" | tr '\n' ' ')— relancez l'installation" \
     "missing: $(hyprdesk_bins_missing "$BINS_DIR" | tr '\n' ' ')— run the install again" \
     test -z "$(hyprdesk_bins_missing "$BINS_DIR")"
+if ((KINESIS)); then
+    check 1 "compositeur Kinesis, dans $KINESIS_DOSSIER" "Kinesis compositor, in $KINESIS_DOSSIER" \
+        "relancez l'installation" "run the install again" "$KINESIS_DOSSIER/kinesis" --types
+    check 1 "session « kinesis_desktop » à l'écran de connexion" "“kinesis_desktop” session on the login screen" \
+        "relancez l'installation" "run the install again" test -f /usr/share/wayland-sessions/kinesis_desktop.desktop
+fi
 check 1 "configuration valide" "valid configuration" \
-    "corrigez ~/.config/hypr/hyprdesk.lua (hyprdesk check dit où)" "fix ~/.config/hypr/hyprdesk.lua (hyprdesk check says where)" "$BIN" check
+    "$( ((KINESIS)) && echo "voyez ce que dit $BUREAU check" || echo "corrigez ~/.config/hypr/hyprdesk.lua (hyprdesk check dit où)")" \
+    "$( ((KINESIS)) && echo "see what $BUREAU check says" || echo "fix ~/.config/hypr/hyprdesk.lua (hyprdesk check says where)")" "$BIN" check
 if ((UNIT && SYSTEMD_USER)); then
     check 1 "service activé à la connexion" "service enabled at login" \
         "activez-le : systemctl --user enable hyprdesk" "enable it: systemctl --user enable hyprdesk" \
         systemctl --user is-enabled hyprdesk.service
 fi
 IN_SESSION=0
-[[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]] && IN_SESSION=1
+# Dans la session de l'autre compositeur, ce bureau-ci ne tourne pas.
+if ((KINESIS)); then hyprdesk_session_kinesis && IN_SESSION=1
+elif [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then IN_SESSION=1; fi
 HYPR_RUN=""
 if [[ "$IN_SESSION" == 1 ]]; then
     # Hyprland de la session en cours : hyprdesk refuse de démarrer sous 0.57.
     HYPR_RUN="$(hyprdesk_hyprland_running || true)"
     [[ "$COMPOSITEUR" == kinesis ]] || check 1 "Hyprland ${HYPR_RUN:-?} en cours (0.57 ou plus)" "running Hyprland ${HYPR_RUN:-?} (0.57 or newer)" \
-        "mettez Hyprland à jour, puis reconnectez-vous : hyprdesk démarrera" "update Hyprland, then log out and back in: hyprdesk will start" \
+        "mettez Hyprland à jour, puis reconnectez-vous : Kinesis démarrera" "update Hyprland, then log out and back in: Kinesis will start" \
         hyprdesk_version_ge "${HYPR_RUN:-0}" 0.57
-    check 1 "hyprdesk en marche (il répond)" "hyprdesk running (it answers)" \
+    check 1 "Kinesis en marche (il répond)" "Kinesis running (it answers)" \
         "voir pourquoi : $JOURNAL" "see why: $JOURNAL" "$BIN" status
     # Le $(…) doit être évalué par le bash -c appelé, pas par ce script.
     NOM_COMPOSITEUR=Hyprland
@@ -1636,7 +1765,7 @@ if [[ "$AUTOSTART" == 1 ]]; then
         grep -Eq "^[^-]*(hyprdesk start|hyprdesk[.]service)" "$HYPR_CONF"
 fi
 if [[ "$LOCK_KEY" == 1 ]]; then
-    check 0 "SUPER + L verrouille avec hyprdesk" "SUPER + L locks with hyprdesk" \
+    check 0 "SUPER + L verrouille avec Kinesis" "SUPER + L locks with Kinesis" \
         "SUPER + L déjà pris : liez hyprdesk lock à une autre touche dans hyprland.lua" "SUPER + L already taken: bind hyprdesk lock to another key in hyprland.lua" \
         grep -Eq "$LOCK_KEY_RE.*hyprdesk lock" "${LOCK_FILES[@]}"
 fi
@@ -1647,10 +1776,10 @@ fi
 if [[ -n "$KEYBOARD" ]]; then
     check 0 "clavier : $KB_LAYOUT ${KB_VARIANT:-}" "keyboard: $KB_LAYOUT ${KB_VARIANT:-}" \
         "Réglages → Clavier et souris" "Settings → Keyboard and mouse" \
-        bash -c "grep -q 'kb_layout = \"$KB_LAYOUT\"' '$CONFIG_DIR/inputs.lua' && grep -qE '^[[:space:]]*require\\(\"inputs\"\\)' '$HYPR_CONF'"
+        bash -c "if (($KINESIS)); then '$KINESIS_DOSSIER/kinesis' config list | grep -F 'keyboard.layout' | grep -qF '\"$KB_LAYOUT\"'; exit; fi; grep -q 'kb_layout = \"$KB_LAYOUT\"' '$CONFIG_DIR/inputs.lua' && grep -qE '^[[:space:]]*require\\(\"inputs\"\\)' '$HYPR_CONF'"
 fi
 if [[ "$POLKIT_TAKE" == 1 && "$IN_SESSION" == 1 ]]; then
-    check 0 "agent polkit : celui de hyprdesk" "polkit agent: the hyprdesk one" \
+    check 0 "agent polkit : celui de Kinesis" "polkit agent: the Kinesis one" \
         "ce qui lance encore un autre agent : hyprdesk polkit-take --dry-run" \
         "what still starts another agent: hyprdesk polkit-take --dry-run" \
         "$BIN" polkit-take --check
@@ -1690,8 +1819,8 @@ if [[ "$HYPRBARS" == 1 ]] && [[ "$IN_SESSION" == 1 ]]; then
         bash -c "[[ -n \"$(hyprbars_so)\" ]]"
 fi
 if [[ "$GREETER" == yes ]] || hyprdesk_greeter_ours; then
-    check 0 "écran de connexion de hyprdesk (greetd)" "hyprdesk login screen (greetd)" \
-        "réessayez : sudo hyprdesk greeter setup enable" "try again: sudo hyprdesk greeter setup enable" hyprdesk_greeter_ours
+    check 0 "écran de connexion de Kinesis (greetd)" "Kinesis login screen (greetd)" \
+        "réessayez : sudo $BUREAU greeter setup enable" "try again: sudo $BUREAU greeter setup enable" hyprdesk_greeter_ours
 fi
 hd_info "$(t "dépendances facultatives : ${DOCTOR:-?} présentes" "optional dependencies: ${DOCTOR:-?} present")"
 if ((${#BACKUPS[@]} > 0)); then
@@ -1701,16 +1830,21 @@ fi
 # Ce qu'il reste à faire pour que hyprdesk tourne.
 HYPR_INST="$(hyprdesk_hyprland_installed || true)"
 if [[ "$COMPOSITEUR" == kinesis ]]; then
-    [[ "$IN_SESSION" == 1 ]] \
-        || todo "$(t "ouvrez la session « kinesis_desktop » : le bureau s'y lance tout seul" "log in to the “kinesis_desktop” session: the desktop starts by itself")"
+    if [[ "$IN_SESSION" == 1 ]]; then
+        :
+    elif [[ -n "$DM" || "$GREETER_NEW" == 1 ]]; then
+        todo "$(t "à l'écran de connexion, choisissez la session « kinesis_desktop » : elle ouvre Kinesis et le bureau" "on the login screen, choose the “kinesis_desktop” session: it opens Kinesis and the desktop")"
+    else
+        todo "$(t "pas d'écran de connexion ici : ouvrez le bureau depuis une console" "no login screen here: open the desktop from a console")" "$KINESIS_DOSSIER/session"
+    fi
 elif [[ "$IN_SESSION" == 0 ]]; then
-    todo "$(t "ouvrez une session Hyprland : hyprdesk s'y lance tout seul" "log in to a Hyprland session: hyprdesk starts by itself")"
+    todo "$(t "ouvrez une session Hyprland : Kinesis s'y lance tout seul" "log in to a Hyprland session: Kinesis starts by itself")"
 elif [[ -n "$HYPR_INST" && -n "$HYPR_RUN" && "$HYPR_INST" != "$HYPR_RUN" ]]; then
     todo "$(t "reconnectez-vous : la session tourne en Hyprland $HYPR_RUN, $HYPR_INST est installé" \
               "log out and back in: the session runs Hyprland $HYPR_RUN, $HYPR_INST is installed")"
 fi
 if [[ "$GREETER_NEW" == 1 ]]; then
-    todo "$(t "redémarrez pour voir l'écran de connexion de hyprdesk" "reboot to see the hyprdesk login screen")" "$(hyprdesk_reboot_hint)"
+    todo "$(t "redémarrez pour voir l'écran de connexion de Kinesis" "reboot to see the Kinesis login screen")" "$(hyprdesk_reboot_hint)"
 fi
 if hyprdesk_greeter_ours; then
     while IFS=$'\t' read -r phrase fichier; do
@@ -1730,7 +1864,7 @@ case ":$PATH:" in
         esac
         # « ~/.local/bin » affiché tel quel : tilde volontaire.
         # shellcheck disable=SC2088
-        optional "$(t "~/.local/bin dans le PATH, pour taper hyprdesk dans un terminal" "~/.local/bin in PATH, to type hyprdesk in a terminal")" "$PATH_CMD" ;;
+        ((KINESIS)) || optional "$(t "~/.local/bin dans le PATH, pour taper hyprdesk dans un terminal" "~/.local/bin in PATH, to type hyprdesk in a terminal")" "$PATH_CMD" ;;
 esac
 if ((${#OPT_PKGS[@]} > 0)); then
     optional "$(t "dépendances facultatives absentes (voir l'étape Dépendances facultatives)" "missing optional dependencies (see the Optional dependencies step)")" \
@@ -1749,19 +1883,19 @@ if ((${#OPT_MANUAL[@]} > 0)); then
     fi
 fi
 if [[ "$GREETER" == no ]] && ! hyprdesk_greeter_ours && [[ -z "$GREETER_WHY" ]]; then
-    optional "$(t "bureau complet : écran de connexion de hyprdesk, session « hyprdesk »" "full desktop: hyprdesk login screen, “hyprdesk” session")" "./scripts/install.sh --mode full"
+    optional "$(t "installation complète : écran de connexion de Kinesis, session « $BUREAU »" "full install: Kinesis login screen, “$BUREAU” session")" "./scripts/install.sh --mode full"
 fi
 if [[ "$LYRA" == 1 ]] && ! command -v claude >/dev/null 2>&1 && ! command -v codex >/dev/null 2>&1 && ! command -v zcode >/dev/null 2>&1; then
     optional "$(t "LYRA : un abonnement Claude Code, Codex ou Zcode, puis Réglages → IA" "LYRA: a Claude Code, Codex or Zcode subscription, then Settings → AI")" "npm install -g @anthropic-ai/claude-code && claude"
 fi
 if [[ "$MYMFA" == 1 ]] && [[ -n "$(mymfa_bin)" ]] && [[ "$("$(mymfa_bin)" status 2>/dev/null)" == *absent* ]]; then
-    optional "$(t "myMFA : créer le coffre, ou reprendre la sauvegarde du web" "myMFA: create the vault, or restore the web backup")" "hyprdesk settings mots-de-passe"
+    optional "$(t "myMFA : créer le coffre, ou reprendre la sauvegarde du web" "myMFA: create the vault, or restore the web backup")" "$BUREAU settings mots-de-passe"
 fi
 if [[ "$MYMFA" == 1 ]] && ! mymfa_ready; then
     optional "$(t "myMFA : dépôt public non joint à l'installation, à retenter (réseau, ou HYPRDESK_MYMFA_SRC)" "myMFA: public repository not reached during install, try again (network, or HYPRDESK_MYMFA_SRC)")" "./scripts/install.sh --mymfa"
 fi
 if ((${#APPS_KO[@]} > 0)); then
-    optional "$(t "applications à retenter :" "applications to try again:") ${APPS_KO[*]}" \
+    optional "$(t "applications à retenter :" "applications to try again:") $(hyprdesk_apps_noms "${APPS_KO[@]}")" \
         "./scripts/$([[ "${FROM_SOURCE:-0}" == 1 ]] && echo install_nightly_build.sh || echo install.sh) ${APPS_KO[*]/#/--}"
 fi
 if [[ "$LYRA" == 0 ]]; then
@@ -1770,7 +1904,7 @@ fi
 if [[ "$MYMFA" == 0 ]]; then
     optional "$(t "myMFA, le trousseau (mots de passe, codes 2FA)" "myMFA, the keyring (passwords, 2FA codes)")" "./scripts/install.sh --mymfa"
 fi
-optional "$(t "lignes conseillées pour hyprland.lua (raccourcis, règles)" "suggested hyprland.lua lines (shortcuts, rules)")" "hyprdesk snippet"
+((KINESIS)) || optional "$(t "lignes conseillées pour hyprland.lua (raccourcis, règles)" "suggested hyprland.lua lines (shortcuts, rules)")" "hyprdesk snippet"
 
 print_list() { # print_list <élément…>
     local i=1 item text cmd
@@ -1785,7 +1919,7 @@ hd_section "📝" "Ce qu'il reste à faire" "What is left to do"
 if ((${#TODO[@]} > 0)); then
     print_list "${TODO[@]}"
 else
-    hd_ok "$(t "rien : hyprdesk est prêt" "nothing: hyprdesk is ready")"
+    hd_ok "$(t "rien : $PRODUIT est prêt" "nothing: $PRODUIT is ready")"
 fi
 if ((${#OPTIONAL[@]} > 0)); then
     printf '\n  %s%s%s\n' "$C_GREY" "$(t "Facultatif :" "Optional:")" "$C_RESET"
@@ -1811,25 +1945,27 @@ if HD_CLONE="$(git rev-parse --show-toplevel 2>/dev/null)" && [[ -f "$HD_CLONE/s
 else
     rm -f "$STATE_DIR/install-root"
 fi
-printf '%s\n' "${ORIG_ARGS[@]}" > "$STATE_DIR/install-options"
+# Le compositeur choisi ou déduit : une mise à jour n'en change pas.
+[[ "$COMPOSITEUR_FROM" == explicit ]] || ORIG_ARGS+=(--compositor "$COMPOSITEUR")
+printf '%s\n' "${ORIG_ARGS[@]}" > "$STATE_DIR/install-options$SUFFIXE"
 
 # Verdict.
 if ((FAILED > 0)); then
     hd_event end failed
     hd_panel "$C_RED" \
-        "$C_RED$C_BOLD$I_KO $(t "hyprdesk n'est pas encore fonctionnel : $FAILED point(s) essentiel(s) en échec" "hyprdesk is not working yet: $FAILED essential check(s) failed")$C_RESET" \
+        "$C_RED$C_BOLD$I_KO $(t "$PRODUIT n'est pas encore fonctionnel : $FAILED point(s) essentiel(s) en échec" "$PRODUIT is not working yet: $FAILED essential check(s) failed")$C_RESET" \
         "$(t "suivez « Ce qu'il reste à faire » ci-dessus ; journal :" "follow “What is left to do” above; log:") $HD_LOG"
     echo
     exit 1
 elif ((${#TODO[@]} > 0)); then
     hd_event end todo
     hd_panel "$C_YELLOW" \
-        "$C_YELLOW$C_BOLD$I_WARN $(t "hyprdesk est installé : encore ${#TODO[@]} action(s) pour qu'il tourne" "hyprdesk is installed: ${#TODO[@]} action(s) left before it runs")$C_RESET" \
+        "$C_YELLOW$C_BOLD$I_WARN $(t "$PRODUIT est installé : encore ${#TODO[@]} action(s) pour qu'il tourne" "$PRODUIT is installed: ${#TODO[@]} action(s) left before it runs")$C_RESET" \
         "$(t "voir « Ce qu'il reste à faire » ci-dessus" "see “What is left to do” above")"
 else
     hd_event end ok
     hd_panel "$C_GREEN" \
-        "$C_GREEN$C_BOLD$I_OK $(t "hyprdesk est installé et fonctionne" "hyprdesk is installed and running")$C_RESET" \
+        "$C_GREEN$C_BOLD$I_OK $(t "$PRODUIT est installé et fonctionne" "$PRODUIT is installed and running")$C_RESET" \
         "$(t "Réglages : SUPER + SHIFT + D, ou le bouton du dock" "Settings: SUPER + SHIFT + D, or the dock button")"
 fi
 echo

@@ -1,14 +1,14 @@
 [Desktop Entry]
 Type=Application
-Name=HyprStore
+Name=KStore
 GenericName=Software Center
 GenericName[fr]=Centre logiciel
 Comment=Find, install and update applications: native packages, Flatpak and AppImage
 Comment[fr]=Trouver, installer et mettre à jour des applications : paquets natifs, Flatpak et AppImage
-Keywords=software;store;install;update;package;flatpak;appimage;pacman;
-Keywords[fr]=logiciels;boutique;installer;mise à jour;paquet;flatpak;appimage;pacman;
+Keywords=software;store;install;update;package;flatpak;appimage;pacman;HyprStore;
+Keywords[fr]=logiciels;boutique;installer;mise à jour;paquet;flatpak;appimage;pacman;HyprStore;
 Exec=hyprstore
-TryExec=hyprdesk-store
+TryExec=kinesis-store
 Icon=io.github.jacquesh82.HyprStore
 Terminal=false
 Categories=System;PackageManager;

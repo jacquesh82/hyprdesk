@@ -1,4 +1,4 @@
-# Performance de HyprFiles
+# Performance de KFiles
 
 ## Mesures reproductibles
 

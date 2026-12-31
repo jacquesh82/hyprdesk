@@ -10,7 +10,8 @@
 #   scripts/package.sh --no-build      réutilise target/dist/hyprdesk (profil dist : LTO complet)
 #   scripts/package.sh --conteneur     compile dans un conteneur Debian 13 (paquets publiés)
 #   scripts/package.sh --kinesis <dossier>   aussi kinesis_desktop, avec le
-#                                      Kinesis de ces sources (dépôt privé)
+#                                      Kinesis de ces sources ; celles de la CI :
+#                                      scripts/kinesis.sh sources <dossier>
 #   scripts/package.sh --bureaux       les bureaux seuls, sans les applications
 #   CARGO_BUILD_JOBS=4 CONTENEUR_OPTIONS="--memory 12g" scripts/package.sh --conteneur
 #                                      ménage la machine (le LTO complet est lourd)
@@ -119,7 +120,7 @@ BIN="${CARGO_TARGET_DIR:-target}/dist/hyprdesk"
 # Un même paquet sert plusieurs distributions : pas de lien vers une
 # bibliothèque dont le numéro change de l'une à l'autre (libcrypt.so.1 sous
 # Debian, .so.2 sous Arch et Fedora) ; elle se charge à l'exécution.
-for b in "$(dirname "$BIN")"/hyprdesk*; do
+for b in "$(dirname "$BIN")"/hyprdesk* "$(dirname "$BIN")"/kinesis-*; do
     [[ -f "$b" && -x "$b" ]] || continue
     if grep -qE 'NEEDED.*libcrypt\.so' < <(objdump -p "$b" 2>/dev/null); then
         echo "$b : lié à libcrypt, le paquet ne démarrerait pas partout" >&2
@@ -129,7 +130,7 @@ done
 
 # Version minimale de la glibc : la plus haute version de symbole GLIBC_x.y
 # requise, tous programmes confondus.
-GLIBC="$(for b in "$(dirname "$BIN")"/hyprdesk*; do
+GLIBC="$(for b in "$(dirname "$BIN")"/hyprdesk* "$(dirname "$BIN")"/kinesis-*; do
         [[ -f "$b" && -x "$b" ]] || continue
         objdump -T "$b" 2>/dev/null || strings "$b"
     done | grep -o 'GLIBC_[0-9]\+\(\.[0-9]\+\)\+' | sed 's/GLIBC_//' | sort -uV | tail -1)"
@@ -192,8 +193,8 @@ SEPARATION=0.5.2
 suggestions() {
     local motif
     case "$1" in
-        hyprfiles) motif="HyprFiles :|Coup d'œil :" ;;
-        hyprterm) motif="HyprTerm :" ;;
+        hyprfiles) motif="KFiles :|Coup d'œil :" ;;
+        hyprterm) motif="KTerm :" ;;
         *) return 0 ;;
     esac
     grep -v '^#' packaging/dependances.tsv | awk -F '\t' -v m="$motif" -v c="$2" -v r="${3:-}" '
@@ -221,7 +222,7 @@ glibc_requise() {
 # remplir <marqueur> <valeur>, dans TEXTE.
 remplir() { TEXTE="${TEXTE//"@$1@"/"$2"}"; }
 
-while IFS=$'\t' read -r nom binaire libelle _ requiert; do
+while IFS=$'\t' read -r nom binaire libelle _ requiert crate; do
     bash "packaging/$nom/install.sh" --prefix "$STAGE/$nom/usr" --binary "$(dirname "$BIN")/$binaire"
     strip --strip-unneeded "$STAGE/$nom/usr/bin/$binaire" 2>/dev/null || true
     TEXTE="$(cat packaging/nfpm-application.yaml.in)"
@@ -233,7 +234,7 @@ while IFS=$'\t' read -r nom binaire libelle _ requiert; do
     remplir DEB_SUGGESTS "$(suggestions "$nom" 5)"
     remplir RPM_SUGGESTS "$(suggestions "$nom" 6)"
     remplir ARCH_SUGGESTS "$(suggestions "$nom" 4 raison)"
-    # $binaire : nom du paquet Arch de l'application seule, avant MLG-700.
+    # $crate : nom du paquet Arch de l'application seule, avant MLG-700.
     case "$nom" in
         hyprnote|hyprcalc)
             # hyprdesk-apps les réunissait (0.5.0 et 0.5.1).
@@ -259,8 +260,8 @@ while IFS=$'\t' read -r nom binaire libelle _ requiert; do
             remplir DEB_REPLACES "\"hyprdesk (<< $SEPARATION)\""
             remplir RPM_CONFLICTS "\"hyprdesk < $SEPARATION\""
             remplir RPM_REPLACES ""
-            remplir ARCH_CONFLICTS "\"hyprdesk<$SEPARATION\", $binaire"
-            remplir ARCH_REPLACES "$binaire" ;;
+            remplir ARCH_CONFLICTS "\"hyprdesk<$SEPARATION\", $crate"
+            remplir ARCH_REPLACES "$crate" ;;
     esac
     remplir VERSION "$VERSION"
     remplir RELEASE "$RELEASE"

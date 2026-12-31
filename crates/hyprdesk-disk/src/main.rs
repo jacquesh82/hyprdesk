@@ -1,4 +1,4 @@
-//! HyprDisk (`hyprdesk-disk`, commande `hyprdisk`) : ce qui prend la place
+//! HyprDisk (`kinesis-disk`, commande `hyprdisk`) : ce qui prend la place
 //! sur un disque, en anneaux, en carte et en listes ; ou dans le terminal.
 
 mod app;
@@ -14,7 +14,7 @@ use hyprdesk_disk::analyse::Mesure;
 use hyprdesk_i18n::tr_lines;
 
 const AIDE: &str = "\
-hyprdesk-disk (HyprDisk) : ce qui prend la place sur un disque
+kinesis-disk (KDisk) : ce qui prend la place sur un disque
 Usage : hyprdisk [dossier]                       ouvre la fenêtre (dossier personnel par défaut)
         hyprdisk --print|--json [--apparent] [dossier]
   --print      écrit le résultat dans le terminal, sans fenêtre
@@ -66,7 +66,7 @@ fn main() -> ExitCode {
         .nth(1)
         .is_some_and(|a| a == "--version" || a == "-V")
     {
-        println!("hyprdesk-disk {}", env!("CARGO_PKG_VERSION"));
+        println!("kinesis-disk {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
     let ligne = match lire(std::env::args_os().skip(1)) {
@@ -116,7 +116,7 @@ fn main() -> ExitCode {
     .default_font(iced::Font::with_name("Mindlog"))
     .run();
     if let Err(e) = resultat {
-        eprintln!("hyprdesk-disk : {e}");
+        eprintln!("kinesis-disk : {e}");
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS

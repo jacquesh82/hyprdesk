@@ -34,11 +34,11 @@ Ubuntu by the CI. hyprdesk is not on the AUR yet.
 
 ## Login managers
 
-- **Inside Hyprland** mode keeps your login manager and session: hyprdesk
+- **In the current session** mode keeps your login manager and session: Kinesis
   starts from `hyprland.lua`.
-- **Full desktop** mode uses greetd with the hyprdesk login screen, and
+- **Full install** mode uses greetd with the Kinesis login screen, and
   declares a “hyprdesk” session that any login manager can offer. Going back
-  to *inside Hyprland* restores your previous login manager.
+  to *in the current session* restores your previous login manager.
 
 ## freedesktop.org standards
 
@@ -48,7 +48,7 @@ notifications (`org.freedesktop.Notifications`, with the `Inhibit` /
 (`org.kde.StatusNotifierWatcher`), the polkit agent, the Secret Service
 (`org.freedesktop.secrets`, through myMFA), accessibility (`org.a11y.Bus`),
 the portals, default apps (`hyprdesk-mimeapps.list`) and XDG autostart.
-HyprFiles answers `org.freedesktop.FileManager1`. A service another program
+KFiles answers `org.freedesktop.FileManager1`. A service another program
 already holds is left in place until you hand it over from Settings, and an
 explicit choice is never touched. `hyprdesk doctor`, in its *freedesktop
 services* section, lists who holds each one.

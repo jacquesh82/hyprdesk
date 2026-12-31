@@ -24,7 +24,7 @@ use style::Design;
 
 type El<'a> = Element<'a, Message>;
 
-const NOM: &str = "HyprDisk";
+const NOM: &str = "KDisk";
 /// Sous cette largeur, les lieux passent en une ligne au-dessus.
 const LARGE: f32 = 900.0;
 /// Sous cette largeur de page, le graphique passe au-dessus des listes.

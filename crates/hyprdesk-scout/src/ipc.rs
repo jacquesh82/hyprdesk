@@ -254,7 +254,7 @@ fn private_folder() -> io::Result<PathBuf> {
         Err(error) => return Err(error),
     }
     if !private(&folder, uid)? {
-        return Err(io::Error::other("HyprFiles runtime folder is not private"));
+        return Err(io::Error::other("KFiles runtime folder is not private"));
     }
     Ok(folder)
 }

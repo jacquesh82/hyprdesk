@@ -22,7 +22,7 @@ file?" from the first letter, across your home and your mounted drives
 - **One daemon per session**, on a private unix socket (JSON lines).
 
 HyprIndex is part of **[hyprdesk](https://github.com/jacquesh82/hyprdesk)**, a
-desktop for Hyprland, where it serves the launcher's `:f` search, HyprFiles
+desktop for Hyprland, where it serves the launcher's `:f` search, KFiles
 and the file chooser. It also runs on its own, in any Linux session.
 
 > **This repository is a mirror.** HyprIndex is developed in the hyprdesk

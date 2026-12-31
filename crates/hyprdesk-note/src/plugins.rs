@@ -253,7 +253,7 @@ impl Plugins {
         if let Some(f) = &self.fichier
             && let Err(e) = self.registre.grants.save(f)
         {
-            eprintln!("hyprdesk-note : {} : {e}", f.display());
+            eprintln!("kinesis-note : {} : {e}", f.display());
         }
         self.synchroniser();
     }

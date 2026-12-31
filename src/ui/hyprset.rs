@@ -48,6 +48,8 @@ pub enum Msg {
     OptPicker(PickerMsg),
     OptPickerApply,
     OptPickerCancel,
+    /// Réglages du compositeur envoyés : ce qu'il a refusé, avec ses raisons.
+    Synced(Option<String>),
     /// Valeurs en vigueur des options `hypr` (`hl.get_config`).
     Current(BTreeMap<String, String>),
     /// Ce que définit hyprland.lua (`crate::hyprsrc`).
@@ -241,6 +243,21 @@ impl App {
         let ours = self.opt_ours(store, &path);
         let theirs = self.opt_theirs(store, &path);
         let dim = self.ink().dim;
+        // Un curseur sans effet laisserait croire que le réglage est pris.
+        if !crate::declarations::reglable(&path) {
+            let mot = |t: &'static str, taille| {
+                text(crate::i18n::tr(t))
+                    .font(self.font)
+                    .size(crate::ui::tokens::ts(taille))
+                    .color(dim)
+            };
+            return column![
+                mot(o.label, 13.0),
+                mot("Kinesis ne propose pas encore ce réglage.", 12.0)
+            ]
+            .spacing(2)
+            .into();
+        }
         let control = self.opt_control(store, o, &path, ours.as_ref(), theirs.as_deref());
         let origin: Element<'_, UiMsg> = if ours.is_some() {
             let p = path.clone();
@@ -504,24 +521,27 @@ impl App {
         if self.preview {
             return Task::none();
         }
+        use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+        static DEMANDES: AtomicU64 = AtomicU64::new(0);
+        static UN_A_LA_FOIS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let demande = DEMANDES.fetch_add(1, Relaxed) + 1;
         let path = self.config_path.clone();
         let cfg = cfg.clone();
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
+                    let _seul = UN_A_LA_FOIS.lock();
+                    // Un réglage plus récent attend déjà : lui seul compte.
+                    if DEMANDES.load(Relaxed) != demande {
+                        return Ok(0);
+                    }
                     let _reason = crate::history::reason("reglages");
                     crate::genfiles::sync(&path, &cfg)
                 })
                 .await
                 .unwrap_or_else(|e| Err(e.to_string()))
             },
-            |r| {
-                if let Err(e) = r {
-                    tracing::warn!("{}", crate::tr!("fichiers de Hyprland : {e}", e = e));
-                    crate::hypr::notify(0, 10000, &crate::tr!("hyprdesk : {e}", e = e));
-                }
-                UiMsg::Noop
-            },
+            |r| wrap(Msg::Synced(r.err())),
         )
     }
 
@@ -542,6 +562,18 @@ impl App {
 
     pub(in crate::ui) fn hyprset_update(&mut self, msg: Msg) -> Task<UiMsg> {
         match msg {
+            Msg::Synced(refus) => {
+                // Le même refus revient à chaque réglage : dit une fois. La
+                // fenêtre des Réglages le montre sur la page.
+                if let Some(e) = refus.as_ref().filter(|e| self.refus.as_ref() != Some(e)) {
+                    tracing::warn!("{}", crate::tr!("fichiers de Hyprland : {e}", e = e));
+                    if !self.fenetre {
+                        crate::hypr::notify(0, 10000, &crate::tr!("hyprdesk : {e}", e = e));
+                    }
+                }
+                self.refus = refus;
+                Task::none()
+            }
             Msg::Set(store, path, v) => {
                 self.opt_picker_stale(store, &path);
                 self.opt_drafts.remove(&path);

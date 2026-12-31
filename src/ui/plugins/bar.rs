@@ -369,9 +369,7 @@ impl App {
                 label: crate::i18n::tr(l).to_string(),
             })
             .chain(
-                self.cfg
-                    .catalog
-                    .iter()
+                crate::widgets::offerts(&self.cfg.catalog)
                     .filter(|t| t.toggleable && t.error.is_none())
                     .map(|t| BarChoice {
                         type_id: t.id.clone(),

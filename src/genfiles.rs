@@ -37,6 +37,10 @@ pub const MODULES: &[(&str, &str)] = &[
     ),
 ];
 
+/// Le bloc avancé des entrées, quand les réglages vont dans la base du
+/// compositeur : il y a son groupe, à part de la page Clavier et souris.
+pub const ENTREES: &str = "inputs-advanced";
+
 /// Repère du bloc avancé de `inputs.lua`.
 pub const INPUTS_BLOCK: &str = "-- Avancé (Réglages → Clavier et souris : Souris, Pavé tactile, Gestes, Périphériques) — généré par hyprdesk";
 
@@ -263,7 +267,9 @@ pub fn render_with(cfg: &Config, pack: Option<&PackHypr>) -> Vec<(&'static str, 
         let mut body = String::new();
         match *module {
             "env" => {
-                if !cfg.general.hyprland_gpu.is_empty() {
+                if !cfg.general.hyprland_gpu.is_empty()
+                    && crate::compositeur::actuel().carte_au_choix()
+                {
                     body += &format!(
                         "\n-- {}\n{}",
                         crate::i18n::tr(
@@ -568,6 +574,13 @@ pub fn changes_with(
             path: d.join(format!("{module}.lua")),
             content: Some(content),
         });
+    }
+    if crate::compositeur::actuel().reglages_en_base() {
+        out.push(crate::hyprwrite::Change {
+            path: d.join(format!("{ENTREES}.lua")),
+            content: Some(inputs_block(cfg)),
+        });
+        return out;
     }
     let inputs = d.join("inputs.lua");
     if let Ok(cur) = std::fs::read_to_string(&inputs)

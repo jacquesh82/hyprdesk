@@ -1,6 +1,7 @@
 //! Composition libre : les coordonnées sont normalisées, le portrait s'adapte.
 use super::panes::{Geo, Surf};
-use super::{App, Msg, PMsg, fx, instruments, wrap};
+use super::touch::PAGER;
+use super::{App, Msg, PMsg, entrance, fx, instruments, wrap};
 use crate::panorama::layout::Rect;
 use iced::widget::{Space, button, column, container, image, pin, row, stack, text};
 use iced::{Alignment, Border, Color, Element, Length, Size};
@@ -18,7 +19,7 @@ impl App {
         // sur le bouton du coin) rend les colonnes.
         let cinema = self.panorama_cinema_geo(geo);
         let mut layers: Vec<Element<'a, Msg>> = if cinema {
-            let side = 40.0;
+            let side = geo.target;
             let restore = self
                 .icon_named("window-close-symbolic", side * 0.5, fg)
                 .unwrap_or_else(|| text("×").size(18).color(fg).into());
@@ -64,7 +65,12 @@ impl App {
         // ne doit pas passer sous la fenêtre (le trou resterait couvert).
         let lodged = geo.panes.iter().any(|q| q.bare && q.widget == "video")
             && d.shortcut_profile == "system";
-        for p in &geo.panes {
+        // Les zones arrivent en vague à chaque page ou profil. Une fenêtre
+        // vidéo à l'écran : tout reste en place autour de son trou.
+        let page = self.panorama.page.get(&s.key).copied().unwrap_or(0);
+        let still =
+            self.panorama_motion().is_zero() || !self.panorama_surface_holes(s, geo).is_empty();
+        for (rank, p) in geo.panes.iter().enumerate() {
             let body = self.panorama_pane_view(s, geo, p, false, video_at);
             let clear = lodged && p.widget == "shortcuts";
             // Fenêtre ramenée dans la zone d'accueil : rien ne couvre son trou.
@@ -87,6 +93,13 @@ impl App {
                         })
                         .into()
                 };
+            let content = entrance::wave(
+                content,
+                format!("{page}:{}", p.widget),
+                rank,
+                s.w >= s.h,
+                still,
+            );
             layers.push(pin(content).x(p.rect.x).y(p.rect.y).into());
         }
         // Mode Cinéma : rien d'autre que la vidéo et la croix.
@@ -130,35 +143,39 @@ impl App {
 
     /// Barre compacte des profils (icônes), pour les compositions sans bloc
     /// de raccourcis : on change de profil d'un appui, où qu'on soit.
-    pub(super) fn panorama_profile_bar(&self) -> Element<'_, Msg> {
+    pub(super) fn panorama_profile_bar(&self, side: f32) -> Element<'_, Msg> {
         let (bg, fg, accent) = self.panorama_palette();
         let mut r = row![].spacing(6);
         for id in crate::panorama::design::PROFILES {
             let on = self.cfg.general.panorama.design.shortcut_profile == *id;
             r = r.push(
                 self.panorama_feedback(
-                    button(iced::widget::svg(profile_icon(id)).width(26).height(26))
-                        .padding(6)
-                        .on_press(wrap(PMsg::Profile(id.to_string())))
-                        .style(move |_, st| button::Style {
-                            background: Some(
-                                fx::alpha(
-                                    if on || matches!(st, button::Status::Pressed) {
-                                        accent
-                                    } else {
-                                        bg
-                                    },
-                                    if on { 0.55 } else { 0.7 },
-                                )
-                                .into(),
-                            ),
-                            border: Border {
-                                radius: 10.0.into(),
-                                width: 1.0,
-                                color: fx::alpha(fg, 0.2),
-                            },
-                            ..Default::default()
-                        }),
+                    button(
+                        iced::widget::svg(profile_icon(id))
+                            .width(side * 0.6)
+                            .height(side * 0.6),
+                    )
+                    .padding(side * 0.2)
+                    .on_press(wrap(PMsg::Profile(id.to_string())))
+                    .style(move |_, st| button::Style {
+                        background: Some(
+                            fx::alpha(
+                                if on || matches!(st, button::Status::Pressed) {
+                                    accent
+                                } else {
+                                    bg
+                                },
+                                if on { 0.55 } else { 0.7 },
+                            )
+                            .into(),
+                        ),
+                        border: Border {
+                            radius: 10.0.into(),
+                            width: 1.0,
+                            color: fx::alpha(fg, 0.2),
+                        },
+                        ..Default::default()
+                    }),
                 ),
             );
         }
@@ -200,32 +217,32 @@ impl App {
         ]
         .spacing(8)
         .align_y(Alignment::Center);
-        for (id, label) in [
+        const SORTS: [(&str, &str); 5] = [
             ("cpu", "CPU"),
             ("mem", "Mémoire"),
             ("gpu", "GPU"),
             ("vram", "VRAM"),
             ("io", "Disque"),
-        ] {
-            head = head.push(
-                self.panorama_feedback(
-                    button(
-                        text(crate::i18n::tr(label))
-                            .size(crate::ui::tokens::ts(size))
-                            .color(fg),
-                    )
-                    .padding([5, 12])
-                    .on_press(wrap(PMsg::TasksSort(id)))
-                    .style(pill(t.sort == id)),
-                ),
-            );
-        }
+        ];
+        head = head.push(
+            wonderful_iced::segmented(
+                SORTS.map(|(_, label)| crate::i18n::tr(label)),
+                SORTS
+                    .iter()
+                    .position(|(id, _)| *id == t.sort)
+                    .unwrap_or(SORTS.len()),
+            )
+            .on_select(|i| wrap(PMsg::TasksSort(SORTS[i].0)))
+            .height(1.3 * crate::ui::tokens::ts(size) + 14.0)
+            .size(crate::ui::tokens::ts(size))
+            .style(self.panorama_segments()),
+        );
         // Le gestionnaire complet (HyprPerf), s'il est installé.
         if crate::companion::perfmon_installed() {
             head = head.push(
                 self.panorama_feedback(
                     button(
-                        text(crate::i18n::tr("Ouvrir HyprPerf"))
+                        text(crate::i18n::tr("Ouvrir KPerf"))
                             .size(crate::ui::tokens::ts(size))
                             .color(fg),
                     )
@@ -314,6 +331,14 @@ impl App {
                     .size(crate::ui::tokens::ts(size))
                     .color(dim),
             );
+            // La place des lignes à venir, à leur hauteur.
+            for _ in 0..8 {
+                rows = rows.push(
+                    wonderful_iced::skeleton(Length::Fill, size * 1.3 + 14.0)
+                        .radius(8.0)
+                        .color(fg),
+                );
+            }
         }
         for (row_i, p) in t.list.iter().take(40).enumerate() {
             let armed = t.kill == Some(p.pid);
@@ -468,7 +493,7 @@ impl App {
     /// Colonne « playlist » des profils Vidéo et Musique : les services du
     /// lecteur, celui qui joue en évidence ; un appui l'ouvre dans la zone
     /// du lecteur.
-    pub(super) fn panorama_playlist(&self, size: Size) -> Element<'_, Msg> {
+    pub(super) fn panorama_playlist(&self, size: Size, target: f32) -> Element<'_, Msg> {
         let c = &self.cfg.general.panorama;
         let d = &c.design;
         let (bg, fg, accent) = self.panorama_palette();
@@ -493,7 +518,7 @@ impl App {
                     )
                     .into(),
                 ),
-                border: Border::default().rounded(10),
+                border: Border::default().rounded(target / 2.0),
                 text_color: fg,
                 ..Default::default()
             }
@@ -502,22 +527,15 @@ impl App {
         let radio_tab = audio && self.panorama.music_tab == "radio";
         // Musique : onglets Playlist et Webradio ; Vidéo : un titre.
         let mut head = if audio {
-            let tab = |label: &'static str, id: &'static str, on: bool| {
-                self.panorama_feedback(
-                    button(
-                        text(crate::i18n::tr(label))
-                            .size(crate::ui::tokens::ts(13.0))
-                            .color(fg),
-                    )
-                    .padding([6, 12])
-                    .on_press(wrap(PMsg::MusicTab(id)))
-                    .style(pill(on)),
-                )
-            };
             row![
-                tab("Playlist", "playlist", !radio_tab),
-                Space::new().width(6),
-                tab("Webradio", "radio", radio_tab),
+                wonderful_iced::segmented(
+                    [crate::i18n::tr("Playlist"), crate::i18n::tr("Webradio")],
+                    usize::from(radio_tab),
+                )
+                .on_select(|i| wrap(PMsg::MusicTab(["playlist", "radio"][i])))
+                .height(target)
+                .size(crate::ui::tokens::ts(15.0))
+                .style(self.panorama_segments()),
                 Space::new().width(Length::Fill),
             ]
             .align_y(Alignment::Center)
@@ -552,10 +570,13 @@ impl App {
                         } else {
                             "Mode Cinéma"
                         }))
-                        .size(crate::ui::tokens::ts(13.0))
+                        .size(crate::ui::tokens::ts(15.0))
+                        .height(Length::Fill)
+                        .align_y(Alignment::Center)
                         .color(fg),
                     )
-                    .padding([6, 12])
+                    .height(target)
+                    .padding([0, 18])
                     .on_press_maybe((!busy).then(|| wrap(PMsg::Cinema(true))))
                     .style(pill(busy)),
                 ),
@@ -567,10 +588,13 @@ impl App {
                 self.panorama_feedback(
                     button(
                         text(crate::i18n::tr("Fermer"))
-                            .size(crate::ui::tokens::ts(13.0))
+                            .size(crate::ui::tokens::ts(15.0))
+                            .height(Length::Fill)
+                            .align_y(Alignment::Center)
                             .color(fg),
                     )
-                    .padding([6, 12])
+                    .height(target)
+                    .padding([0, 18])
                     .on_press(wrap(PMsg::VideoClose))
                     .style(pill(false)),
                 ),
@@ -580,7 +604,7 @@ impl App {
         // lecteur, mémorisés pour la source.
         if self.panorama.video.is_some() && self.panorama.framing {
             let side = ((size.width - 16.0 - 2.0 * gap) / 3.0)
-                .min((size.height - 16.0 - 34.0 - 4.0 * gap) / 4.0)
+                .min((size.height - 16.0 - target - 4.0 * gap) / 4.0)
                 .max(36.0);
             let key = |label: &'static str, icon: &'static str, op: &'static str| {
                 let glyph: Element<'_, Msg> = if icon.is_empty() {
@@ -658,7 +682,7 @@ impl App {
             .spacing(gap)
             .align_x(Alignment::Center);
             return column![
-                container(head).height(34),
+                container(head).height(target),
                 container(pad).width(Length::Fill).center_x(Length::Fill)
             ]
             .spacing(gap)
@@ -667,13 +691,16 @@ impl App {
         }
         let mut list = column![].spacing(gap / 2.0);
         if radio_tab {
-            list = self.panorama_radio_list(list, playing);
+            list = self.panorama_radio_list(list, playing, target);
         } else {
             let sources = self.panorama_sources();
-            // Petites tuiles carrées, autant par rangée que la largeur le permet.
-            let aw = (size.width - 16.0).max(1.0);
-            let side = (84.0 * d.text_scale).min(aw);
-            let cols = ((aw + gap) / (side + gap)).floor().max(1.0) as usize;
+            // Tuiles carrées d'une cible et demie au moins, autant par rangée
+            // que la largeur le permet ; elles se partagent ce qui reste. La
+            // barre de défilement tient à côté.
+            let aw = (size.width - 16.0 - 10.0).max(1.0);
+            let least = (target * 1.5 * d.text_scale).min(aw);
+            let cols = ((aw + gap) / (least + gap)).floor().max(1.0) as usize;
+            let side = ((aw - gap * (cols - 1) as f32) / cols as f32).min(least * 1.4);
             // La grille au milieu du bloc : la largeur que les rangées ne
             // prennent pas se partage des deux côtés ; une dernière rangée
             // incomplète reste alignée à gauche de la grille.
@@ -705,7 +732,7 @@ impl App {
             }
         }
         column![
-            container(head).height(34),
+            container(head).height(target),
             iced::widget::scrollable(list)
                 .height(Length::Fill)
                 .direction(iced::widget::scrollable::Direction::Vertical(
@@ -726,10 +753,10 @@ impl App {
         &'a self,
         mut list: iced::widget::Column<'a, Msg>,
         playing: Option<&str>,
+        line_h: f32,
     ) -> iced::widget::Column<'a, Msg> {
         let c = &self.cfg.general.panorama;
         let (_, fg, _) = self.panorama_palette();
-        let line_h = 46.0;
         let small = |t: String| {
             text(t)
                 .size(crate::ui::tokens::ts(12.0))
@@ -760,25 +787,32 @@ impl App {
         let chip = |label: String, query: String| {
             let on = current == Some(query.as_str());
             self.panorama_feedback(
-                button(text(label).size(crate::ui::tokens::ts(13.0)).color(fg))
-                    .padding([6, 12])
-                    .on_press(wrap(PMsg::RadioSearch(query, false)))
-                    .style(move |_, st| button::Style {
-                        background: Some(
-                            fx::alpha(
-                                accent,
-                                if on || matches!(st, button::Status::Pressed) {
-                                    0.6
-                                } else {
-                                    0.25
-                                },
-                            )
-                            .into(),
-                        ),
-                        border: Border::default().rounded(10),
-                        text_color: fg,
-                        ..Default::default()
-                    }),
+                button(
+                    text(label)
+                        .size(crate::ui::tokens::ts(15.0))
+                        .height(Length::Fill)
+                        .align_y(Alignment::Center)
+                        .color(fg),
+                )
+                .height(line_h)
+                .padding([0, 18])
+                .on_press(wrap(PMsg::RadioSearch(query, false)))
+                .style(move |_, st| button::Style {
+                    background: Some(
+                        fx::alpha(
+                            accent,
+                            if on || matches!(st, button::Status::Pressed) {
+                                0.6
+                            } else {
+                                0.25
+                            },
+                        )
+                        .into(),
+                    ),
+                    border: Border::default().rounded(line_h / 2.0),
+                    text_color: fg,
+                    ..Default::default()
+                }),
             )
         };
         let country = crate::panorama::radio::local_country();
@@ -786,7 +820,7 @@ impl App {
             crate::i18n::tr("Populaires").to_string(),
             format!("@{country}")
         )]
-        .spacing(6);
+        .spacing(8);
         for (tag, label) in crate::panorama::radio::GENRES {
             chips = chips.push(chip(crate::i18n::tr(label).to_string(), format!("#{tag}")));
         }
@@ -913,12 +947,17 @@ impl App {
             ..Default::default()
         };
         let main = self.panorama_feedback(
-            button(row![icon, label].spacing(12).align_y(Alignment::Center))
-                .width(Length::Fill)
-                .height(line_h)
-                .padding([4, 10])
-                .on_press(press)
-                .style(move |_, st| style(on || matches!(st, button::Status::Pressed), on)),
+            button(
+                row![icon, label]
+                    .spacing(12)
+                    .height(Length::Fill)
+                    .align_y(Alignment::Center),
+            )
+            .width(Length::Fill)
+            .height(line_h)
+            .padding([4, 10])
+            .on_press(press)
+            .style(move |_, st| style(on || matches!(st, button::Status::Pressed), on)),
         );
         match fav {
             None => main,
@@ -1021,15 +1060,15 @@ impl App {
     /// télécommande, système) au-dessus des touches du profil choisi.
     /// Bloc des raccourcis de hauteur `h` : place du sélecteur de profils en
     /// haut (marge comprise) et des points de pages en bas.
-    pub(super) fn panorama_shortcuts_frame(&self, h: f32) -> (f32, f32) {
+    pub(super) fn panorama_shortcuts_frame(&self, h: f32, target: f32) -> (f32, f32) {
         let gap = self.cfg.general.panorama.design.gap.min(20.0);
-        let seg_h = (h * 0.16).clamp(34.0, 52.0);
-        (8.0 + seg_h + gap, 30.0 + gap + 8.0)
+        (8.0 + tabs_height(h, target) + gap, PAGER + gap + 8.0)
     }
 
     pub(super) fn panorama_shortcuts<'a>(
         &'a self,
         size: Size,
+        target: f32,
         media_h: Option<f32>,
     ) -> Element<'a, Msg> {
         let d = &self.cfg.general.panorama.design;
@@ -1055,110 +1094,25 @@ impl App {
             }
         };
 
-        // Sélecteur : icône et nom ; icône seule quand la place manque.
+        // Sélecteur : icône et nom ; icône seule quand la place manque. La
+        // pastille du profil choisi glisse dessous (`segmented`, dont les
+        // libellés sont vides), les icônes sont posées par-dessus.
+        let seg_h = tabs_height(size.height, target);
+        // Les profils, le micro de LYRA vocale (`None`), puis Système.
         let profiles = crate::panorama::design::PROFILES;
-        // Les profils, puis le micro de LYRA vocale.
-        let slots = profiles.len() + 1;
-        let seg_w = ((size.width - 16.0 - gap * (slots - 1) as f32) / slots as f32).max(28.0);
-        let seg_h = (size.height * 0.16).clamp(34.0, 52.0);
-        let named = seg_w >= 110.0;
-        // Onglet d'un profil (le profil Système vient après le micro).
-        let profile_tab = |id: &'static str| -> Element<'_, Msg> {
-            let (label, _) = crate::panorama::design::profile_label(id);
-            let on = d.shortcut_profile == id;
-            let mut inner = row![].spacing(6).align_y(Alignment::Center);
-            // Icône colorée du profil (pas teintée par le thème).
-            let side = (seg_h * 0.62).min(34.0);
-            inner = inner.push(iced::widget::svg(profile_icon(id)).width(side).height(side));
-            if named {
-                inner = inner.push(
-                    text(crate::i18n::tr(label))
-                        .size((seg_h * 0.3).clamp(11.0, 15.0))
-                        .color(fg)
-                        .wrapping(text::Wrapping::None),
-                );
-            }
-            // Au survol : ce que fait le bouton, en dessous.
-            let tip = container(
-                text(crate::i18n::tr(label))
-                    .size(crate::ui::tokens::ts(13.0))
-                    .color(fg)
-                    .wrapping(text::Wrapping::None),
-            )
-            .padding([4, 10])
-            .style(move |_| container::Style {
-                background: Some(fx::alpha(bg, 0.92).into()),
-                border: Border {
-                    radius: 8.0.into(),
-                    width: 1.0,
-                    color: fx::alpha(accent, 0.5),
-                },
-                ..Default::default()
-            });
-            Element::from(
-                iced::widget::tooltip(
-                    self.panorama_feedback(
-                        button(
-                            container(inner)
-                                .center_x(Length::Fill)
-                                .center_y(Length::Fill),
-                        )
-                        .width(seg_w)
-                        .height(seg_h)
-                        .padding(4)
-                        .on_press(wrap(PMsg::Profile(id.to_string())))
-                        .style(tile_style(on)),
-                    ),
-                    tip,
-                    iced::widget::tooltip::Position::Bottom,
-                )
-                .gap(4),
-            )
-        };
-        let mut tabs = row![].spacing(gap);
-        for id in profiles.iter().filter(|p| **p != "power") {
-            tabs = tabs.push(profile_tab(id));
-        }
-        // Micro de LYRA vocale : coupé (gris), à l'écoute, réveillé (« Lyra »
-        // entendu, accent), installation.
-        {
-            use super::VoiceUi;
-            let on = self.cfg.general.panorama.voice;
-            let state = &self.panorama.voice;
-            let hot = matches!(
-                state,
-                VoiceUi::Awake | VoiceUi::Thinking | VoiceUi::Speaking
-            );
-            let label = match state {
-                VoiceUi::Installing(_) => crate::i18n::tr("Installation de la voix…"),
-                VoiceUi::Awake => crate::i18n::tr("Je vous écoute…"),
-                VoiceUi::Thinking => crate::i18n::tr("LYRA réfléchit…"),
-                VoiceUi::Speaking => crate::i18n::tr("LYRA parle…"),
-                VoiceUi::Error(_) if on => crate::i18n::tr("LYRA vocale : erreur"),
-                _ if on => crate::i18n::tr("LYRA vocale : dites « Lyra »"),
-                _ => crate::i18n::tr("LYRA vocale (coupée)"),
-            };
-            // Dernière phrase entendue : de quoi comprendre un mot manqué.
-            let label: String = match &self.panorama.voice_heard {
-                Some(h) if on && !h.is_empty() => {
-                    crate::tr!(
-                        "{l} — entendu : « {h} »",
-                        l = label.to_string(),
-                        h = h.clone()
-                    )
-                }
-                _ => label.to_string(),
-            };
-            let side = (seg_h * 0.62).min(34.0);
-            let icon = iced::widget::svg(mic_icon(on))
-                .width(side)
-                .height(side)
-                .opacity(if on || matches!(state, VoiceUi::Installing(_)) {
-                    1.0_f32
-                } else {
-                    0.45
-                });
-            let tip = container(
+        let mut slots: Vec<Option<&'static str>> = profiles
+            .iter()
+            .filter(|p| **p != "power")
+            .map(|p| Some(*p))
+            .collect();
+        slots.push(None);
+        slots.extend(profiles.iter().filter(|p| **p == "power").map(|p| Some(*p)));
+        let seg_w = (size.width - 16.0) / slots.len() as f32;
+        let named = seg_w >= 76.0 && seg_h >= 56.0;
+        let glyph = if named { seg_h * 0.46 } else { seg_h * 0.6 }.min(seg_w * 0.6);
+        // Bulle sous un onglet, à la souris : ce qu'il fait.
+        let tip = |label: String| {
+            container(
                 text(label)
                     .size(crate::ui::tokens::ts(13.0))
                     .color(fg)
@@ -1173,30 +1127,82 @@ impl App {
                     color: fx::alpha(accent, 0.5),
                 },
                 ..Default::default()
-            });
-            tabs = tabs.push(
-                iced::widget::tooltip(
-                    self.panorama_feedback(
-                        button(
-                            container(icon)
-                                .center_x(Length::Fill)
-                                .center_y(Length::Fill),
+            })
+        };
+        let slot = |icon: iced::widget::Svg<'a, iced::Theme>,
+                    name: &str,
+                    hint: String,
+                    hot: bool|
+         -> Element<'a, Msg> {
+            let mut inner = column![icon.width(glyph).height(glyph)]
+                .spacing(3)
+                .align_x(Alignment::Center);
+            if named {
+                let room = seg_w - 14.0;
+                inner = inner.push(
+                    text(name.to_string())
+                        .size(label_size(name, room, (seg_h * 0.21).clamp(11.0, 15.0)))
+                        .color(fg)
+                        .wrapping(text::Wrapping::None),
+                );
+            }
+            let body = container(inner)
+                .width(Length::Fill)
+                .height(seg_h)
+                .center_x(Length::Fill)
+                .center_y(seg_h)
+                .style(move |_| container::Style {
+                    background: hot.then(|| fx::alpha(accent, 0.55).into()),
+                    border: Border::default().rounded(seg_h / 2.0),
+                    ..Default::default()
+                });
+            iced::widget::tooltip(body, tip(hint), iced::widget::tooltip::Position::Bottom)
+                .gap(4)
+                .into()
+        };
+        let mut faces = row![];
+        for id in &slots {
+            faces = faces.push(
+                container(match id {
+                    Some(id) => {
+                        let name = crate::i18n::tr(crate::panorama::design::profile_label(id).0);
+                        slot(
+                            iced::widget::svg(profile_icon(id)),
+                            name,
+                            name.to_string(),
+                            false,
                         )
-                        .width(seg_w)
-                        .height(seg_h)
-                        .padding(4)
-                        .on_press(wrap(PMsg::VoiceToggle))
-                        .style(tile_style(hot)),
-                    ),
-                    tip,
-                    iced::widget::tooltip::Position::Bottom,
-                )
-                .gap(4),
+                    }
+                    None => {
+                        let (icon, hint, hot) = self.panorama_mic_face();
+                        slot(icon, "LYRA", hint, hot)
+                    }
+                })
+                .width(Length::FillPortion(1)),
             );
         }
-        if profiles.contains(&"power") {
-            tabs = tabs.push(profile_tab("power"));
-        }
+        let chosen = slots
+            .iter()
+            .position(|s| *s == Some(d.shortcut_profile.as_str()))
+            .unwrap_or(slots.len());
+        let tabs = stack![
+            wonderful_iced::segmented(slots.iter().map(|_| ""), chosen)
+                .on_select(move |i| wrap(match slots.get(i).copied().flatten() {
+                    Some(id) => PMsg::Profile(id.to_string()),
+                    None => PMsg::VoiceToggle,
+                }))
+                .width(Length::Fill)
+                .height(seg_h)
+                .style(move |_| wonderful_iced::segmented::Style {
+                    track: fx::alpha(fg, 0.08),
+                    // Les icônes sont en couleurs : la pastille reste derrière.
+                    pill: fx::alpha(accent, 0.55),
+                    text: fg,
+                    text_selected: fg,
+                    focus: accent,
+                }),
+            faces
+        ];
 
         // Sous le bloc : les touches, ou les fenêtres ouvertes à placer.
         let page = self.panorama.shortcuts_page.min(1);
@@ -1262,19 +1268,19 @@ impl App {
         let columns = (d.shortcut_columns as usize).max(1);
         let width = ((size.width - 16.0 - gap * (columns - 1) as f32) / columns as f32).max(28.0);
         let rows = list.len().div_ceil(columns);
-        // Place des touches : sous le sélecteur, au-dessus des points (30 px).
+        // Place des touches : sous le sélecteur, au-dessus des points.
         // Profil Vidéo : sous les touches, la case qui coupe la
         // relocalisation des vidéos du navigateur, à gauche (MLG-557).
-        let tick = 15.0 * d.text_scale;
-        let no_relocate =
-            (d.shortcut_profile == "video").then(|| self.panorama_no_relocate(tick, fg, accent));
+        let tick = 17.0 * d.text_scale;
+        let no_relocate = (d.shortcut_profile == "video")
+            .then(|| self.panorama_no_relocate(tick, target * 0.8, fg, accent));
         let tick_h = if no_relocate.is_some() {
-            tick * 1.2 + gap
+            target * 0.8 + gap
         } else {
             0.0
         };
-        let room = size.height - 16.0 - seg_h - gap - 30.0 - gap - tick_h;
-        let height = ((room - gap * (rows - 1) as f32) / rows as f32).clamp(40.0, 120.0);
+        let room = size.height - 16.0 - seg_h - gap - PAGER - gap - tick_h;
+        let height = ((room - gap * (rows - 1) as f32) / rows as f32).clamp(40.0, 176.0);
         // Touches toujours carrées : le plus petit des deux côtés.
         let side = width.min(height);
         let (width, height) = (side, side);
@@ -1360,6 +1366,41 @@ impl App {
             col = col.push(tick);
         }
         col.push(pager).into()
+    }
+
+    /// Micro de LYRA vocale : coupé (gris), à l'écoute, réveillé (« Lyra »
+    /// entendu, accent), installation. Icône, bulle, et s'il est en évidence.
+    fn panorama_mic_face<'a>(&self) -> (iced::widget::Svg<'a, iced::Theme>, String, bool) {
+        use super::VoiceUi;
+        let on = self.cfg.general.panorama.voice;
+        let state = &self.panorama.voice;
+        let hot = matches!(
+            state,
+            VoiceUi::Awake | VoiceUi::Thinking | VoiceUi::Speaking
+        );
+        let label = match state {
+            VoiceUi::Installing(_) => crate::i18n::tr("Installation de la voix…"),
+            VoiceUi::Awake => crate::i18n::tr("Je vous écoute…"),
+            VoiceUi::Thinking => crate::i18n::tr("LYRA réfléchit…"),
+            VoiceUi::Speaking => crate::i18n::tr("LYRA parle…"),
+            VoiceUi::Error(_) if on => crate::i18n::tr("LYRA vocale : erreur"),
+            _ if on => crate::i18n::tr("LYRA vocale : dites « Lyra »"),
+            _ => crate::i18n::tr("LYRA vocale (coupée)"),
+        };
+        // Dernière phrase entendue : de quoi comprendre un mot manqué.
+        let label: String = match &self.panorama.voice_heard {
+            Some(h) if on && !h.is_empty() => {
+                crate::tr!(
+                    "{l} — entendu : « {h} »",
+                    l = label.to_string(),
+                    h = h.clone()
+                )
+            }
+            _ => label.to_string(),
+        };
+        let lit = on || matches!(state, VoiceUi::Installing(_));
+        let icon = iced::widget::svg(mic_icon(on)).opacity(if lit { 1.0_f32 } else { 0.45 });
+        (icon, label, hot)
     }
 
     /// Fenêtres ouvertes, chacune avec un bouton par écran : un appui la
@@ -1502,9 +1543,9 @@ impl App {
             .into()
     }
 
-    pub(super) fn panorama_vinyl(&self, size: Size) -> Element<'_, Msg> {
+    pub(super) fn panorama_vinyl(&self, size: Size, target: f32) -> Element<'_, Msg> {
         let (bg, fg, accent) = self.panorama_palette();
-        let side = (size.width / 1.55).min(size.height * 0.65).max(20.0);
+        let side = (size.width / 1.55).min(size.height * 0.62).max(20.0);
         let cover: Element<'_, Msg> = match &self.panorama.cover {
             Some((_, h)) => image(h.clone())
                 .width(side)
@@ -1536,41 +1577,18 @@ impl App {
             .filter(|m| !m.title.is_empty())
             .map(|m| m.title.clone())
             .unwrap_or_else(|| crate::i18n::tr("Rien ne joue").into());
-        let playing = media.is_some_and(|m| m.playing);
-        let controls = row![
-            self.panorama_button(
-                "media-skip-backward-symbolic",
-                44.0,
-                fg,
-                wrap(PMsg::Control("Previous"))
-            ),
-            self.panorama_button(
-                if playing {
-                    "media-playback-pause-symbolic"
-                } else {
-                    "media-playback-start-symbolic"
-                },
-                52.0,
-                fg,
-                wrap(PMsg::Control("PlayPause"))
-            ),
-            self.panorama_button(
-                "media-skip-forward-symbolic",
-                44.0,
-                fg,
-                wrap(PMsg::Control("Next"))
-            )
-        ]
-        .spacing(16)
-        .align_y(Alignment::Center);
+        let controls = self.panorama_transport(target.min(size.height * 0.16), fg);
         container(
             column![
                 art,
-                text(title)
-                    .size((size.height * 0.055).clamp(12.0, 26.0))
-                    .color(fg)
-                    .font(self.panorama_font())
-                    .wrapping(text::Wrapping::None),
+                entrance::title(
+                    text(title.clone())
+                        .size((size.height * 0.055).clamp(12.0, 26.0))
+                        .color(fg)
+                        .font(self.panorama_font())
+                        .wrapping(text::Wrapping::None),
+                    title,
+                ),
                 controls
             ]
             .spacing(10)
@@ -1584,77 +1602,83 @@ impl App {
         .into()
     }
 
-    pub(super) fn panorama_compact_media(&self, size: Size) -> Element<'_, Msg> {
-        let (_, fg, accent) = self.panorama_palette();
+    pub(super) fn panorama_compact_media(&self, size: Size, target: f32) -> Element<'_, Msg> {
+        let (bg, fg, accent) = self.panorama_palette();
         let d = &self.cfg.general.panorama.design;
         let m = self.panorama.media.as_ref();
-        let playing = m.is_some_and(|s| s.playing);
         let title = m
             .filter(|s| !s.title.is_empty())
             .map(|s| s.title.clone())
             .unwrap_or_else(|| crate::i18n::tr("Rien ne joue").into());
         let artist = m.map(|s| s.artist.clone()).unwrap_or_default();
-        let controls = row![
-            self.panorama_button(
-                "media-skip-backward-symbolic",
-                44.0,
-                fg,
-                wrap(PMsg::Control("Previous"))
-            ),
-            self.panorama_button(
-                if playing {
-                    "media-playback-pause-symbolic"
-                } else {
-                    "media-playback-start-symbolic"
-                },
-                48.0,
-                fg,
-                wrap(PMsg::Control("PlayPause"))
-            ),
-            self.panorama_button(
-                "media-skip-forward-symbolic",
-                44.0,
-                fg,
-                wrap(PMsg::Control("Next"))
-            )
-        ]
-        .spacing(12)
-        .align_y(Alignment::Center);
-        let mut col = column![
-            text(title)
+        // Tuile basse : le titre et les commandes seuls, à la taille du doigt.
+        let low = size.height < 200.0;
+        let side = target.min(if low {
+            ((size.height - 60.0) / 1.35).max(28.0)
+        } else {
+            size.height * 0.22
+        });
+        // Les trois touches et leurs écarts : 4,05 côtés, dans la largeur.
+        let side = side.min((size.width - 24.0) / 4.05);
+        let grip = target.min(size.height * 0.16);
+        let titles = column![entrance::title(
+            text(title.clone())
                 .font(self.panorama_font())
-                .size((size.height * 0.15).clamp(14.0, 36.0) * d.text_scale)
+                .size(
+                    (size.height * 0.15)
+                        .min(size.width * 0.07)
+                        .clamp(14.0, 36.0)
+                        * d.text_scale,
+                )
                 .color(fg)
                 .wrapping(text::Wrapping::None),
-            text(artist)
-                .font(self.panorama_font())
-                .size((size.height * 0.08).clamp(11.0, 20.0) * d.text_scale)
-                .color(fx::alpha(fg, 0.65))
-                .wrapping(text::Wrapping::None),
-            Space::new().height(Length::Fill)
-        ]
-        .spacing(8);
-        if let Some(s) = m
-            && let (Some(p), Some(l)) = (s.position, s.length)
-            && l > 0
-            && l < 48 * 3600
-        {
-            col = col.push(
-                iced::widget::progress_bar(0.0..=1.0, (p as f32 / l as f32).clamp(0.0, 1.0))
-                    .girth(4)
-                    .style(move |_| iced::widget::progress_bar::Style {
-                        background: fx::alpha(fg, 0.15).into(),
-                        bar: accent.into(),
-                        border: Border::default().rounded(2),
-                    }),
-            );
+            title,
+        )]
+        .spacing(8)
+        .push((!low).then(|| {
+            entrance::title(
+                text(artist.clone())
+                    .font(self.panorama_font())
+                    .size((size.height * 0.08).clamp(11.0, 20.0) * d.text_scale)
+                    .color(fx::alpha(fg, 0.65))
+                    .wrapping(text::Wrapping::None),
+                artist,
+            )
+        }));
+        // La pochette prend la hauteur que les commandes laissent.
+        let art = (size.height - 24.0 - side * 1.35 - grip - 24.0).min(size.width * 0.42);
+        let head: Element<'_, Msg> = if m.is_some() && !low && art >= target {
+            let cover: Element<'_, Msg> = match &self.panorama.cover {
+                Some((_, h)) => image(h.clone())
+                    .width(art)
+                    .height(art)
+                    .content_fit(iced::ContentFit::Cover)
+                    .border_radius(d.radius.min(18.0))
+                    .into(),
+                None => fx::album(art, bg, accent),
+            };
+            row![cover, container(titles).width(Length::Fill).clip(true)]
+                .spacing(16)
+                .align_y(Alignment::Center)
+                .into()
+        } else {
+            titles.into()
+        };
+        let mut below = column![].spacing(4).align_x(Alignment::Center);
+        if !low && let Some((bar, _, _)) = self.panorama_progress(grip) {
+            below = below.push(bar);
         }
-        container(col.push(controls))
-            .padding(12)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .clip(true)
-            .into()
+        below = below.push(self.panorama_transport(side, fg));
+        container(column![
+            head,
+            Space::new().height(Length::Fill),
+            below.width(Length::Fill)
+        ])
+        .padding(12)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .clip(true)
+        .into()
     }
 }
 
@@ -1779,15 +1803,13 @@ impl App {
         .align_y(Alignment::Center);
         let mut col = column![top].spacing(10);
         if state == "running" {
-            let f = u.and_then(|u| u.progress).unwrap_or(0) as f32 / 100.0;
+            // Avancée pas encore connue : la barre va et vient au lieu de
+            // rester à zéro.
             col = col.push(
-                iced::widget::progress_bar(0.0..=1.0, f)
-                    .girth(6)
-                    .style(move |_| iced::widget::progress_bar::Style {
-                        background: fx::alpha(fg, 0.15).into(),
-                        bar: accent.into(),
-                        border: Border::default().rounded(3),
-                    }),
+                wonderful_iced::progress(u.and_then(|u| u.progress).map(|p| p as f32 / 100.0))
+                    .thickness(6.0)
+                    .color(accent)
+                    .track(fx::alpha(fg, 0.15)),
             );
         }
         // Paquets par source : nom, puis versions (pacman : « a -> b »).
@@ -1836,6 +1858,12 @@ impl App {
 
 /// Icônes colorées des profils (vidéo, musique, système, raccourcis),
 /// dessinées ici : un carré arrondi en dégradé et un glyphe blanc.
+/// Hauteur du sélecteur de profils d'un bloc haut de `h` : une cible, moins
+/// sur un bandeau très bas.
+fn tabs_height(h: f32, target: f32) -> f32 {
+    target.min(h * 0.2).max(34.0)
+}
+
 /// Marges horizontales d'un bouton d'iced sans `padding` choisi (10 de
 /// chaque côté) : la place du libellé d'une tuile en est ôtée.
 const KEY_PAD_X: f32 = 20.0;

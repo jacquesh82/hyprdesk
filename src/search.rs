@@ -101,7 +101,7 @@ pub enum Field {
     Generic,
     /// Un mot de `Keywords` localisé.
     Keyword,
-    /// Le programme de `Exec` (`hyprdesk-scout`).
+    /// Le programme de `Exec` (`kinesis-scout`).
     Program,
     /// L'identifiant du `.desktop` (`io.github.jacquesh82.HyprFiles`).
     Id,
@@ -144,7 +144,7 @@ fn words_of(text: &str) -> Vec<String> {
 }
 
 /// Score de `query` dans un champ autre que le nom : chaque mot tapé doit
-/// commencer un mot du champ (« scout » trouve `hyprdesk-scout`, « fich »
+/// commencer un mot du champ (« scout » trouve `kinesis-scout`, « fich »
 /// « Gestionnaire de fichiers »), sans quoi des lettres éparses dans une
 /// longue liste de mots-clés trouveraient n'importe quoi.
 pub fn word_score(query: &str, text: &str) -> Option<i32> {
@@ -335,10 +335,10 @@ mod tests {
         let apps = [
             // 0 : trouvée par un mot-clé et son programme.
             app(
-                "HyprFiles",
+                "KFiles",
                 Some("Gestionnaire de fichiers"),
                 &kw_files,
-                Some("hyprdesk-scout"),
+                Some("kinesis-scout"),
                 "io.github.jacquesh82.HyprFiles",
             ),
             // 1 : « Scout » dans son nom.
@@ -383,10 +383,10 @@ mod tests {
             Some(Field::Generic)
         );
         // Le nom l'emporte sur ses autres champs quand il trouve aussi.
-        assert_eq!(best_field("hypr", &apps[0]).map(|b| b.0), Some(Field::Name));
+        assert_eq!(best_field("kfi", &apps[0]).map(|b| b.0), Some(Field::Name));
         // Un autre champ ne trouve qu'en début de mot : pas de lettres éparses.
-        assert!(word_score("cot", "hyprdesk-scout").is_none());
-        assert!(word_score("sco", "hyprdesk-scout").is_some());
+        assert!(word_score("cot", "kinesis-scout").is_none());
+        assert!(word_score("sco", "kinesis-scout").is_some());
         assert!(best_field("wb", &apps[5]).is_none());
         // Sans requête : l'ordre alphabétique des noms, comme avant.
         let all: Vec<usize> = rank_apps("", &apps, &[], 3).iter().map(|x| x.0).collect();

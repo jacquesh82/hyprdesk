@@ -32,6 +32,9 @@ pub enum Command {
     Defaults(String),
     /// Mire plein écran des couleurs sur tous les écrans (ouvre ou ferme).
     ColorTest,
+    /// Accord de deux écrans d'après une photo (`screen-match`) : vide, ouvre
+    /// ou ferme ; `<référence> <autre>`, cette paire ; `off`, ferme.
+    ScreenMatch(String),
     /// Repères des écrans (Réglages → Écrans → Identifier) : `true` les
     /// montre ou les retire, `false` les retire (`identify off`).
     Identify(bool),
@@ -162,6 +165,8 @@ impl Command {
             "a11y dump" | "a11y-dump" => Command::A11yDump,
             "forget-window-places" => Command::ForgetWindowPlaces,
             "color-test" => Command::ColorTest,
+            "screen-match" => Command::ScreenMatch(String::new()),
+            m if m.starts_with("screen-match ") => Command::ScreenMatch(m[13..].trim().to_string()),
             "identify" => Command::Identify(true),
             "identify off" => Command::Identify(false),
             "settings-state" => Command::SettingsState,
@@ -248,6 +253,7 @@ impl Command {
             Command::Mymfa(a) => format!("mymfa {a}"),
             Command::Defaults(a) => format!("defaults {a}"),
             Command::Panorama(a) => format!("panorama {a}"),
+            Command::ScreenMatch(a) => format!("screen-match {a}").trim_end().to_string(),
             Command::DropQuery(q) => format!("drop-query {q}"),
             Command::DragGhost(q) => format!("drag-ghost {q}"),
             Command::FilesSelection(q) => format!("files-selection {q}"),
@@ -277,6 +283,7 @@ impl Command {
             Command::ForgetWindowPlaces => "forget-window-places",
             Command::Defaults(_) => "defaults",
             Command::ColorTest => "color-test",
+            Command::ScreenMatch(_) => "screen-match",
             Command::Identify(true) => "identify",
             Command::Identify(false) => "identify off",
             Command::SettingsState => "settings-state",
@@ -637,6 +644,8 @@ mod tests {
             Command::Tour,
             Command::Identify(true),
             Command::Identify(false),
+            Command::ScreenMatch(String::new()),
+            Command::ScreenMatch("DP-1 DP-2".into()),
             Command::SettingsState,
             Command::Wizard,
             Command::Expose(false),

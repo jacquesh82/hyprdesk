@@ -94,7 +94,7 @@ image (`image`).
 | exécution | `hd.spawn(cmd)` (sans attendre, par Hyprland), `hd.exec(cmd)` (rend la sortie standard), `hd.has(prog, …)` (le premier programme présent, sinon `nil`), `hd.write_private(path, data)` (fichier 0600 exclusif, sans suivre de lien) |
 | état système, sans processus (D-Bus, sysfs) | `hd.network()`, `hd.bluetooth()`, `hd.power_profile()`, `hd.batteries()`, `hd.gpus()`, `hd.index_status()`, `hd.notifications()` ; `nil` si le service ne répond pas |
 | langue | `hd.t(texte)` (catalogue de hyprdesk, le français sert de clé), `hd.lang()` |
-| environnement | `hd.version`, `hd.exe` (chemin du hyprdesk en cours), `hd.runtime_dir` (dossier privé 0700, jamais `/tmp`) |
+| environnement | `hd.version`, `hd.exe` (chemin du hyprdesk en cours), `hd.runtime_dir` (dossier privé 0700, jamais `/tmp`), `hd.compositor` (`"hyprland"` ou `"kinesis"`) |
 
 Pour la configuration (`hyprdesk.lua`), il y a en plus `hd.config`,
 `hd.wallpaper`, `hd.desktop`, `hd.assign`, `hd.icon`, `hd.widget`,
@@ -129,7 +129,8 @@ des paquets de réglages : [PLUGINS.md](PLUGINS.md).
 `hyprdesk config` a le même effet que l'écran Réglages : c'est lui qui écrit
 `settings.lua` et prévient le démon. **N'éditez jamais `settings.lua`,
 `inputs.lua`, `monitors.lua` ni `autostart.lua` à la main** : hyprdesk les
-tient.
+tient. Chez `kinesis_desktop`, les réglages sont dans `kinesis.db` : la commande
+est la même.
 
 ```sh
 hyprdesk config list [paquet]          # clés et valeurs

@@ -192,8 +192,8 @@ impl App {
 
     pub fn titre(&self) -> String {
         match &self.vue {
-            Some(v) => format!("HyprDisk · {}", tilde(&v.chemin, &self.maison)),
-            None => "HyprDisk".into(),
+            Some(v) => format!("KDisk · {}", tilde(&v.chemin, &self.maison)),
+            None => "KDisk".into(),
         }
     }
 

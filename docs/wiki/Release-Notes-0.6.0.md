@@ -1,12 +1,13 @@
-**hyprdesk 0.6.0, released on 2026-12-28.**
+**hyprdesk 0.6.0, released on 2026-12-31.**
 [Download](https://github.com/jacquesh82/hyprdesk/releases/tag/v0.6.0) ·
-[Full changelog](https://github.com/jacquesh82/hyprdesk/blob/v0.6.0/CHANGELOG.md#060---2026-12-28) ·
+[Full changelog](https://github.com/jacquesh82/hyprdesk/blob/v0.6.0/CHANGELOG.md#060---2026-12-31) ·
 [Installation](Installation)
 
-Settings open in a window of their own, HyprDisk joins the applications, and
-HyprFiles manages partitions and remembers the view of every folder. Settings
-→ Backup becomes a dashboard that restores from any repository. Two security
-fixes concern imported themes and automatic updates: updating is recommended.
+hyprdesk now comes in two desktops: on Hyprland, as before, and on Kinesis, our
+own compositor. Settings open in a window of their own, KDisk joins the
+applications, the Panorama answers the finger, and KFiles manages partitions
+and pauses its copies. Three security fixes concern imported themes, automatic
+updates and D-Bus: updating is recommended.
 
 ## Security
 
@@ -24,23 +25,50 @@ fixes concern imported themes and automatic updates: updating is recommended.
   anything. It now moves to the commit of the release only, once `cosign` has
   confirmed that the release is signed for that commit. Without `cosign`, it
   tells you about the new version instead of installing it.
+- **A program can no longer cut the desktop off from D-Bus with one message**,
+  or make it use up to 3 GiB of memory (RUSTSEC-2026-0740, RUSTSEC-2026-0741).
 
-## Settings in their own window
+## The desktop on Kinesis
 
-- **`hyprdesk-settings`** is an ordinary window: it moves, resizes and sits in
-  the taskbar, with its own entry in the application menu. The bar, the
-  launcher, the shortcut and `hyprdesk settings [page]` open it on the right
-  page. It also opens when the desktop is stopped. The drawer is still there:
-  Settings → Desktop → "Settings in their own window".
+- **`kinesis_desktop`** is the same desktop on
+  [Kinesis](https://github.com/lelabnet-creator/mindlog.kinesis), a compositor
+  written in Rust. This is the first release with its package, which brings the
+  compositor and needs nothing from Hyprland. Both desktops install side by
+  side, and nothing changes on Hyprland.
+- **The installer asks which one you want.** Kinesis is the default on a first
+  install; Hyprland 0.57 or newer remains a choice. A desktop already installed
+  keeps its compositor.
+- **Settings also hold the compositor**: windows, effects, rules, keyboard,
+  screens, shortcuts and startup programs apply at once, without any Lua file.
+  A screen layout that nobody confirms is undone.
+- Not there yet: the night light.
+
+## One set of names
+
+HyprFiles, HyprTerm, HyprPerf, HyprStore, HyprNote, HyprCalc and HyprDisk are
+now **KFiles, KTerm, KPerf, KStore, KNotes, KCalc and KDisk**. The commands
+(`hyprfiles`, `hyprterm`…), the packages and your settings do not change, and
+the launcher still finds the old names.
+
+## Settings
+
+- **A window of their own**: `hyprdesk-settings` moves, resizes and sits in the
+  taskbar, with its own entry in the application menu. It also opens when the
+  desktop is stopped. The drawer is still there: Settings → Desktop →
+  "Settings in their own window".
 - **Everyday settings first**: what is measured in pixels, written as a
-  pattern or tied to rare hardware moves to the advanced settings, in one fold
-  at the bottom of each page. An advanced setting you changed stays visible,
-  and search finds them all, Hyprland's own options included.
+  pattern or tied to rare hardware moves to the advanced settings. An advanced
+  setting you changed stays visible, and search finds them all.
+- **Window behavior, step by step**: four short questions choose the Hyprland,
+  Windows 11 or macOS way, and one page shows the basic actions with the keys
+  that really work on your computer.
 - **Backup**: a dashboard says whether your data is safe, what is left to do
   and where every copy is. Restore from any repository, also from another
   profile or another restic tool, up to the whole backup.
+- **Automatic align & color**: one photo of two screens, taken with your phone,
+  lines them up and matches their colors.
 
-## HyprDisk
+## KDisk
 
 A disk usage analyzer, as an application of its own (`hyprdisk`). Pick your
 home folder, the system or a volume, and see what takes up space: rings or
@@ -48,9 +76,13 @@ map, by file type, by folder, and the largest files. The whole tree is read
 once and kept in memory, so entering a folder is immediate. Files go to the
 trash in two clicks. In the terminal: `hyprdisk --print` and `--json`.
 
-## HyprFiles
+## KFiles
 
-- **Partitions and formatting**, shared with HyprDisk: the disk is drawn to
+- **Pause, resume and stop** copies, moves and archives. KFiles shows the
+  speed, the time left and when it will be done.
+- **Moving a folder to another disk** works: it is copied, compared with the
+  original, then removed from the first disk.
+- **Partitions and formatting**, shared with KDisk: the disk is drawn to
   scale; create, resize, rename, format or delete a partition, or erase a
   whole disk. What erases data asks you to type the name of the volume, and
   the disk of the running system cannot be changed.
@@ -59,23 +91,33 @@ trash in two clicks. In the terminal: `hyprdisk --print` and `--json`.
   level by level, up to 5 million items; an incomplete search says so.
 - **Tabs that look like tabs**, a **Location** column for search results,
   recent files and the trash, and a menu on the volumes of the side bar.
-- ***Show in folder*** from a browser or a chat application opens HyprFiles
+- ***Show in folder*** from a browser or a chat application opens KFiles
   when it is your file manager, even if Nautilus or Dolphin is installed.
 
-## HyprNote, HyprTerm, LYRA, Panorama
+## Panorama
 
-- **HyprNote**: select and copy in the Markdown preview, copy a block, a
+- **It fits the finger**: controls are 9 mm high on a strip screen, the track's
+  progress can be dragged, and a tap on the bell opens the notifications.
+- **It moves**: cards come in one after the other, figures roll, gauges follow
+  with a spring. Reduced motion turns this off.
+- **It stays below the windows**, and windows no longer open on its screen:
+  they go to the main one.
+- **A Quick Look module** previews the files selected in KFiles.
+- The layout picker that opened with a swipe is gone: the layout is set in
+  Settings → Panorama.
+
+## KNotes, KTerm, LYRA, the bar
+
+- **KNotes**: select and copy in the Markdown preview, copy a block, a
   section or the whole document, and an outline of the headings.
-- **HyprTerm**: tint a terminal in one of eight colors to recognize a server
+- **KTerm**: tint a terminal in one of eight colors to recognize a server
   at a glance. `Ctrl` + click on a path works inside programs that take the
   mouse, such as Claude Code, vim or htop. A graphics card that stops
   answering after a suspend no longer freezes every window.
 - **LYRA**: the text of the conversation can be selected and copied, from one
   message to the next.
-- **Panorama**: windows no longer open on its screen; they go to the main
-  one. A Quick Look module previews the files selected in HyprFiles. The
-  layout picker that opened with a swipe is gone: the layout is set in
-  Settings → Panorama.
+- **The bar** shows the desktop mode and the window layout of its screen, and
+  changes them from a menu.
 
 ## Fixed
 
@@ -83,26 +125,21 @@ trash in two clicks. In the terminal: `hyprdisk --print` and `--json`.
   `Ctrl + Tab` goes from the page to the buttons, Enter means *Next*.
 - **Animations redraw only what moves**, instead of every surface of every
   screen: opening Exposé draws 47 surface frames instead of 117.
-- **The keyboard focus ring** no longer lags behind, in Settings and the bar.
-- **HyprFiles lists NVMe volumes** that UDisks2 does not tie to a drive.
-- **Installer**: an older package no longer takes over a build from source.
-
-## On Kinesis
-
-The same desktop also runs on
-[Kinesis](https://github.com/lelabnet-creator/mindlog.kinesis), under the name
-`kinesis_desktop`, with its own package and nothing from Hyprland. It is in
-development: this release does not carry that package. Nothing changes on
-Hyprland.
+- **Sending a window to the next screen** works when workspaces are on `ALT`:
+  the shortcut is now `SUPER + ALT + ;`.
+- **KFiles lists NVMe volumes** that UDisks2 does not tie to a drive.
+- **Installer**: missing dependencies are listed before anything changes, and
+  an older package no longer takes over a build from source.
 
 ## Upgrading from 0.5.2
 
-Run `./scripts/update.sh`. HyprDisk is new, so the update does not add it by
-itself: `./scripts/install.sh --hyprdisk`, or its package. To keep automatic
-updates, install `cosign`. Your settings stay as they are. Close the
-applications left open, such as HyprFiles and HyprTerm, or log out once, so
-that everything runs the new version.
+Run `./scripts/update.sh`. You stay on Hyprland; to try Kinesis next to it, run
+`./scripts/install.sh --compositor kinesis`. KDisk is new, so the update does
+not add it by itself: `./scripts/install.sh --hyprdisk`, or its package. To
+keep automatic updates, install `cosign`. Your settings stay as they are. Close
+the applications left open, such as KFiles and KTerm, or log out once, so that
+everything runs the new version.
 
 From 0.5.1 or older, by hand: install the packages of the applications you
-use along with `hyprdesk`, or updating it removes HyprFiles, HyprTerm,
-HyprPerf and HyprStore. `./scripts/update.sh` does it for you.
+use along with `hyprdesk`, or updating it removes KFiles, KTerm, KPerf and
+KStore. `./scripts/update.sh` does it for you.

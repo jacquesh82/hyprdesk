@@ -2,9 +2,9 @@
 //!
 //! Deux modes, choisis à l'installation et retenus par la clé `install_mode` :
 //!
-//! - [`Mode::Full`] (bureau complet) : écran de connexion hyprdesk (greetd),
+//! - [`Mode::Full`] (installation complète) : écran de connexion hyprdesk (greetd),
 //!   session « hyprdesk » dans `wayland-sessions` ;
-//! - [`Mode::Hyprland`] (dans Hyprland) : la session Hyprland de
+//! - [`Mode::Hyprland`] (dans la session courante) : la session Hyprland de
 //!   l'utilisateur et son gestionnaire de connexion restent.
 //!
 //! Dans les deux, hyprdesk démarre par hyprland.lua et tient le dialogue de
@@ -51,23 +51,15 @@ impl Mode {
 
     pub fn label(self) -> String {
         match self {
-            Mode::Full => crate::tr!("bureau complet").to_string(),
-            Mode::Hyprland => crate::tr!("dans Hyprland").to_string(),
-        }
-    }
-
-    /// Le mode, nommé d'après le compositeur en place.
-    fn label_on(self, c: Compositeur) -> String {
-        match (self, c) {
-            (Mode::Hyprland, Compositeur::Kinesis) => crate::tr!("dans Kinesis").to_string(),
-            _ => self.label(),
+            Mode::Full => crate::tr!("installation complète").to_string(),
+            Mode::Hyprland => crate::tr!("dans la session courante").to_string(),
         }
     }
 
     fn detail_on(self, c: Compositeur) -> String {
         match (self, c) {
             (Mode::Hyprland, Compositeur::Kinesis) => crate::tr!(
-                "votre gestionnaire de connexion reste ; la session « kinesis_desktop » ouvre le bureau"
+                "votre gestionnaire de connexion et votre session restent ; la session « kinesis_desktop » ouvre le bureau"
             )
             .to_string(),
             _ => self.detail(),
@@ -78,11 +70,11 @@ impl Mode {
     pub fn detail(self) -> String {
         match self {
             Mode::Full => crate::tr!(
-                "écran de connexion hyprdesk (greetd), session « hyprdesk », hyprdesk par défaut pour les services du bureau"
+                "écran de connexion Kinesis (greetd), session « hyprdesk », Kinesis par défaut pour les services du bureau"
             )
             .to_string(),
             Mode::Hyprland => crate::tr!(
-                "votre session Hyprland et votre gestionnaire de connexion restent ; hyprdesk démarre depuis hyprland.lua"
+                "votre session Hyprland et votre gestionnaire de connexion restent ; Kinesis démarre depuis hyprland.lua"
             )
             .to_string(),
         }
@@ -183,10 +175,31 @@ pub struct Step {
     pub label: String,
 }
 
+/// Résultat d'un contrôle du poste.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckState {
+    Ok,
+    /// Manque, et l'installation le pose.
+    Todo,
+    /// L'installation s'arrêterait dessus, avant toute modification.
+    Bad,
+}
+
+/// Contrôle du poste, relevé avant toute question.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Check {
+    pub id: String,
+    pub state: CheckState,
+    pub label: String,
+    pub detail: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Plan {
     pub choices: Vec<Choice>,
     pub steps: Vec<Step>,
+    /// Vide quand install.sh est d'avant ces lignes.
+    pub checks: Vec<Check>,
 }
 
 impl Plan {
@@ -307,6 +320,22 @@ pub fn parse(text: &str) -> Result<Plan, String> {
                     .ok_or_else(bad)?
                     .options
                     .push(o);
+            }
+            "check" => {
+                if f.len() < 5 {
+                    return Err(bad());
+                }
+                plan.checks.push(Check {
+                    id: f[1].to_string(),
+                    state: match f[2] {
+                        "ok" => CheckState::Ok,
+                        "todo" => CheckState::Todo,
+                        "bad" => CheckState::Bad,
+                        _ => return Err(bad()),
+                    },
+                    label: f[3].to_string(),
+                    detail: f[4].to_string(),
+                });
             }
             "step" => {
                 if f.len() < 4 {
@@ -529,7 +558,7 @@ pub fn summary(i: &Installed) -> String {
         }
     };
     match i.mode {
-        Some(m) => format!("{} · {screen}", m.label_on(i.compositeur)),
+        Some(m) => format!("{} · {screen}", m.label()),
         None => crate::tr!("mode non retenu · {s}", s = screen),
     }
 }
@@ -543,7 +572,7 @@ pub fn report(i: &Installed) -> String {
             true,
             crate::tr!(
                 "mode : {m} ({d})",
-                m = m.label_on(i.compositeur),
+                m = m.label(),
                 d = m.detail_on(i.compositeur)
             ),
         )),
@@ -1136,6 +1165,24 @@ choice\tmode\tenum\tinconnu\tfull\t--mode\tMode\t\n";
     }
 
     #[test]
+    fn lit_les_controles_du_poste() {
+        // Un install.sh d'avant n'en donne pas.
+        assert!(parse(&sample()).unwrap().checks.is_empty());
+        let p = parse(
+            "plan\t1\ncheck\tarch\tok\tArchitecture\tx86_64\ncheck\tprereq\ttodo\twayland\t\ncheck\tdisk\tbad\tEspace libre\t1 Gio",
+        )
+        .unwrap();
+        assert_eq!(
+            p.checks.iter().map(|c| c.state).collect::<Vec<_>>(),
+            [CheckState::Ok, CheckState::Todo, CheckState::Bad]
+        );
+        assert_eq!(p.checks[0].detail, "x86_64");
+        assert_eq!(p.checks[1].label, "wayland");
+        assert!(parse("plan\t1\ncheck\tarch\tpeut-être\tArchitecture\t").is_err());
+        assert!(parse("plan\t1\ncheck\tarch\tok").is_err());
+    }
+
+    #[test]
     fn refuse_un_plan_mal_forme() {
         assert!(parse(PLAN).is_err(), "état inconnu");
         assert!(
@@ -1438,7 +1485,7 @@ choice\tmode\tenum\tinconnu\tfull\t--mode\tMode\t\n";
             greeter_ours: false,
             ..k
         };
-        assert!(report(&k).contains("mode : dans Kinesis"));
+        assert!(report(&k).contains("mode : dans la session courante"));
         // Mode non retenu : dit comment le fixer.
         let n = Installed::default();
         assert!(report(&n).contains("✗ mode non retenu"));

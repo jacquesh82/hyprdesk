@@ -8,10 +8,59 @@ and this project adheres to
 
 ## [Unreleased]
 
-## [0.6.0] - 2026-12-28
+## [0.6.0] - 2026-12-31
 
 ### Added
 
+- **Pause, resume and stop in KFiles** — copies, moves and archives have these
+  buttons next to the path and in Operations, also when they run as
+  administrator. KFiles shows the speed, the time left and when it will be done.
+- **The basic actions of a window style, on one page** — Settings → Windows →
+  Style now shows, under the chosen style, how to handle a window, a workspace,
+  the workspace zoom (Kinesis) and a screen, with the keys that really work on
+  this computer. Setting the focus, title bars, edges and style keys by hand moves
+  to the advanced settings.
+- **Window behavior, step by step** — Settings → Windows → Style → *Choose step
+  by step…* asks four short questions: Hyprland, Windows 11 or macOS, how windows
+  respond, mouse and keyboard, then a summary of what will change. Nothing is
+  written before *Apply*, and *Restore previous state* puts it all back.
+- **Panorama fits the finger** — on a strip screen, controls are now 9 mm high:
+  profile selector, player buttons, video services, radio stations and genres,
+  free-zone header, notifications, lights. The profile pill and the page dots
+  slide from one choice to the next. The track's progress can be dragged, and
+  the cover stands beside the title where it did not fit above. The bell on the
+  right edge opens the notifications with a tap too.
+- **Panorama moves** — cards come in one after the other when the page changes,
+  the notifications drawer and the now-playing pill slide in, values and the
+  digital clock roll from one figure to the next, gauges follow with a spring.
+  Lists show placeholders while they load, and layouts, sorting and music tabs
+  are segmented selectors. Reduced motion turns the movement off.
+- **The setup window opens on a Prerequisites step** — it shows the state of the
+  computer, what is missing and the optional dependencies, with a button to check
+  again. The steps are now numbered in a column on the left: a step already seen
+  opens again with a click. The terminal shows during the install only (MLG-833).
+- **The applications take Kinesis names** — HyprFiles, HyprTerm, HyprPerf,
+  HyprStore, HyprNote, HyprCalc and HyprDisk are now shown as KFiles, KTerm,
+  KPerf, KStore, KNotes, KCalc and KDisk: windows, menus, Settings, installer and
+  documentation. Searching the old name in the launcher still finds them. The
+  commands (`hyprfiles`, `hyprterm`…), packages, settings folders and application
+  identifiers do not change. The public repositories follow: `kfiles`, `kterm`,
+  `kperf`, `knotes`, `kcalc`, with the old addresses redirected (MLG-830).
+- **The installer lists missing dependencies as soon as it starts** — in the
+  terminal, before either assistant opens. The window may come from an older
+  Kinesis already installed, whose pages did not show them first (MLG-831).
+- **The installer brings Kinesis** — the setup assistant now asks for the
+  compositor first, in its window and in the terminal (`--compositor
+  kinesis|hyprland`). Kinesis is the default: the `kinesis_desktop` package holds
+  the compositor and the desktop, and needs no Hyprland. Hyprland remains a
+  choice, on version 0.57 or newer installed beforehand; without it, the
+  installer stops before any change and says what to do. A desktop already
+  installed keeps its compositor. `install_nightly_build.sh` builds Kinesis too,
+  at a commit pinned in `scripts/versions.sh`, and installs the same files as the
+  package. `update.sh` and `uninstall.sh` follow the desktop in use, or the one
+  named by `--compositor`; removing one leaves the other, its applications and
+  its theme in place. Releases publish the `kinesis_desktop` packages from 0.6.0
+  on (MLG-823).
 - **Settings in their own window: `hyprdesk-settings`** — Settings are now a
   program with an ordinary window that moves, resizes and sits in the taskbar
   like any other, with its own entry and icon in the application menu. The bar,
@@ -23,14 +72,56 @@ and this project adheres to
   “Settings in their own window”, or `hyprdesk config set settings_window off`.
   `hyprdesk-settings` is the `hyprdesk` program under a second name, so it takes
   no extra space (MLG-797, MLG-798, MLG-799).
+- **Settings on Kinesis: `kinesis-settings`** — the same window, under its own
+  name, menu entry and icon, in the `kinesis_desktop` package. It shows only what
+  Kinesis has: no Hyprland configuration page, no Hyprland plugins, no Hyprbars.
+  Navigation, search, the guided tour, LYRA and `kinesis_desktop config list`
+  follow the same rule. Screen colors work there; the night light widget is not
+  offered, because it drives hyprsunset, which only works on Hyprland. Widgets
+  can read `hd.compositor` (MLG-800).
+- **Desktop mode and window layout in the bar** — one button shows what is in
+  place on this screen: the icon of the desktop mode, then the icon and name of
+  the layout. A click opens a menu where every choice has its name: the three
+  desktop modes, and each layout the compositor knows (dwindle, master, scrolling
+  and monocle, plus the boundless canvas, `free`, on Kinesis). On Hyprland the
+  layout is the same setting as Settings → Layouts, and it leaves the bar when
+  that plugin is off; a workspace with its own layout keeps it. When the bar runs
+  out of room, the layout name goes first (MLG-818).
+- **Settings stay in front and move by their header** — the window opens
+  floating, centered, above the others and on every workspace, and is dragged by
+  its header. The dialogs it opens come in front of it (MLG-820).
+- **On Kinesis, desktop settings live in `kinesis.db`** — bar, dock, theme,
+  icons, widgets, launcher and every other desktop setting are read and written
+  in Kinesis's own database, through its socket, instead of
+  `~/.config/kinesis/hyprdesk/settings.lua`. Only what changed is written,
+  Kinesis keeps the history, and what it refuses is shown with its reason. A
+  change made elsewhere is applied at once. A hand-written `hyprdesk.lua` and
+  its modules move there too: `kinesis_desktop config lua` shows it,
+  `config lua export <folder>` and `config lua import <file|folder>` take it out
+  and back. Existing files are taken over at the first start and kept under the
+  name `….avant-kinesis-db`; widgets, themes, calibrations and reset copies now
+  go to `~/.local/share/kinesis_desktop`. Nothing changes on Hyprland (MLG-802).
+- **On Kinesis, Settings also hold the compositor, without any Lua file** —
+  windows, borders, effects, animations, rules, environment, keyboard and mouse,
+  screens, shortcuts and startup programs are declared to Kinesis through its
+  socket. They apply at once and survive a new login; nothing is written in
+  `~/.config/kinesis` any more, and the files an earlier version left there are
+  kept under the name `….avant-kinesis-db`. What Settings no longer hold is
+  forgotten; what you declared yourself with `kinesis config` is never touched.
+  A refusal is shown on the page with Kinesis's reason, and the rest is still
+  saved. A screen layout that nobody confirms is undone by Kinesis itself, even
+  if the desktop is gone. Kinesis's own shortcuts can be turned off and back on;
+  they cannot change keys yet. An option Kinesis does not have says so instead
+  of showing a control without effect. When Kinesis stops answering, a command
+  gives up after about ten seconds instead of a minute (MLG-801).
 - **kinesis_desktop: the desktop on Kinesis, in its own package** — hyprdesk is
   the desktop on Hyprland; on the Kinesis compositor it is `kinesis_desktop`,
   with its own package, session, command and dependencies. The package brings
   [Kinesis](https://github.com/lelabnet-creator/mindlog.kinesis) and needs
   nothing from Hyprland; the two install side by side. Texts,
   `doctor` and the login screen use the name of the desktop that is running.
-  The package is built with `scripts/package.sh --kinesis <folder>` and is not
-  published yet (MLG-793).
+  The package is built with `scripts/package.sh --kinesis <folder>` and joins the
+  releases with this version (MLG-793).
 - **Login screen on Kinesis** — on a machine without Hyprland, the hyprdesk login
   screen runs on Kinesis, and cage is no longer needed there. Sessions whose
   program is not installed (`TryExec`) are no longer offered: on such a machine,
@@ -122,9 +213,42 @@ and this project adheres to
   after a restart too, and follow a folder renamed or moved in HyprFiles.
   Folders you never set use the default view. *Sort and filter* resets the view
   of the folder; Settings forgets them all or turns this off (MLG-783).
+- **Automatic align & color** — a window across two screens can break into a
+  step, or change tint, when the layout and the panels disagree. The new button
+  in Settings → Screens, next to “Automatic layout”, opens an assistant: choose
+  the two screens, point your phone at the code, and take one photo of the test
+  chart shown on both. hyprdesk measures the offset along the shared edge and the
+  colour difference, shows them, and applies them if you agree; position and
+  colours can then be touched up by eye, or put back. The page the phone opens is
+  served by your computer on the local network only, while the assistant is open
+  and behind a code drawn each time; the photo stays in memory. No phone: choose a photo, or adjust by eye. Also
+  `hyprdesk screen-match`. Colours need gamma tables: with `AQ_NO_ATOMIC=1`,
+  Hyprland has none, so only the position changes and the assistant says why
+  (MLG-827).
 
 ### Changed
 
+- **Installer: the Kinesis name, a clearer mode, missing dependencies up front**
+  — the assistants, the steps, the final report, `update.sh` and `uninstall.sh`
+  now say Kinesis; commands, packages and sessions keep their names. The install
+  mode is either **full install** (Kinesis login screen through greetd, with its
+  session entries), the default with Kinesis on a first install, or **in the
+  current session**, the default on Hyprland (`--mode full|session`; `hyprland`
+  still works). A desktop already installed keeps its mode, and without systemd
+  or OpenRC the current session is used. Missing prerequisites and optional
+  programs are named in the preflight checks and on the first page of the
+  assistant, before anything changes; the terminal assistant asks about the
+  optional ones there (MLG-829).
+- **Screens plan** — disabled screens are drawn too, dimmed, to the right of the
+  active ones; a click opens their settings. Each screen's label shrinks to fit
+  its tile, and drops its last lines on a very flat one (MLG-826).
+- **One name: the applications are now `kinesis-…`** — the programs of the seven
+  stand-alone applications change prefix: `kinesis-scout` (HyprFiles),
+  `kinesis-term` (HyprTerm), `kinesis-perfmon` (HyprPerf), `kinesis-store`
+  (HyprStore), `kinesis-note` (HyprNote), `kinesis-calc` (HyprCalc) and
+  `kinesis-disk` (HyprDisk). The `hyprfiles`, `hyprterm`… commands, the packages
+  and your settings do not change, and the `hyprdesk-…` names keep working as
+  links (MLG-822).
 - **One place for what tells the two desktops apart** — hyprdesk (Hyprland) and
   kinesis_desktop (Kinesis) share their code; the session, its sockets, its
   `hyprctl` and what each compositor can do now come from a single crate, used
@@ -154,6 +278,69 @@ and this project adheres to
 
 ### Fixed
 
+- **KFiles moves a folder to another disk** — it only knew how to move files
+  there, and a folder stopped with an error. The folder is now copied, compared
+  with the original, then removed from the first disk. If something in it cannot
+  be read or removed, KFiles says so before copying and offers to go on as
+  administrator.
+- **KFiles no longer looks stuck at the end of a move to another disk** — the
+  bar was full while the copy was still being compared with the original, which
+  can take as long as the copy. That step is now shown and counted. Disk images
+  with empty space count for what they really hold.
+- **Sending a window to the next screen works when workspaces are on ALT** — the
+  shortcut was `ALT + ALT + ;`, the same keys as going to the next screen, so it was
+  never set. It is now `SUPER + ALT + ;`.
+- **Running the tests on Kinesis no longer erases your screens** — `cargo test`
+  started from a Kinesis session wrote to the real `kinesis.db`: screens
+  forgotten, keyboard back to `us`, touchscreen no longer tied to its screen.
+- **Panorama answers the finger** — buttons only gave way under the mouse, and
+  the last one touched stayed lit. Dragging a slider sideways no longer turns
+  the page, and holding it no longer opens the module's settings. With a split
+  screen, the profile icons no longer cover the first zone's header.
+- **Title bars in the Windows 11 and macOS styles on Kinesis** — the desktop
+  only knew the Hyprbars plugin, which Kinesis does not load, so windows had no
+  title bar and Settings hid the choice. Kinesis now draws them in the chosen
+  style: signs on the right for Windows 11, lights on the left for macOS. The
+  Kinesis installed with this desktop draws them, and also resizes windows by
+  their edges.
+- **Touch reaches the Panorama under Kinesis** — the screen chosen for the
+  touchscreen was dropped on the way to Kinesis, which would have used the first
+  monitor instead. It needs a Kinesis that reads touchscreens.
+- **Each screen has its own layout again** — picked in the bar under Kinesis, a
+  layout changed on every screen. It now changes on the screen of that bar, and
+  is kept. Settings → Layouts has a list per screen, to change it or to go back
+  to the default one.
+- **The Panorama video fills its zone on any screen** — under Kinesis, a pinned
+  window counted from the first screen, so the video stood beside its zone, or
+  out of sight. Kinesis now places it on the screen it is asked for.
+- **The Panorama is below the windows** — it was above them, so a window that
+  reached its screen vanished behind it. Nothing can be behind it now. A video
+  or a guest window that no zone shows (another page, a panel open over it)
+  waits in a hidden workspace, its sound goes on, and it comes back with its
+  zone.
+- **Panorama keeps its page dots in the Shortcuts profile** — the page selector
+  at the bottom centre was hidden there, which left no visible way to the other
+  pages. It now shows under the module strip.
+- **Installing Kinesis from source no longer closes `/usr`** — extracting the
+  archive as root set `/usr` and its folders to mode 700 for a moment. If the
+  install stopped right then, no program could start for ordinary users, `sudo`
+  included. The archive now holds files only, and a failing progress animation no
+  longer stops the command it was waiting for (MLG-832).
+- **Installer messages name the applications** — KFiles, KTerm… instead of their
+  package names, and the progress line stays on one line at any terminal width
+  (MLG-833).
+- **Setup assistant on a bare system** — reading the installation plan stopped
+  without a word when `localectl` could not answer. The assistant now opens, with
+  the default keyboard (MLG-823).
+- **No more “No such file or directory” at each start on Kinesis** — the desktop
+  looked for a compositor configuration file to take over, which
+  `kinesis_desktop` does not have (MLG-800).
+- **A page asked for while a search is open is shown** — with words left in the
+  search field, `hyprdesk settings screens` changed the title but kept the search
+  results (MLG-800).
+- The window rules of the dimmed backdrop behind dialogs were never applied:
+  `no_border` does not exist, and Hyprland refuses the whole rule for one unknown
+  field. It is now `border_size = 0`, and a refused rule is logged (MLG-820).
 - **Animations redraw only what moves** — every frame of a fade, of the dock's
   magnifier or of the Panorama's charts redrew every surface of every screen.
   Opening Exposé now draws 47 surface frames instead of 117, with the animated
@@ -215,6 +402,13 @@ and this project adheres to
   the program and nothing opened. A path that exists, or a `file://` link, now
   shows in HyprFiles there too; anything else still goes to the program.
   `file://` links show in HyprFiles instead of opening the file (MLG-738).
+
+### Security
+
+- **A program can no longer cut the desktop off from D-Bus with one message** —
+  any local program allowed to write to a desktop service could end its
+  connection, or make it use up to 3 GiB of memory. zbus 5.19.2 and zvariant
+  5.15.2 fix it (RUSTSEC-2026-0740, RUSTSEC-2026-0741, MLG-825).
 
 ## [0.5.2] - 2026-12-18
 

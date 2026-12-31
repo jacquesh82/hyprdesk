@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
 license = "GPL-3.0-or-later"
-description = "HyprDisk, the disk usage analyzer of hyprdesk: rings, map, file types and largest files, for Linux"
+description = "KDisk, the disk usage analyzer of hyprdesk: rings, map, file types and largest files, for Linux"
 publish = false
 
 # Crate autonome : ni hyprdesk, ni Lua. La bibliothèque (parcours, lieux)
@@ -16,7 +16,7 @@ path = "src/lib.rs"
 doctest = false
 
 [[bin]]
-name = "hyprdesk-disk"
+name = "kinesis-disk"
 path = "src/main.rs"
 required-features = ["ui"]
 

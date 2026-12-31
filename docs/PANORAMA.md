@@ -13,6 +13,19 @@ Les réglages sont dans **Réglages → Panorama** :
 - **Modules** : modules de la bande du profil Raccourcis, réglages de Météo,
   de Hue, de Notes et les touches du StreamDeck.
 
+## Au doigt
+
+Sur la bande, une commande fait **9 mm** (64 px sur une dalle de 7,1 px/mm),
+moins si la zone est trop petite pour l'accueillir.
+
+- **La progression se tire** : le lecteur saute à l'endroit où le doigt se lève.
+- **Un curseur ne tourne pas la page** : le geste latéral commencé dessus le
+  règle, et un appui prolongé n'ouvre pas les réglages du module.
+- **La cloche du bord droit** ouvre les notifications, d'un appui ou en tirant.
+
+Code : `src/ui/plugins/panorama/surface/touch.rs` (prise élargie, points de
+page), `src/panorama/layout.rs` (`target`).
+
 ## Modules
 
 Panorama est un plugin de hyprdesk ; ses **modules** sont ce que la bande du
@@ -22,14 +35,14 @@ ajoute ou retire un module) :
 | Module | Widget | Rôle |
 | --- | --- | --- |
 | Notes | `notes` | Lance l'éditeur réglé sur le workspace actif de l'écran choisi |
-| Terminal | `terminal` | Ouvre une fenêtre HyprTerm dans la zone d'accueil du côte à côte |
+| Terminal | `terminal` | Ouvre une fenêtre KTerm dans la zone d'accueil du côte à côte |
 | Lumières | `hue` | Pont Philips Hue local : pièces, lampes, curseurs, « Tout éteindre » |
 | LYRA vocale | `voice` | Micro de LYRA : ouvrir, couper, dernière phrase entendue |
 | Météo | `meteo` | Le temps qu'il fait, les heures à venir et les jours suivants (wttr.in, Open-Meteo en secours) |
 | Musique | `media` | Lecture en cours (MPRIS) |
 | Plateformes vidéo | `playlist` | Services du lecteur |
 | Horloge, Calendrier, Système | `clock`, `calendar`, `system` | Widgets du Panorama |
-| Coup d'œil | `quicklook` | Aperçu des fichiers choisis dans HyprFiles ou sur le bureau |
+| Coup d'œil | `quicklook` | Aperçu des fichiers choisis dans KFiles ou sur le bureau |
 | StreamDeck | `streamdeck` | Pavé de touches carrées : un appui lance la commande de la touche |
 
 Un média en cours (vidéo, radio, musique) se loge sous le sélecteur de
@@ -39,8 +52,11 @@ Plugins → Modules (bouton du pont, puis « Appairer ») ; sa clé reste dans
 `plugin_options.panorama`, clés `hue.hidden` (pièces masquées),
 `notes.command`, `notes.monitor`, `meteo.city`, `streamdeck.keys`.
 
+Les points des pages du carrousel restent en bas au centre, sous la bande
+des modules, dès qu'il y a au moins deux pages.
+
 La tuile **Terminal** ouvre le côte à côte au besoin, puis place une nouvelle
-fenêtre HyprTerm dans la zone d'accueil. **Rendre la fenêtre** la remet sur le
+fenêtre KTerm dans la zone d'accueil. **Rendre la fenêtre** la remet sur le
 bureau avec la session en cours.
 
 La tuile Météo montre le temps qu'il fait (glyphe du jour ou de la nuit,
@@ -89,7 +105,7 @@ Code : logique dans `src/panorama/modules/`, tuiles dans
 
 ### Coup d'œil
 
-L'aperçu de tous les fichiers choisis dans HyprFiles ou sur le bureau, au
+L'aperçu de tous les fichiers choisis dans KFiles ou sur le bureau, au
 choix le plus récent des deux : un seul fichier est montré en grand, plusieurs
 en mosaïque (60 vignettes au plus, le nombre total est dit). Une vignette
 touchée passe en grand, « Mosaïque » y revient, « Coup d'œil » ouvre la
@@ -97,7 +113,7 @@ fenêtre d'aperçu, qui lit les sons et les vidéos. Les rendus sont ceux du Cou
 d'œil (images, PDF, documents, textes, vidéos, sons, dossiers) ; ils ne sont
 lus que si le module est à l'écran.
 
-HyprFiles dit sa sélection au démon par la socket de commande :
+KFiles dit sa sélection au démon par la socket de commande :
 `files-selection <total> <uri>…` (`hyprdesk_files::bridge`).
 
 ### StreamDeck

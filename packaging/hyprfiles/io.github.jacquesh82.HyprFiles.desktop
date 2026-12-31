@@ -1,14 +1,14 @@
 [Desktop Entry]
 Type=Application
-Name=HyprFiles
+Name=KFiles
 GenericName=File Manager
 GenericName[fr]=Gestionnaire de fichiers
 Comment=Browse files, search folders and preview documents
 Comment[fr]=Parcourir les fichiers, rechercher et prévisualiser les documents
-Keywords=scout;hyprdesk-scout;files;folders;
-Keywords[fr]=scout;fichiers;dossiers;explorateur;
-Exec=hyprdesk-scout %F
-TryExec=hyprdesk-scout
+Keywords=scout;kinesis-scout;files;folders;HyprFiles;
+Keywords[fr]=scout;fichiers;dossiers;explorateur;HyprFiles;
+Exec=kinesis-scout %F
+TryExec=kinesis-scout
 Icon=io.github.jacquesh82.HyprFiles
 Terminal=false
 Categories=System;FileTools;FileManager;
@@ -20,14 +20,14 @@ Actions=NewWindow;Trash;Plugins;
 [Desktop Action NewWindow]
 Name=New Window
 Name[fr]=Nouvelle fenêtre
-Exec=hyprdesk-scout open --new-window
+Exec=kinesis-scout open --new-window
 
 [Desktop Action Trash]
 Name=Trash
 Name[fr]=Corbeille
-Exec=hyprdesk-scout trash
+Exec=kinesis-scout trash
 
 [Desktop Action Plugins]
 Name=Plugins
 Name[fr]=Plugins
-Exec=hyprdesk-scout plugins
+Exec=kinesis-scout plugins

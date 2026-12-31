@@ -196,7 +196,7 @@ fn intern_font(name: &str) -> Option<&'static str> {
 
 pub fn theme(d: Design) -> Theme {
     Theme::custom(
-        "HyprFiles",
+        "KFiles",
         theme::Palette {
             background: d.background,
             text: d.ink,

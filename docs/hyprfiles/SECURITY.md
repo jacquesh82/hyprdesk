@@ -1,4 +1,4 @@
-# Sécurité de HyprFiles
+# Sécurité de KFiles
 
 Le gestionnaire travaille avec les droits de la session. Les chemins et les noms Linux restent représentés par `PathBuf` et `OsStr` jusqu’au rendu. Les commandes externes reçoivent leurs arguments directement. L’ouverture explicite et la prévisualisation suivent des chemins de code distincts.
 
@@ -10,7 +10,7 @@ La corbeille s’appuie sur les conventions Freedesktop. Une erreur de mise à l
 
 ## Limites et récupération
 
-Les opérations locales utilisent `renameat2(RENAME_NOREPLACE)` pour la publication et la restauration. Le déplacement intervolume de fichiers et de liens contrôle contenu, mode, propriétaire, date et xattrs avant le retrait de la source. Si un conflit survient pendant le retrait, la copie publiée est conservée. Après une interruption forcée, les dossiers privés `.hyprfiles-copy-*` et `.hyprfiles-source-*` peuvent contenir des données à examiner. Le journal des tâches et l’annulation vivent en mémoire.
+Les opérations locales utilisent `renameat2(RENAME_NOREPLACE)` pour la publication et la restauration. Le déplacement intervolume contrôle contenu, mode, propriétaire, date et xattrs avant la suppression de la source. Pour un dossier, les droits de tout ce qu’il contient sont vérifiés avant la copie, et un dossier où un autre volume est monté est refusé ; rien n’est supprimé si un élément a changé depuis la comparaison. Si un conflit survient pendant le retrait, la copie publiée est conservée. Après une interruption forcée, les dossiers privés `.hyprfiles-copy-*` et `.hyprfiles-source-*` peuvent contenir des données à examiner. Le journal des tâches et l’annulation vivent en mémoire.
 
 L’IPC écoute dans `$XDG_RUNTIME_DIR/hyprfiles` après validation de la propriété et des permissions, contrôle l’UID transmis par le noyau et borne la taille des requêtes et le temps de lecture. Le service FileManager1 revendique le nom sur le seul bus de session, sans remplacer un propriétaire en place ni un fichier de service posé par un autre programme ; il n’accepte que des chemins locaux, 48 au plus, et les montre sans les ouvrir.
 

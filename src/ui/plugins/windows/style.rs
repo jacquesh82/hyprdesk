@@ -4,7 +4,7 @@
 //! retouchent aussi dans Réglages → Bureau, qui écrit dans le même style.
 
 use iced::mouse;
-use iced::widget::{Space, button, canvas, column, radio, row};
+use iced::widget::{button, canvas, column, radio, row};
 use iced::{Alignment, Color, Element, Length, Point, Rectangle, Size, Task};
 
 use crate::config::{FocusMode, FocusOnClose};
@@ -26,9 +26,13 @@ pub enum Msg {
     BarOf(String, bool),
     /// Préréglages rendus au style en vigueur.
     Reset,
+    /// Raccourcis → Fenêtres et workspaces.
+    Touches,
+    /// Assistant en quatre étapes.
+    Assistant(super::assistant::Msg),
 }
 
-fn wrap(m: Msg) -> UiMsg {
+pub(super) fn wrap(m: Msg) -> UiMsg {
     UiMsg::Panel(PanelMsg::Plugin(PluginMsg::Windows(m)))
 }
 
@@ -187,7 +191,7 @@ fn lines(p: &Prefs) -> Vec<(&'static str, &'static str)> {
 }
 
 impl App {
-    fn profile_card(&self, p: Profile, on: bool) -> Element<'_, UiMsg> {
+    fn profile_card(&self, p: Profile, on: bool, choisir: UiMsg) -> Element<'_, UiMsg> {
         let ink = self.ink();
         let accent = color(self.cfg.general.theme.accent, 1.0);
         let fg = ink.fg;
@@ -220,7 +224,7 @@ impl App {
             .width(Length::FillPortion(1))
             // Les trois de même hauteur : celle de la rangée.
             .height(Length::Fill)
-            .on_press(wrap(Msg::Profile(p)))
+            .on_press(choisir)
             .style(move |_, status| button::Style {
                 background: Some(
                     if on {
@@ -240,6 +244,26 @@ impl App {
                 ..Default::default()
             }),
         )
+    }
+
+    /// Les trois profils côte à côte ; la page et l'assistant les montrent.
+    pub(super) fn profile_cards(
+        &self,
+        choisi: Profile,
+        choisir: impl Fn(Profile) -> UiMsg,
+    ) -> Element<'_, UiMsg> {
+        // Le résumé d'une carte passe à la ligne dans un volet étroit.
+        let text_lines = if self.panel_width() < 760.0 { 7.0 } else { 3.0 };
+        row(Profile::ALL.map(|p| self.profile_card(p, p == choisi, choisir(p))))
+            .spacing(12)
+            .height(
+                CARD_PADDING * 2.0
+                    + SKETCH
+                    + lines_height(15.0, 1.0)
+                    + lines_height(12.0, text_lines)
+                    + 2.0 * CARD_SPACING,
+            )
+            .into()
     }
 
     /// Applications ouvertes ou déjà écartées : lesquelles gardent une barre
@@ -349,6 +373,9 @@ impl App {
     }
 
     pub(in crate::ui) fn window_style_page(&self) -> Element<'_, UiMsg> {
+        if let Some(a) = &self.fenetres_assistant {
+            return self.style_assistant_page(a);
+        }
         let g = &self.cfg.general;
         let ink = self.ink();
         let dim = ink.dim;
@@ -360,21 +387,12 @@ impl App {
         };
         let style = wp::style(&self.cfg);
         let prefs = wp::prefs(&self.cfg);
-        // Le résumé d'une carte passe à la ligne dans un volet étroit.
-        let text_lines = if self.panel_width() < 760.0 { 7.0 } else { 3.0 };
         let mut col = column![
+            self.style_assistant_entree(),
             self.field(
                 "Se comporter comme",
                 "window_profile",
-                row(Profile::ALL.map(|p| self.profile_card(p, p == g.window_profile)))
-                    .spacing(12)
-                    .height(
-                        CARD_PADDING * 2.0
-                            + SKETCH
-                            + lines_height(15.0, 1.0)
-                            + lines_height(12.0, text_lines)
-                            + 2.0 * CARD_SPACING
-                    ),
+                self.profile_cards(g.window_profile, |p| wrap(Msg::Profile(p))),
             ),
             help(
                 crate::i18n::tr(
@@ -386,23 +404,6 @@ impl App {
             ),
         ]
         .spacing(14);
-        if g.window_profile == Profile::Hyprland {
-            col = col.push(
-                self.field(
-                    "Workspace en plein bureau",
-                    "full_desktop_style",
-                    row(Style::ALL.map(|s| {
-                        self.focusable(
-                            radio(crate::i18n::tr(s.label()), s, Some(style), |v| {
-                                wrap(Msg::Style(v))
-                            })
-                            .font(self.font),
-                        )
-                    }))
-                    .spacing(16),
-                ),
-            );
-        }
         col = col.push(self.section("En plein bureau"));
         // Le style retouché se dit, et se rend d'un clic.
         if wp::modified(&self.cfg, style) {
@@ -448,41 +449,91 @@ impl App {
                 .spacing(12),
             );
         }
-        col = col.push(self.field("", "focus", list)).push(
-            row![
-                Space::new().width(Length::Fill),
-                self.focusable(
-                    button(
-                        text("Régler le focus dans Bureau")
-                            .font(self.font)
-                            .size(crate::ui::tokens::ts(12.0))
-                    )
-                    .padding([4, 10])
-                    .on_press(UiMsg::Panel(PanelMsg::Tab("desktop")))
-                ),
-            ]
-            .align_y(Alignment::Center),
-        );
-        col = col.push(self.field(
-            "Barres de titre (plugin Hyprbars)",
-            "hyprbars",
-            self.focusable(self.toggle(prefs.bars).on_toggle(|v| wrap(Msg::Bars(v)))),
-        ));
+        col.push(self.field("", "focus", list))
+            .push(self.gestes_de_base())
+            .push(self.style_a_la_main())
+            .into()
+    }
+
+    /// Le réglage à la main de ce que pose le style : sections avancées,
+    /// repliées.
+    fn style_a_la_main(&self) -> Element<'_, UiMsg> {
+        let style = wp::style(&self.cfg);
+        let mut col = column![].spacing(14);
+        if self.cfg.general.window_profile == Profile::Hyprland {
+            col = col.push(self.adv("Style du plein bureau", || {
+                self.field(
+                    "Workspace en plein bureau",
+                    "full_desktop_style",
+                    row(Style::ALL.map(|s| {
+                        self.focusable(
+                            radio(crate::i18n::tr(s.label()), s, Some(style), |v| {
+                                wrap(Msg::Style(v))
+                            })
+                            .font(self.font),
+                        )
+                    }))
+                    .spacing(16),
+                )
+            }));
+        }
+        col = col
+            .push(self.adv("Focus et premier plan", || self.focus_fields()))
+            .push(self.adv("Barres de titre et bords", || self.barres_et_bords()));
+        if style != Style::Custom && !self.key_report.essentials.is_empty() {
+            col = col.push(self.adv("Touches du style et conflits", || {
+                column![
+                    self.style_keys(),
+                    self.aide(
+                        "Posés là où votre configuration n'a rien. En mosaïque, les touches \
+                         d'ancrage passent à la fenêtre voisine ou l'échangent.",
+                    ),
+                ]
+                .spacing(14)
+            }));
+        }
+        col.into()
+    }
+
+    fn aide(&self, s: &'static str) -> Element<'_, UiMsg> {
+        text(crate::i18n::tr(s))
+            .font(self.font)
+            .size(crate::ui::tokens::ts(12.0))
+            .color(self.ink().dim)
+            .into()
+    }
+
+    fn barres_et_bords(&self) -> Element<'_, UiMsg> {
+        let style = wp::style(&self.cfg);
+        let prefs = wp::prefs(&self.cfg);
+        let mut col = column![].spacing(14);
+        // Dessinées par le compositeur, ou par le greffon Hyprbars.
+        let ici = crate::compositeur::actuel();
+        let greffons = ici.greffons();
+        let possibles = greffons || ici.barres_de_titre();
+        if possibles {
+            col = col.push(self.field(
+                if greffons {
+                    "Barres de titre (plugin Hyprbars)"
+                } else {
+                    "Barres de titre"
+                },
+                "hyprbars",
+                self.focusable(self.toggle(prefs.bars).on_toggle(|v| wrap(Msg::Bars(v)))),
+            ));
+        }
         let missing = self
             .panel
             .as_ref()
             .is_some_and(|p| p.desktop.hyprbars == Some(None));
-        if prefs.bars && missing {
-            col = col.push(help(
-                crate::i18n::tr(
-                    "Hyprbars n'est pas encore compilé : hyprdesk le fait au premier plein \
-                     bureau (il faut git, make, g++ et les en-têtes de Hyprland). Le reste du \
-                     style s'applique sans lui.",
-                )
-                .into(),
+        if greffons && prefs.bars && missing {
+            col = col.push(self.aide(
+                "Hyprbars n'est pas encore compilé : hyprdesk le fait au premier plein \
+                 bureau (il faut git, make, g++ et les en-têtes de Hyprland). Le reste du \
+                 style s'applique sans lui.",
             ));
         }
-        if prefs.bars {
+        if possibles && prefs.bars {
             col = col.push(self.bars_list());
         }
         if style != Style::Custom {
@@ -492,22 +543,10 @@ impl App {
                 self.focusable(self.toggle(prefs.edges).on_toggle(|v| wrap(Msg::Edges(v)))),
             ));
         }
-        if style != Style::Custom && !self.key_report.essentials.is_empty() {
-            col = col.push(self.style_keys()).push(help(
-                crate::i18n::tr(
-                    "Posés là où votre configuration n'a rien. En mosaïque, les touches \
-                     d'ancrage passent à la fenêtre voisine ou l'échangent.",
-                )
-                .into(),
-            ));
-        }
-        col.push(help(
-            crate::i18n::tr(
-                "Posé en entrant en plein bureau, rendu en sortant. Le focus et les bords sont \
-                 des options globales de Hyprland : tant qu'un écran est en plein bureau, ils \
-                 valent aussi pour un écran voisin en mosaïque.",
-            )
-            .into(),
+        col.push(self.aide(
+            "Posé en entrant en plein bureau, rendu en sortant. Le focus et les bords sont \
+             des options globales de Hyprland : tant qu'un écran est en plein bureau, ils \
+             valent aussi pour un écran voisin en mosaïque.",
         ))
         .into()
     }
@@ -527,6 +566,11 @@ impl App {
                 }
                 self.settings.hyprbars_exclude = (!l.is_empty()).then_some(l);
             }
+            Msg::Touches => {
+                self.subtabs.insert("keys", "essentiels");
+                return self.panel_update(PanelMsg::Tab("keys"));
+            }
+            Msg::Assistant(m) => return self.style_assistant_update(m),
             Msg::Reset => wp::reset(&mut self.settings, &cfg, wp::style(&cfg)),
         }
         self.commit()

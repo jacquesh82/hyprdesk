@@ -3258,6 +3258,11 @@ fn install_api(lua: &Lua) -> mlua::Result<()> {
         lua.create_function(|_, ()| Ok(crate::i18n::code()))?,
     )?;
     hd.set("version", env!("CARGO_PKG_VERSION"))?;
+    // « hyprland » ou « kinesis » : pour un module qui dépend de l'un d'eux.
+    hd.set(
+        "compositor",
+        crate::compositeur::actuel().nom().to_lowercase(),
+    )?;
     // Dossier d'exécution privé et vérifié (jamais /tmp partagé) ; absent :
     // nil. Les plugins y rangent leurs fichiers d'état.
     if let Ok(d) = crate::policy::private_runtime() {
@@ -3522,7 +3527,7 @@ pub fn load_source(src: &str, chunk_name: &str, base_dir: &Path) -> Result<Loade
 /// Exécute plusieurs sources dans le MÊME état Lua, dans l'ordre : ce qui
 /// vient après l'emporte (dernière déclaration, dernière valeur de `hd.config`).
 pub fn load_chunks(chunks: &[(String, String, Origin)], base_dir: &Path) -> Result<Loaded, String> {
-    load_chunks_with(chunks, base_dir, false)
+    load_chunks_with(chunks, base_dir, false, &Default::default())
 }
 
 /// Bac à sable d'une configuration venue d'ailleurs (archive importée) : ni
@@ -3563,13 +3568,20 @@ pub fn load_chunks_sandboxed(
     chunks: &[(String, String, Origin)],
     base_dir: &Path,
 ) -> Result<Loaded, String> {
-    load_chunks_with(chunks, base_dir, true)
+    load_chunks_with(chunks, base_dir, true, &Default::default())
 }
 
-fn load_chunks_with(
+/// Le nom sous lequel `require` demande ce fichier.
+fn module_name(fichier: &str) -> Option<String> {
+    let nom = fichier.strip_prefix("hyprdesk/")?.strip_suffix(".lua")?;
+    Some(nom.strip_suffix("/init").unwrap_or(nom).replace('/', "."))
+}
+
+pub(crate) fn load_chunks_with(
     chunks: &[(String, String, Origin)],
     base_dir: &Path,
     sandbox: bool,
+    modules: &std::collections::BTreeMap<String, String>,
 ) -> Result<Loaded, String> {
     let lua = Lua::new();
     reset_budget(&lua).map_err(|e| e.to_string())?;
@@ -3584,6 +3596,21 @@ fn load_chunks_with(
             format!("{0}/?.lua;{0}/?/init.lua;{old}", mods.display())
         };
         package.set("path", path)?;
+        // Modules tenus dans la base avec le Lua personnel : par le nom qu'ils
+        // auraient en fichiers (`hyprdesk/<nom>.lua`, `hyprdesk/<nom>/init.lua`).
+        let preload: Table = package.get("preload")?;
+        for (fichier, source) in modules {
+            let Some(nom) = module_name(fichier) else {
+                continue;
+            };
+            let (source, fichier) = (source.clone(), format!("@{fichier}"));
+            let charger = lua.create_function(move |lua, args: mlua::MultiValue| {
+                lua.load(source.as_str())
+                    .set_name(fichier.as_str())
+                    .call::<mlua::Value>(args)
+            })?;
+            preload.set(nom, charger)?;
+        }
         if sandbox {
             lua.load(SANDBOX).set_name("=sandbox").exec()?;
             lua.set_memory_limit(64 << 20)?;
@@ -3778,17 +3805,29 @@ pub fn load_file(path: &Path) -> Result<Loaded, String> {
     let base = path.parent().unwrap_or(Path::new("."));
     let mut chunks = Vec::new();
     let sp = settings_path(path);
-    if let Ok(src) = std::fs::read_to_string(&sp) {
+    if let Some(src) = settings_source(&sp)? {
         chunks.push((src, sp.display().to_string(), Origin::Settings));
     }
     // hyprdesk.lua absent : permis dès que les Réglages existent (tout s'y
     // règle) ; sans l'un ni l'autre, il n'y a pas de configuration.
-    match std::fs::read_to_string(path) {
-        Ok(src) => chunks.push((src, path.display().to_string(), Origin::User)),
+    let mut modules = Default::default();
+    match super::depot::lire(path) {
+        Ok(src) => {
+            chunks.push((src, path.display().to_string(), Origin::User));
+            modules = super::depot::modules(path);
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound && !chunks.is_empty() => {}
-        Err(e) => return Err(format!("lecture de {} : {e}", path.display())),
+        Err(e) => return Err(format!("lecture de {} : {e}", super::depot::ou(path))),
     }
-    load_chunks(&chunks, base)
+    load_chunks_with(&chunks, base, false, &modules)
+}
+
+/// Le Lua des Réglages ; `None` s'il n'y en a pas encore. Illisible (Kinesis
+/// muet, droits), c'est une erreur : passer pour vide ferait enregistrer des
+/// réglages par défaut par-dessus les siens.
+fn settings_source(sp: &Path) -> Result<Option<String>, String> {
+    super::depot::lire_si_present(sp)
+        .map_err(|e| format!("lecture de {} : {e}", super::depot::ou(sp)))
 }
 
 /// [`load_file`] dans le bac à sable : configuration d'une archive importée.
@@ -3829,7 +3868,7 @@ pub fn syntax_check(src: &str, chunk_name: &str) -> Result<(), String> {
 /// Charge SEULEMENT `settings.lua`, pour que l'écran Réglages relise ses propres valeurs.
 pub fn load_settings_only(config_path: &Path) -> Result<Config, String> {
     let sp = settings_path(config_path);
-    let Ok(src) = std::fs::read_to_string(&sp) else {
+    let Some(src) = settings_source(&sp)? else {
         return Ok(Config::default());
     };
     let base = config_path.parent().unwrap_or(Path::new("."));

@@ -9,7 +9,7 @@ use iced::window::Id;
 use iced::{Alignment, Border, Color, Element, Length, Task};
 
 use super::swipe::{Axis, Edge, swipe};
-use super::{App, Msg, PMsg, PREVIEW, PREVIEW_PX_PER_MM, fx, wrap};
+use super::{App, Msg, PMsg, PREVIEW, PREVIEW_PX_PER_MM, entrance, fx, wrap};
 use crate::panorama::config::Layout;
 use crate::panorama::layout::{self, Rect};
 use crate::panorama::video;
@@ -32,6 +32,11 @@ pub struct Video {
     pub error: Option<String>,
     /// Rectangle global où la fenêtre a été posée en dernier.
     pub placed: Option<(i32, i32, i32, i32)>,
+    /// En coulisses : aucune zone ne la montre (`panorama::coulisses`).
+    pub hidden: bool,
+    /// Un trajet est en route (adoption, pose, coulisses) : le suivant attend
+    /// sa fin, pour ne pas le doubler.
+    pub moving: bool,
     /// Fenêtre active avant le lancement (le clavier lui est rendu).
     pub focus_back: Option<String>,
     pub borrowed: Option<crate::panorama::capture::Borrowed>,
@@ -284,7 +289,7 @@ impl App {
             },
             Layout::Dashboard => {
                 let mut panes = map(&c.design.active_tiles(s.w, s.h), player);
-                self.panorama_embed_media(&mut panes);
+                self.panorama_embed_media(&mut panes, target);
                 panes
             }
             _ => layout::split_panes(&c.split().unwrap_or_default(), s.w, s.h, c.design.gap)
@@ -308,7 +313,7 @@ impl App {
     /// Profil Raccourcis : un média en cours (vidéo, radio, musique) prend
     /// la place des touches, sous le sélecteur de profils, en 16:9 à la
     /// largeur de la colonne. La page Fenêtres du bloc garde la colonne.
-    fn panorama_embed_media(&self, panes: &mut Vec<Pane>) {
+    fn panorama_embed_media(&self, panes: &mut Vec<Pane>, target: f32) {
         let c = &self.cfg.general.panorama;
         if c.design.shortcut_profile != "system" || self.panorama.shortcuts_page != 0 {
             return;
@@ -329,7 +334,7 @@ impl App {
         };
         // Sous le sélecteur, sans points de pages : la vidéo est centrée
         // dans la hauteur qui reste.
-        let (top, _) = self.panorama_shortcuts_frame(col.h);
+        let (top, _) = self.panorama_shortcuts_frame(col.h, target);
         let bottom = 8.0;
         let room_h = (col.h - top - bottom).max(40.0);
         let w = (col.w - 16.0).max(40.0).min(room_h * 16.0 / 9.0);
@@ -352,8 +357,12 @@ impl App {
 
     /// Trous de la surface (zone de la fenêtre vidéo posée, et celle de la
     /// fenêtre ramenée dans la zone d'accueil du côte à côte).
-    fn panorama_surface_holes(&self, s: &Surf, geo: &Geo) -> Vec<Rect> {
+    pub(super) fn panorama_surface_holes(&self, s: &Surf, geo: &Geo) -> Vec<Rect> {
         let mut holes = Vec::new();
+        // Un panneau couvre la surface : ses fenêtres sont en coulisses.
+        if self.panorama_covered(&s.key) {
+            return holes;
+        }
         if self.panorama_video_host() == Some(s.id)
             && self
                 .panorama
@@ -443,6 +452,25 @@ impl App {
             Some(src) => src.framed(zone),
             None => zone,
         })
+    }
+
+    /// Un panneau est ouvert par-dessus toute la surface (gestionnaire des
+    /// tâches, notifications, réglages d'un module). Les fenêtres étant
+    /// au-dessus du Panorama, celles qu'il tient le cacheraient.
+    pub(super) fn panorama_covered(&self, key: &str) -> bool {
+        let p = &self.panorama;
+        p.tasks.as_ref().is_some_and(|t| t.key == key)
+            || p.notifs.as_deref() == Some(key)
+            || p.module_sheet.as_ref().is_some_and(|(k, _)| k == key)
+    }
+
+    /// `pip_target`, si rien ne couvre la surface qui montre la vidéo.
+    fn pip_shown(&self) -> Option<(i32, i32, i32, i32)> {
+        let host = self.panorama_video_host()?;
+        let covered = self
+            .panorama_surf(host)
+            .is_some_and(|s| self.panorama_covered(&s.key));
+        (!covered).then(|| self.pip_target()).flatten()
     }
 
     /// Zone Vidéo du premier écran Panorama qui en montre une (sinon celle
@@ -583,7 +611,7 @@ impl App {
         }
         let target = self.pip_target();
         // Fenêtre empruntée rendue seulement quand plus aucun Panorama ne
-        // s'affiche : une page sans lecteur la garde sous la surface (le son
+        // s'affiche : une page sans lecteur la garde en coulisses (le son
         // continue, la pastille « en cours » le dit) et le retour à la page
         // du lecteur la remontre.
         if target.is_none()
@@ -597,19 +625,45 @@ impl App {
             tasks.push(self.panorama_close_video());
         }
         tasks.push(self.panorama_side_sync(surfs.is_empty()));
-        if let Some(v) = self.panorama.video.as_mut()
-            && let (Some(addr), Some(rect)) = (v.address.clone(), target)
+        let shown = self.pip_shown();
+        let Some(v) = self.panorama.video.as_mut().filter(|v| !v.moving) else {
+            return Task::batch(tasks);
+        };
+        let Some(addr) = v.address.clone() else {
+            return Task::batch(tasks);
+        };
+        if let Some(rect) = shown
             && v.placed != Some(rect)
         {
             v.placed = Some(rect);
+            v.hidden = false;
+            v.moving = true;
             let borrowed = v.borrowed.clone();
             tasks.push(Task::perform(
                 async move {
                     tokio::task::spawn_blocking(move || match borrowed {
                         Some(b) => b.place(rect),
-                        None => {
-                            video::anchor(&addr, rect).and_then(|_| crate::hypr::place(&addr, rect))
-                        }
+                        None => crate::panorama::coulisses::show(&addr, rect)
+                            .and_then(|()| video::anchor(&addr, rect))
+                            .and_then(|()| crate::hypr::place(&addr, rect)),
+                    })
+                    .await
+                    .unwrap_or_else(|e| Err(e.to_string()))
+                },
+                |r| wrap(PMsg::VideoPlaced(r)),
+            ));
+        } else if shown.is_none() && !v.hidden && !surfs.is_empty() {
+            // Le Panorama est sous les fenêtres : sans zone, elle resterait
+            // devant la page affichée.
+            v.placed = None;
+            v.hidden = true;
+            v.moving = true;
+            let borrowed = v.borrowed.clone();
+            tasks.push(Task::perform(
+                async move {
+                    tokio::task::spawn_blocking(move || match borrowed {
+                        Some(b) => b.hide(),
+                        None => crate::panorama::coulisses::hide(&addr),
                     })
                     .await
                     .unwrap_or_else(|e| Err(e.to_string()))
@@ -635,8 +689,8 @@ impl App {
             PMsg::Profile(id) => {
                 self.panorama.last_press = Some(std::time::Instant::now());
                 // Changer de profil ne ferme pas la lecture : la vidéo reste
-                // dans le Panorama (lecteur du profil Musique, ou cachée sous
-                // un profil sans lecteur, pastille « en cours »). Seuls
+                // dans le Panorama (lecteur du profil Musique, ou en coulisses
+                // sous un profil sans lecteur, pastille « en cours »). Seuls
                 // « Fermer » ou une autre source l'arrêtent.
                 self.panorama.cinema = None;
                 self.panorama.cinema_busy = false;
@@ -726,9 +780,10 @@ impl App {
                 let back = v.focus_back.clone();
                 // Posée là où la zone l'attend (ou sur place si la zone n'est
                 // pas visible), puis le clavier rendu à la fenêtre d'avant.
-                let rect = self.pip_target();
+                let rect = self.pip_shown();
                 if let Some(v) = self.panorama.video.as_mut() {
                     v.placed = rect;
+                    v.moving = true;
                 }
                 Task::batch([Task::perform(
                     async move {
@@ -771,6 +826,8 @@ impl App {
                                 known: Vec::new(),
                                 error: None,
                                 placed: None,
+                                hidden: false,
+                                moving: false,
                                 focus_back: None,
                             });
                         }
@@ -1020,18 +1077,19 @@ impl App {
                     tracing::warn!("Panorama : capture : {e}");
                     return self.panorama_close_video();
                 }
-                if let Some(b) = self
-                    .panorama
-                    .video
-                    .as_mut()
-                    .and_then(|v| v.borrowed.as_mut())
-                {
-                    b.confirm_transfer();
+                if let Some(v) = self.panorama.video.as_mut() {
+                    v.moving = false;
+                    if let Some(b) = v.borrowed.as_mut() {
+                        b.confirm_transfer();
+                    }
                 }
                 Task::none()
             }
             PMsg::VideoFound(None) => Task::none(),
             PMsg::VideoPlaced(r) => {
+                if let Some(v) = self.panorama.video.as_mut() {
+                    v.moving = false;
+                }
                 if let Err(e) = r {
                     tracing::warn!("{}", crate::tr!("Panorama : vidéo : {e}", e = e.clone()));
                     if let Some(v) = self.panorama.video.as_mut() {
@@ -1178,6 +1236,8 @@ impl App {
                         .to_string(),
                     ),
                     placed: None,
+                    hidden: false,
+                    moving: false,
                     focus_back: None,
                 });
             return Task::none();
@@ -1203,6 +1263,8 @@ impl App {
             known,
             error: None,
             placed: None,
+            hidden: false,
+            moving: false,
             focus_back: self.active_window.as_ref().map(|(a, _)| a.clone()),
         });
         self.panorama.last_press = Some(std::time::Instant::now());
@@ -1316,7 +1378,7 @@ impl App {
         let Some(v) = self.panorama.video.as_ref() else {
             return Task::none();
         };
-        let (Some(addr), Some(rect)) = (v.address.clone(), self.pip_target()) else {
+        let (Some(addr), Some(rect)) = (v.address.clone(), self.pip_shown()) else {
             return Task::none();
         };
         let borrowed = v.borrowed.clone();
@@ -1397,6 +1459,8 @@ impl App {
             known: Vec::new(),
             error: None,
             placed: None,
+            hidden: false,
+            moving: false,
             focus_back: None,
             borrowed: Some(b.clone()),
         };
@@ -1430,6 +1494,7 @@ impl App {
         };
         if let Some(v) = self.panorama.video.as_mut() {
             v.placed = Some(rect);
+            v.moving = true;
         }
         self.panorama.capture_busy = true;
         self.panorama.last_press = Some(std::time::Instant::now());
@@ -1501,10 +1566,14 @@ impl App {
                     .panes
                     .iter()
                     .any(|p| p.widget == "shortcuts" || p.widget == "aside")
+                && !geo
+                    .panes
+                    .first()
+                    .is_some_and(|p| Self::profiles_in_header(&geo, p))
         }) {
-            Some(_) => stack![
+            Some(s) => stack![
                 inner,
-                container(self.panorama_profile_bar())
+                container(self.panorama_profile_bar(layout::target(s.ppm)))
                     .width(Length::Fill)
                     .height(Length::Fill)
                     .padding(10)
@@ -1533,7 +1602,7 @@ impl App {
                 Some(s) => {
                     let mut layers = vec![inner];
                     layers.extend(self.panorama_dots_overlay(&s));
-                    layers.extend(self.panorama_notifs_hint());
+                    layers.extend(self.panorama_notifs_hint(&s));
                     stack(layers).into()
                 }
                 None => inner,
@@ -1564,14 +1633,20 @@ impl App {
         } else {
             !self.panorama.media.as_ref().is_some_and(|m| m.playing)
         };
+        let side = layout::target(s.ppm);
         // Lecture, pause et fermeture : les glyphes du jeu (HIG ICO-07).
         let btn = |name: &'static str, msg: Msg| {
             self.panorama_feedback(
                 button(
-                    crate::ui::icons::glyph(name, crate::ui::tokens::ts(16.0), fg)
-                        .expect("glyphe du jeu"),
+                    container(
+                        crate::ui::icons::glyph(name, crate::ui::tokens::ts(20.0), fg)
+                            .expect("glyphe du jeu"),
+                    )
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill),
                 )
-                .padding([6, 12])
+                .width(side)
+                .height(side)
                 .on_press(msg)
                 .style(move |_, st| button::Style {
                     background: Some(
@@ -1585,7 +1660,7 @@ impl App {
                         )
                         .into(),
                     ),
-                    border: Border::default().rounded(12),
+                    border: Border::default().rounded(side / 2.0),
                     text_color: fg,
                     ..Default::default()
                 }),
@@ -1594,7 +1669,7 @@ impl App {
         let pill = container(
             row![
                 text(format!("♪ {name}"))
-                    .size(crate::ui::tokens::ts(13.0))
+                    .size(crate::ui::tokens::ts(15.0))
                     .color(fg),
                 btn(
                     if paused {
@@ -1609,16 +1684,25 @@ impl App {
             .spacing(10)
             .align_y(Alignment::Center),
         )
-        .padding([6, 12])
+        .padding(iced::Padding {
+            left: 20.0,
+            ..iced::Padding::new(6.0)
+        })
         .style(move |_| container::Style {
             background: Some(fx::alpha(bg, 0.85).into()),
             border: Border {
-                radius: 18.0.into(),
+                radius: (side / 2.0 + 6.0).into(),
                 width: 1.0,
                 color: fx::alpha(accent, 0.6),
             },
             ..Default::default()
         });
+        // Elle monte du bord bas.
+        let pill = entrance::slide(
+            pill,
+            iced::Vector::new(0.0, 72.0),
+            self.panorama_motion().is_zero(),
+        );
         Some(
             container(pill)
                 .width(Length::Fill)
@@ -1630,9 +1714,9 @@ impl App {
         )
     }
 
-    /// Repère translucide au bord droit : les notifications s'ouvrent en
-    /// glissant depuis ce bord (leur nombre, s'il y en a).
-    fn panorama_notifs_hint(&self) -> Option<Element<'_, Msg>> {
+    /// Languette translucide au bord droit : les notifications s'ouvrent en la
+    /// touchant, ou en glissant depuis ce bord (leur nombre, s'il y en a).
+    fn panorama_notifs_hint(&self, s: &Surf) -> Option<Element<'_, Msg>> {
         if self.panorama_asleep() {
             return None;
         }
@@ -1658,22 +1742,26 @@ impl App {
         let tint = fx::alpha(fg, a);
         let mut col = column![
             iced::widget::svg(BELL.clone())
-                .width(18)
-                .height(18)
+                .width(17)
+                .height(17)
                 .style(move |_, _| iced::widget::svg::Style { color: Some(tint) }),
         ]
         .spacing(4)
         .align_x(Alignment::Center);
         if n > 0 {
             col = col.push(
-                text(n.min(99).to_string())
+                wonderful_iced::number(n as f64, n.min(99).to_string())
                     .size(crate::ui::tokens::ts(11.0))
                     .color(tint),
             );
         }
-        // Poignée : une languette collée au bord, le geste part de là.
+        // Collée au bord, elle se touche plus large qu'elle n'est. Elle ouvre
+        // dès l'appui : un glisser qui en part ouvre aussi.
+        let t = layout::target(s.ppm);
+        // Le dessin tient dans la marge des cartes, sans mordre dessus.
         let tab = container(col)
-            .padding([8, 6])
+            .center_x(TAB)
+            .center_y(t * 1.2)
             .style(move |_| container::Style {
                 background: Some(fx::alpha(bg, a * 0.5).into()),
                 border: Border {
@@ -1688,6 +1776,12 @@ impl App {
                 },
                 ..Default::default()
             });
+        let grip = container(self.panorama_feedback(tab))
+            .width(t * 0.6)
+            .height(t * 1.4)
+            .align_x(Alignment::End)
+            .align_y(Alignment::Center);
+        let tab = iced::widget::mouse_area(grip).on_press(wrap(PMsg::Notifs(Some(s.key.clone()))));
         Some(
             container(tab)
                 .width(Length::Fill)
@@ -1705,21 +1799,13 @@ impl App {
         if n < 2 || self.panorama_asleep() {
             return None;
         }
-        // Profil Raccourcis, vue composée : la bande des modules défile de
-        // côté, les points des pages n'y servent pas.
-        if self.panorama.page.get(&s.key).copied().unwrap_or(0) == 0
-            && self.panorama_layout_at(&s.key) == Layout::Dashboard
-            && self.cfg.general.panorama.design.shortcut_profile == "system"
-        {
-            return None;
-        }
         let (_, fg, accent) = self.panorama_palette();
         let i = self.panorama.page.get(&s.key).copied().unwrap_or(0);
         let active = self
             .panorama
             .last_press
             .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(4));
-        let a = if active { 1.0 } else { 0.35 };
+        let a = if active { 1.0 } else { 0.6 };
         let dots = self.panorama_dots(
             n,
             i,
@@ -1765,6 +1851,7 @@ impl App {
         let (bg, fg, accent) = self.panorama_palette();
         let font = self.panorama_font();
         let size = (s.h / 32.0).clamp(12.0, 18.0);
+        let t = layout::target(s.ppm);
         let dim = fx::alpha(fg, 0.65);
         let pill = move |_: &iced::Theme, st: button::Status| button::Style {
             background: Some(
@@ -1778,7 +1865,7 @@ impl App {
                 )
                 .into(),
             ),
-            border: Border::default().rounded(10),
+            border: Border::default().rounded(t / 2.0),
             text_color: fg,
             ..Default::default()
         };
@@ -1798,9 +1885,12 @@ impl App {
                     button(
                         text(crate::i18n::tr("Tout effacer"))
                             .size(crate::ui::tokens::ts(size))
+                            .height(Length::Fill)
+                            .align_y(Alignment::Center)
                             .color(fg),
                     )
-                    .padding([5, 12])
+                    .height(t)
+                    .padding([0, 18])
                     .on_press(wrap(PMsg::NotifsClear))
                     .style(pill),
                 ),
@@ -1808,13 +1898,21 @@ impl App {
         }
         head = head.push(
             self.panorama_feedback(
-                // Fermeture : le glyphe du jeu (HIG ICO-07). Le remplissage garde à la
-                // pastille la hauteur de ses voisines de texte (interligne 1,3).
+                // Fermeture : le glyphe du jeu (HIG ICO-07).
                 button(
-                    crate::ui::icons::glyph("window-close", crate::ui::tokens::ts(size + 2.0), fg)
+                    container(
+                        crate::ui::icons::glyph(
+                            "window-close",
+                            crate::ui::tokens::ts(size + 4.0),
+                            fg,
+                        )
                         .expect("glyphe de fermeture"),
+                    )
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill),
                 )
-                .padding([0.15 * crate::ui::tokens::ts(size) + 4.0, 12.0])
+                .width(t)
+                .height(t)
                 .on_press(wrap(PMsg::Notifs(None)))
                 .style(pill),
             ),
@@ -1902,7 +2000,13 @@ impl App {
                 }),
         )
         .on_press(wrap(PMsg::Notifs(None)));
-        row![veil, container(panel).width(width).height(Length::Fill)]
+        // Le volet sort du bord droit, d'où part le geste.
+        let panel = entrance::slide(
+            container(panel).width(width).height(Length::Fill),
+            iced::Vector::new(width, 0.0),
+            self.panorama_motion().is_zero(),
+        );
+        row![veil, panel]
             .width(Length::Fill)
             .height(Length::Fill)
             .into()
@@ -1965,6 +2069,8 @@ impl App {
             // le Stream Deck, de plusieurs pages, glisse entre elles.
             .filter(|p| {
                 matches!(p.widget.as_str(), "shortcuts" | "modules" | "aside")
+                    // Les genres de l'onglet Webradio aussi.
+                    || (p.widget == "playlist" && self.panorama.music_tab == "radio")
                     || (p.widget == crate::panorama::modules::streamdeck::ID
                         && self.streamdeck_paged())
             })
@@ -2113,7 +2219,7 @@ impl App {
                         && q.rect.y + q.rect.h <= p.rect.y + p.rect.h + 0.5
                 };
                 let media_h = geo.panes.iter().find(inside).map(|q| q.rect.h);
-                self.panorama_shortcuts(iced::Size::new(content.w, content.h), media_h)
+                self.panorama_shortcuts(iced::Size::new(content.w, content.h), geo.target, media_h)
             }
             // Tuile d'une mesure : graphique, jauge ou carte.
             w if crate::panorama::design::metric_of(w).is_some() => {
@@ -2157,8 +2263,8 @@ impl App {
                 p.index.is_none(),
             ),
             "clock" => self.panorama_clock(&z, fg),
-            "playlist" => self.panorama_playlist(iced::Size::new(content.w, content.h)),
-            "hue" => self.panorama_hue(iced::Size::new(content.w, content.h)),
+            "playlist" => self.panorama_playlist(iced::Size::new(content.w, content.h), geo.target),
+            "hue" => self.panorama_hue(iced::Size::new(content.w, content.h), geo.target),
             "modules" => self.panorama_modules(&s.key, iced::Size::new(content.w, content.h)),
             "voice" => self.panorama_voice_module(iced::Size::new(content.w, content.h)),
             "notes" => self.panorama_notes(iced::Size::new(content.w, content.h)),
@@ -2230,12 +2336,13 @@ impl App {
             // Musique ou vidéo d'un onglet, logée sous le sélecteur du profil
             // Raccourcis : les commandes, et comment en voir l'image ici.
             "media" if p.bare && self.cfg.general.panorama.design.shortcut_profile == "system" => {
-                let hint = 34.0;
+                // Colonne basse : la place va aux commandes.
+                let hint = if content.h < 200.0 { 0.0 } else { 34.0 };
                 column![
-                    self.panorama_compact_media(iced::Size::new(
-                        content.w,
-                        (content.h - hint).max(40.0)
-                    )),
+                    self.panorama_compact_media(
+                        iced::Size::new(content.w, (content.h - hint).max(40.0)),
+                        geo.target,
+                    ),
                     container(
                         text(crate::i18n::tr(
                             "Pour voir l'image ici : Picture-in-Picture ou plein écran dans le navigateur.",
@@ -2250,10 +2357,10 @@ impl App {
                 .into()
             }
             "media" if self.cfg.general.panorama.design.media_style == "vinyl" => {
-                self.panorama_vinyl(iced::Size::new(content.w, content.h))
+                self.panorama_vinyl(iced::Size::new(content.w, content.h), geo.target)
             }
             "media" if self.cfg.general.panorama.design.media_style == "compact" => {
-                self.panorama_compact_media(iced::Size::new(content.w, content.h))
+                self.panorama_compact_media(iced::Size::new(content.w, content.h), geo.target)
             }
             id if id.starts_with("widget:") => self
                 .cfg
@@ -2314,6 +2421,13 @@ impl App {
         }
     }
 
+    /// Écran partagé : le bandeau de la première zone porte la barre des
+    /// profils (posée dessus, elle le recouvrait). Une zone étroite y laisse
+    /// le nom du widget.
+    fn profiles_in_header(geo: &Geo, p: &Pane) -> bool {
+        p.index == Some(0) && p.rect.w >= geo.target * 6.0
+    }
+
     /// Bandeau d'une zone : ◀ widget ▶ (écran partagé), commandes de la
     /// vidéo, et sur la dernière zone (ou la page Vidéo) celles du Panorama.
     fn panorama_pane_header(
@@ -2329,14 +2443,21 @@ impl App {
             return self.panorama_aside_header(geo, p, fg, bg);
         }
         let t = geo.target;
-        let small = t * 0.8;
+        let small = t * 0.94;
         let label = crate::i18n::tr(crate::panorama::page_label(&p.widget));
         let mut r = row![].spacing(8).align_y(Alignment::Center);
+        let profiles = Self::profiles_in_header(geo, p);
+        let named = !profiles || p.rect.w >= t * 9.5;
+        if profiles {
+            // Quatre profils, à côté des deux flèches.
+            let side = small.min((p.rect.w - 2.6 * t - 40.0) / 4.0);
+            r = r.push(self.panorama_profile_bar(side));
+        }
         if let Some(i) = p.index {
             r = r
                 .push(self.panorama_text_button("◀", small, fg, wrap(PMsg::Pane(i, -1))))
                 .push(
-                    text(label)
+                    text(if named { label } else { "" })
                         .size(t * 0.36)
                         .color(fg)
                         .font(self.panorama_font())
@@ -2392,72 +2513,53 @@ impl App {
         let accent = self.panorama_palette().2;
         let t = geo.target;
         let cur = self.cfg.general.panorama.layout;
-        let mut seg = row![].spacing(2);
-        for l in Layout::ALL.into_iter().filter(|l| !compact || *l == cur) {
-            let on = l == cur;
-            seg = seg.push(
-                button(
-                    container(
-                        text(l.short())
-                            .size(
-                                t * if l.short().chars().count() > 1 {
-                                    0.26
-                                } else {
-                                    0.32
-                                },
-                            )
-                            .font(self.panorama_font())
-                            .color(if on {
-                                crate::ui::design::on_accent(accent, fg, self.panorama_palette().0)
-                            } else {
-                                fg
-                            }),
-                    )
-                    .center_x(Length::Fill)
-                    .center_y(Length::Fill),
-                )
-                .width(
-                    t * if l.short().chars().count() > 1 {
-                        0.95
-                    } else {
-                        0.7
-                    },
-                )
-                .height(t * 0.7)
-                .on_press(wrap(PMsg::Layout(if compact { cur.next() } else { l })))
-                .style(move |_, st| button::Style {
-                    background: Some(
-                        if on {
-                            accent
-                        } else {
-                            Color {
-                                a: if matches!(st, button::Status::Pressed) {
-                                    0.25
-                                } else {
-                                    0.08
-                                },
-                                ..fg
-                            }
-                        }
-                        .into(),
-                    ),
-                    border: Border::default().rounded(t * 0.2),
-                    ..Default::default()
-                }),
-            );
-        }
         let seg: Element<'_, Msg> = if compact {
+            // Pas la place du choix : la disposition en cours, un appui passe
+            // à la suivante.
+            let next = button(
+                container(
+                    text(cur.short())
+                        .size(t * 0.28)
+                        .font(self.panorama_font())
+                        .color(crate::ui::design::on_accent(
+                            accent,
+                            fg,
+                            self.panorama_palette().0,
+                        )),
+                )
+                .center_x(Length::Fill)
+                .center_y(Length::Fill),
+            )
+            .width(t)
+            .height(t * 0.94)
+            .on_press(wrap(PMsg::Layout(cur.next())))
+            .style(move |_, _| button::Style {
+                background: Some(accent.into()),
+                border: Border::default().rounded(t * 0.35),
+                ..Default::default()
+            });
             iced::widget::tooltip(
-                seg,
+                next,
                 text(crate::i18n::tr("Disposition suivante")),
                 iced::widget::tooltip::Position::Top,
             )
             .into()
         } else {
-            seg.into()
+            wonderful_iced::segmented(
+                Layout::ALL.iter().map(|l| l.short()),
+                Layout::ALL
+                    .iter()
+                    .position(|l| *l == cur)
+                    .unwrap_or(Layout::ALL.len()),
+            )
+            .on_select(|i| wrap(PMsg::Layout(Layout::ALL[i])))
+            .height(t * 0.94)
+            .size(t * 0.28)
+            .font(self.panorama_font())
+            .style(self.panorama_segments())
+            .into()
         };
         // Les points du carrousel sont en bas au centre (`panorama_dots_overlay`).
-        let _ = accent;
         let r = row![seg].spacing(8).align_y(Alignment::Center);
         let hide = button(
             // Aperçu : le bouton ferme la fenêtre ; sinon il escamote.
@@ -2476,8 +2578,8 @@ impl App {
             .center_x(Length::Fill)
             .center_y(Length::Fill),
         )
-        .width(t * 0.8)
-        .height(t * 0.8)
+        .width(t * 0.94)
+        .height(t * 0.94)
         .on_press(wrap(PMsg::Hide(s.key.clone())))
         .style(move |_, st| button::Style {
             background: Some(
@@ -2541,6 +2643,7 @@ impl App {
     pub(super) fn panorama_no_relocate<'a>(
         &self,
         size: f32,
+        reach: f32,
         fg: Color,
         accent: Color,
     ) -> Element<'a, Msg> {
@@ -2550,32 +2653,32 @@ impl App {
             fg,
             crate::ui::color(self.cfg.general.theme.bg, 1.0),
         );
+        let tick = wonderful_iced::check(off)
+            .size(size * 1.2)
+            .on_toggle(|v| wrap(PMsg::NoRelocate(v)))
+            .style(move |_| wonderful_iced::check::Style {
+                border: fx::alpha(fg, 0.45),
+                fill: accent,
+                tick: ink,
+            });
+        // Le libellé coche aussi la case.
+        let label = button(
+            text(crate::i18n::tr(
+                "Ne pas relocaliser une vidéo PiP ou plein écran ici",
+            ))
+            .size(crate::ui::tokens::ts(size * 0.85))
+            .font(self.panorama_font())
+            .height(Length::Fill)
+            .align_y(Alignment::Center)
+            .color(fx::alpha(fg, 0.65)),
+        )
+        .padding(0)
+        .on_press(wrap(PMsg::NoRelocate(!off)))
+        .style(|_, _| button::Style::default());
         self.panorama_feedback(
-            iced::widget::checkbox(off)
-                .label(crate::i18n::tr(
-                    "Ne pas relocaliser une vidéo PiP ou plein écran ici",
-                ))
-                .size(size * 1.2)
+            row![super::touch::reach(tick, reach), label.height(reach)]
                 .spacing(size * 0.6)
-                .text_size(crate::ui::tokens::ts(size * 0.85))
-                .font(self.panorama_font())
-                .on_toggle(|v| wrap(PMsg::NoRelocate(v)))
-                .style(move |_, st| {
-                    let checked = match st {
-                        iced::widget::checkbox::Status::Active { is_checked }
-                        | iced::widget::checkbox::Status::Hovered { is_checked }
-                        | iced::widget::checkbox::Status::Disabled { is_checked } => is_checked,
-                    };
-                    iced::widget::checkbox::Style {
-                        background: if checked { accent } else { fx::alpha(fg, 0.08) }.into(),
-                        icon_color: ink,
-                        border: Border::default()
-                            .rounded(size * 0.3)
-                            .width(1.5)
-                            .color(if checked { accent } else { fx::alpha(fg, 0.45) }),
-                        text_color: Some(fx::alpha(fg, 0.65)),
-                    }
-                }),
+                .align_y(Alignment::Center),
         )
     }
 
@@ -2988,6 +3091,8 @@ impl App {
     }
 }
 
+/// Largeur dessinée de la languette des notifications.
+const TAB: f32 = 24.0;
 /// Bords suivis sur les pages du Panorama.
 const EDGES: &[Edge] = &[Edge::Top, Edge::Right];
 
@@ -3060,8 +3165,8 @@ mod capture_tests {
         assert!(video.rect.y > col.rect.y && video.rect.x >= col.rect.x);
         assert!(video.rect.x + video.rect.w <= col.rect.x + col.rect.w + 0.5);
         assert!((video.rect.w / video.rect.h - 16.0 / 9.0).abs() < 0.01);
-        // Page Fenêtres du bloc : la vidéo reste en cours, cachée sous le
-        // Panorama (pas rendue) ; retour aux touches, retour à la colonne.
+        // Page Fenêtres du bloc : la vidéo reste en cours, en
+        // coulisses (pas rendue) ; retour aux touches, retour à la colonne.
         let _ = app.panorama_update(PMsg::ShortcutsPage(1));
         assert!(app.panorama.video.is_some());
         assert!(app.pip_target().is_none());
@@ -3170,6 +3275,53 @@ mod capture_tests {
             "sortie de plein écran après transfert confirmé"
         );
         assert!(app.panorama.capture_host.is_none());
+    }
+
+    /// Le Panorama est sous les fenêtres : la vidéo qu'aucune zone ne montre
+    /// part en coulisses, et un seul trajet est en route à la fois.
+    #[test]
+    fn hidden_video_goes_backstage_and_comes_back() {
+        assert_eq!(
+            super::super::SURFACE_LAYER,
+            iced_layershell::reexport::Layer::Bottom
+        );
+        let mut app = app();
+        {
+            let c = &mut std::sync::Arc::make_mut(&mut app.cfg).general.panorama;
+            c.layout = Layout::Dashboard;
+            c.design.set("shortcut_profile", "system").unwrap();
+        }
+        let _ = app.panorama_update(snapshot());
+        let state = |app: &App| {
+            let v = app.panorama.video.as_ref().unwrap();
+            (v.hidden, v.moving, v.placed.is_some())
+        };
+        assert_eq!(state(&app), (false, true, true), "adoption en route");
+        // Page sans lecteur pendant l'adoption : elle attend sa fin.
+        let _ = app.panorama_update(PMsg::ShortcutsPage(1));
+        assert_eq!(state(&app), (false, true, true));
+        let _ = app.panorama_update(PMsg::CapturePlaced("0x42".into(), Ok(())));
+        assert_eq!(state(&app), (true, true, false), "en coulisses");
+        let _ = app.panorama_update(PMsg::VideoPlaced(Ok(())));
+        assert_eq!(state(&app), (true, false, false));
+        let _ = app.panorama_update(PMsg::ShortcutsPage(0));
+        assert_eq!(state(&app), (false, true, true), "revenue à sa zone");
+        let _ = app.panorama_update(PMsg::VideoPlaced(Ok(())));
+        // Volet des notifications ouvert : la vidéo le couvrirait.
+        let s = app.panorama_surfs().remove(0);
+        assert_eq!(
+            app.panorama_surface_holes(&s, &app.panorama_geo(&s)).len(),
+            1
+        );
+        let _ = app.panorama_update(PMsg::Notifs(Some(s.key.clone())));
+        assert_eq!(state(&app), (true, true, false));
+        assert!(
+            app.panorama_surface_holes(&s, &app.panorama_geo(&s))
+                .is_empty()
+        );
+        let _ = app.panorama_update(PMsg::VideoPlaced(Ok(())));
+        let _ = app.panorama_update(PMsg::Notifs(None));
+        assert_eq!(state(&app), (false, true, true));
     }
 
     #[test]

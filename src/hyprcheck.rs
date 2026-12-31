@@ -119,7 +119,7 @@ pub struct Owned {
     /// Libellé de l'action (`keymap::FILES_LABEL`), traduit à l'affichage.
     pub label: &'static str,
     pub combo: String,
-    /// Fin de la note laissée sur la ligne commentée (« ouvre hyprdesk-scout »).
+    /// Fin de la note laissée sur la ligne commentée (« ouvre kinesis-scout »).
     pub does: &'static str,
 }
 
@@ -132,7 +132,7 @@ pub fn owned_keys(keys: &crate::config::Keys) -> Vec<Owned> {
             key: "keys.files",
             label: crate::keymap::FILES_LABEL,
             combo: keys.files.trim().to_string(),
-            does: "ouvre hyprdesk-scout",
+            does: "ouvre kinesis-scout",
         });
     }
     if !keys.terminal.trim().is_empty() {
@@ -148,7 +148,7 @@ pub fn owned_keys(keys: &crate::config::Keys) -> Vec<Owned> {
             key: "keys.perfmon",
             label: crate::keymap::PERFMON_LABEL,
             combo: keys.perfmon.trim().to_string(),
-            does: "ouvre HyprPerf (hyprdesk perfmon)",
+            does: "ouvre KPerf (hyprdesk perfmon)",
         });
     }
     v
@@ -1023,7 +1023,7 @@ end)
         let fixes = vec![x.fix.clone().unwrap()];
         let (out, n) = commented(binds, "binds.lua", &fixes);
         assert_eq!(n, 1);
-        assert!(out.contains("    -- hl.bind(\"SUPER + E\", hl.dsp.exec_cmd(\"thunar\")) -- hyprdesk : SUPER + E ouvre hyprdesk-scout (keys.files)\n"), "{out}");
+        assert!(out.contains("    -- hl.bind(\"SUPER + E\", hl.dsp.exec_cmd(\"thunar\")) -- hyprdesk : SUPER + E ouvre kinesis-scout (keys.files)\n"), "{out}");
         assert!(out.contains("\nhl.bind(\"SUPER + Return\""));
         // Relue : plus de doublon.
         let again: Vec<_> = crate::keymap::parse_source(&out)

@@ -27,7 +27,7 @@ const GAP: f32 = 8.0;
 /// Marge du bloc autour des touches.
 const BEZEL: f32 = 10.0;
 /// Rang des points de page (plusieurs pages).
-const DOTS: f32 = 30.0;
+const DOTS: f32 = super::super::touch::PAGER;
 /// Touche lourde armée (éteindre, redémarrer) : un second appui lance.
 const ARMED: Duration = Duration::from_secs(4);
 /// Avis d'un lancement manqué.

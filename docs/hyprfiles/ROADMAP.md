@@ -1,4 +1,4 @@
-# Roadmap de HyprFiles
+# Roadmap de KFiles
 
 ## Disponible dans le binaire
 
@@ -12,7 +12,7 @@
 
 ## À développer ou valider
 
-- **Gestion locale** · déplacement de dossiers entre volumes, résolution interactive des conflits avec remplacement, fusion et aperçu, historique durable et reprise des opérations après interruption, renommage par lots, permissions, ACL et archives. La conservation des xattrs est vérifiée pour les déplacements intervolumes de fichiers et de liens.
+- **Gestion locale** · résolution interactive des conflits avec remplacement, fusion et aperçu, historique durable et reprise des opérations après interruption, renommage par lots, permissions, ACL et archives. La conservation des xattrs est vérifiée pour les déplacements intervolumes.
 - **Navigation et organisation** · réorganisation et épinglage des onglets, réorganisation des favoris, redimensionnement par glissement, colonnes de métadonnées extensibles, tri secondaire, groupement, règles de raccourcis configurables et autocomplétion des chemins.
 - **Miniatures et aperçus** · cache disque Freedesktop, décodage réduit dès la lecture pour davantage de formats, lecture audio et vidéo intégrée, GIF animé, aperçus bureautiques et de contenu d’archives, EXIF et sommes de contrôle.
 - **Système** · montage et éjection UDisks2, favoris réseau et reconnexion, presse-papiers de fichiers interapplications et glisser-déposer Wayland dans les deux sens. Le backend reçoit `FileDropped` quand winit transmet un dépôt. La version Wayland utilisée ne fournit pas cette chaîne complète.

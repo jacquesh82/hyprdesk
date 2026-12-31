@@ -52,7 +52,7 @@ impl Kind {
         let id = desktop_id.trim_end_matches(".desktop").to_ascii_lowercase();
         let last = id.rsplit('.').next().unwrap_or(&id);
         match last {
-            "hyprfiles" | "hyprdesk-scout" => Self::Scout,
+            "hyprfiles" | "kinesis-scout" | "hyprdesk-scout" => Self::Scout,
             "thunar" => Self::Thunar,
             "nautilus" => Self::Nautilus,
             "dolphin" => Self::Dolphin,
@@ -63,7 +63,7 @@ impl Kind {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Scout => "HyprFiles",
+            Self::Scout => "KFiles",
             Self::Thunar => "Thunar",
             Self::Nautilus => "Nautilus",
             Self::Dolphin => "Dolphin",
@@ -133,9 +133,8 @@ pub fn chosen(apps: &std::collections::BTreeMap<String, String>) -> Option<Strin
     apps.get("files")
         .cloned()
         .or_else(|| {
-            (crate::launch::executable("hyprdesk-scout")
-                && crate::launch::find_desktop_file(SCOUT_DESKTOP_ID).is_some())
-            .then(|| SCOUT_DESKTOP_ID.to_owned())
+            (scout_installed() && crate::launch::find_desktop_file(SCOUT_DESKTOP_ID).is_some())
+                .then(|| SCOUT_DESKTOP_ID.to_owned())
         })
         .or_else(|| crate::apps::role("files").and_then(crate::apps::system_default))
         .map(|v| v.trim_end_matches(".desktop").to_string())
@@ -241,11 +240,17 @@ pub fn browse(
 // -- Raccourci des fichiers (`keys.files`, MLG-441) -----------------------------
 
 /// Programme de HyprFiles.
-pub const SCOUT_PROGRAM: &str = "hyprdesk-scout";
+const SCOUT_PROGRAM: &str = "kinesis-scout";
 
-/// HyprFiles est installé (`hyprdesk-scout` dans le PATH).
+/// Le programme de HyprFiles tel qu'il est installé : son nom, ou celui
+/// d'avant pour un HyprFiles plus ancien que hyprdesk.
+pub fn scout_program() -> String {
+    crate::companion::dans_le_path(SCOUT_PROGRAM).unwrap_or_else(|| SCOUT_PROGRAM.into())
+}
+
+/// HyprFiles est installé (`kinesis-scout` dans le PATH).
 pub fn scout_installed() -> bool {
-    crate::launch::executable(SCOUT_PROGRAM)
+    crate::companion::dans_le_path(SCOUT_PROGRAM).is_some()
 }
 
 /// Ce que `hyprdesk files` ouvre.
@@ -253,7 +258,7 @@ pub fn scout_installed() -> bool {
 pub enum FilesOpen {
     /// HyprFiles, sans argument : sa dernière fenêtre, ou une neuve.
     Scout,
-    /// hyprdesk-scout absent : le gestionnaire choisi dans Réglages →
+    /// kinesis-scout absent : le gestionnaire choisi dans Réglages →
     /// Applications (identifiant de son entrée).
     Chosen(String),
     /// Ni l'un ni l'autre : le dossier personnel, par l'association du système.
@@ -291,7 +296,8 @@ pub fn open_files(
         .unwrap_or_else(|| "/".into());
     match files_plan(scout_installed(), chosen(apps).as_deref()) {
         FilesOpen::Scout => {
-            crate::hypr::exec(SCOUT_PROGRAM).or_else(|_| detached(SCOUT_PROGRAM, [""; 0]))
+            let scout = scout_program();
+            crate::hypr::exec(&scout).or_else(|_| detached(&scout, [""; 0]))
         }
         FilesOpen::Chosen(id) => match command() {
             Some(cmd) => {
@@ -311,14 +317,11 @@ pub fn files_key_line(key: &str, scout: bool, chosen: Option<&str>) -> Option<(b
         return None;
     }
     Some(match files_plan(scout, chosen) {
-        FilesOpen::Scout => (
-            true,
-            crate::tr!("{k} ouvre HyprFiles (hyprdesk-scout)", k = k),
-        ),
+        FilesOpen::Scout => (true, crate::tr!("{k} ouvre KFiles (kinesis-scout)", k = k)),
         FilesOpen::Chosen(id) => (
             false,
             crate::tr!(
-                "hyprdesk-scout absent : {k} ouvre {m}, le gestionnaire choisi (Réglages → Applications)",
+                "kinesis-scout absent : {k} ouvre {m}, le gestionnaire choisi (Réglages → Applications)",
                 k = k,
                 m = manager_name(&id)
             ),
@@ -326,7 +329,7 @@ pub fn files_key_line(key: &str, scout: bool, chosen: Option<&str>) -> Option<(b
         FilesOpen::Home => (
             false,
             crate::tr!(
-                "hyprdesk-scout absent et aucun gestionnaire choisi : {k} ouvre le dossier personnel",
+                "kinesis-scout absent et aucun gestionnaire choisi : {k} ouvre le dossier personnel",
                 k = k
             ),
         ),
@@ -582,7 +585,7 @@ fn settle_show(scout: bool, data: &Path) -> Result<(), String> {
         }
         // Un HyprFiles qui ne connaît pas le service refuse l'option : rien
         // n'est posé.
-        return run_to_end(SCOUT_PROGRAM, [show::OPTION, "on"]);
+        return run_to_end(&scout_program(), [show::OPTION, "on"]);
     }
     if show::disable(data).map_err(|e| e.to_string())? {
         // dbus-broker ne relit les services que si on le lui demande.
@@ -741,7 +744,7 @@ fn manager_lines(e: &Etat) -> Vec<(bool, String)> {
         out.push(if e.shows {
             (
                 true,
-                tr("Afficher dans le dossier, depuis une autre application : HyprFiles")
+                tr("Afficher dans le dossier, depuis une autre application : KFiles")
                     .to_string(),
             )
         } else {
@@ -751,10 +754,10 @@ fn manager_lines(e: &Etat) -> Vec<(bool, String)> {
                     .to_string(),
             )
         });
-        out.push((true, tr("Coup d'œil : espace dans HyprFiles").to_string()));
+        out.push((true, tr("Coup d'œil : espace dans KFiles").to_string()));
         out.push((
             true,
-            tr("Thème : HyprFiles suit la palette publiée par hyprdesk").to_string(),
+            tr("Thème : KFiles suit la palette publiée par hyprdesk").to_string(),
         ));
         return out;
     }
@@ -910,9 +913,9 @@ mod tests {
         let path = PathBuf::from(std::ffi::OsString::from_vec(b"/tmp/essai \xff".to_vec()));
         assert_eq!(Kind::of(SCOUT_DESKTOP_ID), Kind::Scout);
         assert_eq!(
-            reveal_plan(Kind::Scout, "hyprdesk-scout", &path),
+            reveal_plan(Kind::Scout, "kinesis-scout", &path),
             Reveal::Scout {
-                program: "hyprdesk-scout".into(),
+                program: "kinesis-scout".into(),
                 path
             }
         );
@@ -1071,7 +1074,7 @@ mod tests {
         // Ce que doctor et Réglages → Applications en disent.
         let (ok, t) = files_key_line("SUPER + E", true, Some(SCOUT_DESKTOP_ID)).unwrap();
         assert!(
-            ok && t.contains("SUPER + E") && t.contains("hyprdesk-scout"),
+            ok && t.contains("SUPER + E") && t.contains("kinesis-scout"),
             "{t}"
         );
         let (ok, t) = files_key_line("SUPER + E", false, Some("thunar")).unwrap();
@@ -1087,10 +1090,10 @@ mod tests {
         };
         let l = lines(&e);
         assert!(
-            l.last().unwrap().1.contains("hyprdesk-scout absent"),
+            l.last().unwrap().1.contains("kinesis-scout absent"),
             "{l:?}"
         );
-        assert!(rapport(&e).contains("✗ hyprdesk-scout absent"));
+        assert!(rapport(&e).contains("✗ kinesis-scout absent"));
     }
 
     #[test]

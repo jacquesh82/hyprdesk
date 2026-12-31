@@ -33,6 +33,7 @@ mod model;
 mod network;
 mod occupancy;
 mod operations;
+mod pace;
 mod player;
 mod plugins;
 mod pointer;
@@ -127,11 +128,11 @@ fn main() -> std::process::ExitCode {
         return match result {
             Ok(status) if status.success() => std::process::ExitCode::SUCCESS,
             Ok(status) => {
-                eprintln!("hyprdesk-scout: {status}");
+                eprintln!("kinesis-scout: {status}");
                 std::process::ExitCode::FAILURE
             }
             Err(error) => {
-                eprintln!("hyprdesk-scout: {error}");
+                eprintln!("kinesis-scout: {error}");
                 std::process::ExitCode::FAILURE
             }
         };
@@ -182,13 +183,13 @@ fn run(
         }
         // Un dépôt va à une fenêtre ouverte : sans HyprFiles lancé, rien à faire.
         Ok(_) if dropping => {
-            eprintln!("hyprdesk-scout: no HyprFiles window to drop into");
+            eprintln!("kinesis-scout: no KFiles window to drop into");
             return std::process::ExitCode::FAILURE;
         }
         Ok(ipc::Endpoint::Server(server)) => Some(server),
         Ok(ipc::Endpoint::Disabled) => None,
         Err(error) => {
-            eprintln!("hyprdesk-scout · IPC: {error}");
+            eprintln!("kinesis-scout · IPC: {error}");
             return std::process::ExitCode::FAILURE;
         }
     };
@@ -207,7 +208,7 @@ fn run(
     .run();
     hyprdesk_files::bridge::clear_selection();
     if let Err(error) = result {
-        eprintln!("hyprdesk-scout: {error}");
+        eprintln!("kinesis-scout: {error}");
         return std::process::ExitCode::FAILURE;
     }
     std::process::ExitCode::SUCCESS

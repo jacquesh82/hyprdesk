@@ -60,7 +60,7 @@ pub fn origin_text(origin: &str) -> &'static str {
         "timer" => tr("minuteur"),
         "settings" => tr("Réglages"),
         "bar" => tr("barre"),
-        "hyprfiles" => tr("HyprFiles"),
+        "hyprfiles" => tr("KFiles"),
         _ => tr("ligne de commande"),
     }
 }
@@ -365,7 +365,7 @@ pub fn tilde(p: &Path, home: &Path) -> String {
 pub fn source_origin_text(o: SourceOrigin) -> &'static str {
     match o {
         SourceOrigin::Settings => tr("Réglages"),
-        SourceOrigin::HyprFiles => tr("HyprFiles"),
+        SourceOrigin::HyprFiles => tr("KFiles"),
     }
 }
 
@@ -950,10 +950,7 @@ pub fn status_lines(o: &super::Options) -> Vec<String> {
     out.push(tr("Dossiers sauvegardés :").to_string());
     out.extend(list.iter().map(|s| source_line(s, &home)));
     if let Some(e) = error {
-        out.push(crate::tr!(
-            "  sélections de HyprFiles illisibles : {e}",
-            e = e
-        ));
+        out.push(crate::tr!("  sélections de KFiles illisibles : {e}", e = e));
     } else if !list.iter().any(Source::passed) {
         out.push(format!(
             "  {}",

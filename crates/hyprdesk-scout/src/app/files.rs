@@ -60,19 +60,11 @@ impl App {
                 admin.error = None;
                 let operation = admin.retry.operation.clone();
                 let password = std::mem::take(&mut admin.password);
-                let job = self.id();
-                let cancel = Cancel::default();
-                self.jobs.push_back(Job {
-                    id: job,
-                    total: operation.len(),
-                    progress: operations::Progress::default(),
-                    cancel: cancel.clone(),
-                    outcome: None,
-                    operation: operation.operation(),
-                    privileged: true,
-                });
+                let job = Job::new(self.id(), operation.operation(), true);
+                let (id_job, cancel) = (job.id, job.cancel.clone());
+                self.jobs.push_back(job);
                 return Task::stream(crate::admin::run(operation, password, cancel))
-                    .map(move |event| Message::Admin(id, job, event));
+                    .map(move |event| Message::Admin(id, id_job, event));
             }
             FileAction::Copy(cut) => {
                 browser.dialog = None;
@@ -98,7 +90,7 @@ impl App {
                         // Une erreur ne se montre pas : la copie interne sert.
                         |result| {
                             if let Err(e) = result {
-                                eprintln!("hyprdesk-scout: clipboard: {e}");
+                                eprintln!("kinesis-scout: clipboard: {e}");
                             }
                             Message::Noop
                         },
@@ -416,11 +408,26 @@ impl App {
                 }
                 browser.status = Some(self.lang.get("Nothing to redo").into());
             }
-            FileAction::CancelJob => {
-                for job in self.jobs.iter().filter(|job| {
-                    job.outcome.is_none() && (job.privileged || Some(job.id) == self.active_job)
-                }) {
+            FileAction::PauseJob(job, on) => {
+                if let Some(job) = self.running_job(job)
+                    && (job.pausable() || !on)
+                {
+                    job.pause(on);
+                }
+            }
+            FileAction::StopJob(id) => {
+                if let Some(job) = self.running_job(id) {
                     job.cancel.store(true, Ordering::Relaxed);
+                } else if let Some(job) = self
+                    .jobs
+                    .iter_mut()
+                    .find(|job| job.id == id && job.outcome.is_none())
+                {
+                    // Encore dans la file : rien n'a commencé.
+                    job.outcome = Some(operations::Outcome {
+                        cancelled: true,
+                        ..Default::default()
+                    });
                 }
             }
         }

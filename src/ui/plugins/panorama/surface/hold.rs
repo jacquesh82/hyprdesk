@@ -105,8 +105,17 @@ impl Widget<Msg, iced::Theme, iced::Renderer> for Hold<'_> {
                     }
                     _ => (cursor.position(), None),
                 };
+                // Un curseur tenu se règle : ce n'est pas un appui long.
                 if let Some(p) = p.filter(|p| b.contains(*p))
                     && s.start.is_none()
+                    && !super::touch::grabs(
+                        &self.content,
+                        &tree.children[0],
+                        layout,
+                        p,
+                        viewport,
+                        renderer,
+                    )
                 {
                     let now = Instant::now();
                     *s = State {

@@ -688,9 +688,15 @@ impl Ctx {
                 "hl.dsp.focus({ monitor = \"+1\" })",
                 &["focus({monitor="],
             )],
+            // Workspaces déjà sur ALT (Kinesis) : ALT + ALT serait la
+            // touche de « Passer à l'écran suivant ».
             "mon-window" => vec![want(
                 "",
-                format!("{ws} + ALT + semicolon"),
+                if ws.split('+').any(|m| m.trim() == "ALT") {
+                    "SUPER + ALT + semicolon".into()
+                } else {
+                    format!("{ws} + ALT + semicolon")
+                },
                 "hl.dsp.window.move({ monitor = \"+1\" })",
                 &["window.move({monitor="],
             )],
@@ -1286,6 +1292,10 @@ pub struct Listed {
     /// retrouvé à sa ligne) : de quoi le modifier (MLG-116).
     pub bind: Option<(u32, String)>,
     pub category: Category,
+    /// L'appel, arguments compris (`scale("out")`) ; sans eux pour un
+    /// raccourci d'origine de Kinesis (`scale`), qui ne les dit pas. Vide
+    /// pour un raccourci de hyprdesk.
+    pub call: String,
     /// Actif hors plein bureau (no-desktop, launcher-only).
     pub outside: bool,
     /// Actif bureau affiché (full-desktop).
@@ -1397,6 +1407,7 @@ pub fn inventory(binds: &Value, source: &[SourceBind]) -> Vec<Listed> {
                 origin: Origin::Hyprdesk,
                 bind: None,
                 category: hyprdesk_category(desc),
+                call: String::new(),
                 outside: !inside,
                 desktop: inside || universal,
             }
@@ -1405,7 +1416,11 @@ pub fn inventory(binds: &Value, source: &[SourceBind]) -> Vec<Listed> {
             let call = src
                 .map(|s| s.call.trim_end_matches(')').to_string())
                 .unwrap_or_default();
+            use crate::declarations::raccourcis::{ORIGINE, quoi_d_origine};
             let what = match src {
+                Some(s) if s.file == ORIGINE => {
+                    crate::i18n::tr(quoi_d_origine(&s.action)).to_string()
+                }
                 Some(s) if s.action == "function" => {
                     crate::i18n::tr("une fonction Lua").to_string()
                 }
@@ -1428,6 +1443,10 @@ pub fn inventory(binds: &Value, source: &[SourceBind]) -> Vec<Listed> {
                 combo: shown,
                 category: category(&combo.1, &dsp, &call),
                 what,
+                call: match src {
+                    Some(s) if s.file != ORIGINE => s.call.clone(),
+                    _ => dsp.clone(),
+                },
                 origin: Origin::HyprlandLua(src.map(|s| (s.file.clone(), s.line))),
                 bind: src.map(|s| s.combo.clone()),
                 outside: !inside,
@@ -1655,6 +1674,18 @@ hl.bind(mainMod .. " + ampersand", hl.dsp.focus({ workspace = 1 }))
         assert_eq!(sub.category, Category::Workspaces);
         let d = inv.iter().find(|l| l.combo == "SUPER + D").unwrap();
         assert_eq!(d.category, Category::Hyprdesk);
+    }
+
+    #[test]
+    fn ecran_suivant_quand_les_workspaces_sont_sur_alt() {
+        let binds = serde_json::json!([
+            { "submap": "", "dispatcher": "HL.Dispatcher(focus)", "key": "", "keycode": 10, "modmask": 8 },
+        ]);
+        let p = plan(&Keys::default(), &binds, &[], &[], Style::Windows);
+        assert_eq!(find(&p, "mon-focus", "").combo, "ALT + semicolon");
+        let w = find(&p, "mon-window", "");
+        assert_eq!(w.combo, "SUPER + ALT + semicolon");
+        assert_eq!(w.state, State::Installed);
     }
 
     #[test]

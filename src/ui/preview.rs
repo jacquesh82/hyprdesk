@@ -45,7 +45,7 @@ struct Preview {
     dialogue: super::filechooser::Dialogue,
 }
 
-const SCENES: [&str; 263] = [
+const SCENES: [&str; 271] = [
     "desktop",
     "typography",
     "icons",
@@ -158,6 +158,7 @@ const SCENES: [&str; 263] = [
     "bar-menu-workspaces",
     "bar-menu-window",
     "bar-menu-help",
+    "bar-menu-desktop",
     "bar-menu-global",
     "bar-bottom",
     "bar-overflow",
@@ -219,6 +220,13 @@ const SCENES: [&str; 263] = [
     "fenetres-style",
     "fenetres-style-windows",
     "fenetres-style-macos",
+    "fenetres-style-kinesis",
+    "fenetres-assistant-modele",
+    "fenetres-assistant-fenetres",
+    "fenetres-assistant-mosaique",
+    "fenetres-assistant-gestes",
+    "fenetres-assistant-resume",
+    "fenetres-assistant-fait",
     "fenetres-apparence",
     "fenetres-regles",
     "curseur",
@@ -769,6 +777,7 @@ impl Preview {
                 monitor: crate::i18n::tr("APERÇU").into(),
                 windows: if id == 1 { 2 } else { 0 },
                 fullscreen: false,
+                layout: "master".into(),
             })
             .collect();
         if let Ok(name) = std::env::var("HYPRDESK_PREVIEW_THEME") {
@@ -1242,6 +1251,13 @@ impl Preview {
             "fenetres-style"
             | "fenetres-style-windows"
             | "fenetres-style-macos"
+            | "fenetres-style-kinesis"
+            | "fenetres-assistant-modele"
+            | "fenetres-assistant-fenetres"
+            | "fenetres-assistant-mosaique"
+            | "fenetres-assistant-gestes"
+            | "fenetres-assistant-resume"
+            | "fenetres-assistant-fait"
             | "fenetres-apparence"
             | "fenetres-regles" => Some("windows"),
             "curseur" | "gestes" => Some("input"),
@@ -1331,7 +1347,7 @@ impl Preview {
                 app("thunderbird", "Thunderbird", &["mail"]),
                 app(
                     "io.github.jacquesh82.HyprFiles",
-                    "HyprFiles",
+                    "KFiles",
                     &["scout", "fichiers"],
                 ),
             ]);
@@ -1723,10 +1739,10 @@ impl Preview {
             self.app.apps = Arc::new(vec![
                 app(
                     "io.github.jacquesh82.HyprFiles",
-                    "HyprFiles",
+                    "KFiles",
                     "system-file-manager-symbolic",
                     &["scout", "fichiers", "dossiers", "explorateur"],
-                    "hyprdesk-scout",
+                    "kinesis-scout",
                 ),
                 app("firefox", "Firefox", "firefox", &[], "firefox"),
                 app(
@@ -2257,6 +2273,49 @@ impl Preview {
                 &[],
                 crate::window_profile::style(&self.app.cfg),
             );
+            // Les raccourcis d'origine de Kinesis : le zoom du workspace.
+            if SCENES[self.scene] == "fenetres-style-kinesis" {
+                let bind = |m: u32, key: &str, code: u32, d: &str| {
+                    serde_json::json!({ "submap": "", "description": "", "modmask": m,
+                        "key": key, "keycode": code, "dispatcher": format!("HL.Dispatcher({d})") })
+                };
+                let mut binds = vec![
+                    bind(8, "", 20, "scale"),
+                    bind(8, "", 21, "scale"),
+                    bind(8, "", 19, "scale"),
+                    bind(8, "A", 0, "atlas"),
+                    bind(8, "mouse:272", 0, "pan"),
+                    bind(8, "Right", 0, "focus"),
+                    bind(8, "Left", 0, "focus"),
+                ];
+                for c in 10..19 {
+                    binds.push(bind(8, "", c, "focus"));
+                    binds.push(bind(9, "", c, "move"));
+                }
+                let binds = serde_json::Value::from(binds);
+                let source: Vec<_> = binds
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|b| {
+                        Some(crate::keymap::SourceBind {
+                            combo: (b["modmask"].as_u64()? as u32, crate::hypr::bind_key(b)?),
+                            line: 0,
+                            action: String::new(),
+                            call: String::new(),
+                            file: crate::declarations::raccourcis::ORIGINE.into(),
+                        })
+                    })
+                    .collect();
+                self.app.key_report.essentials = crate::essentials::plan(
+                    &self.app.cfg.general.keys,
+                    &binds,
+                    &source,
+                    &[],
+                    crate::window_profile::style(&self.app.cfg),
+                );
+                self.app.key_report.hyprland = crate::essentials::inventory(&binds, &source);
+            }
         }
         // Fenêtres, curseur, environnement (MLG-141, 142, 144) : valeurs
         // d'exemple, l'aperçu ne lit pas Hyprland.
@@ -2444,6 +2503,28 @@ impl Preview {
                 ));
             }
         }
+        // L'assistant du style : chaque étape, vers macOS (ou en mosaïque).
+        self.app.fenetres_assistant = None;
+        if let Some(etape) = SCENES[self.scene].strip_prefix("fenetres-assistant-") {
+            use crate::window_profile::Profile;
+            use plugins::windows::assistant::{Etape, Msg as A};
+            self.app.subtabs.insert("windows", "style");
+            if let Some(p) = self.app.panel.as_mut() {
+                p.input.cur = Some(Default::default());
+                p.input.touchpad = true;
+            }
+            let _ = self.app.style_assistant_update(A::Ouvrir);
+            if etape != "mosaique" {
+                let _ = self.app.style_assistant_update(A::Modele(Profile::Macos));
+            }
+            let _ = self.app.style_assistant_update(A::Aller(match etape {
+                "modele" => Etape::Modele,
+                "fenetres" | "mosaique" => Etape::Fenetres,
+                "gestes" => Etape::Gestes,
+                "resume" => Etape::Resume,
+                _ => Etape::Fait,
+            }));
+        }
         // Clavier et souris : la configuration de l'utilisateur (l'aperçu ne
         // lit pas Hyprland) et les dispositions de xkeyboard-config.
         if matches!(
@@ -2592,6 +2673,7 @@ impl Preview {
             && let Some(p) = self.app.panel.as_mut()
         {
             p.about.facts = Some(super::plugins::about::Facts {
+                base: false,
                 os: "Arch Linux".into(),
                 kernel: "7.2.15-arch1-1".into(),
                 hyprland: "v0.57.0 (3f1a2c4)".into(),
@@ -4214,6 +4296,7 @@ impl Preview {
                         monitor: crate::i18n::tr("APERÇU").into(),
                         windows: 1,
                         fullscreen: false,
+                        layout: String::new(),
                     })
                     .collect();
                 if let Some((_, entries)) =
@@ -4262,6 +4345,21 @@ impl Preview {
                 let _ = self.app.open_popover(
                     self.bar,
                     popover::menu_key("barclock"),
+                    popover::Kind::Menu {
+                        entries,
+                        source: popover::MenuSource::Module,
+                    },
+                );
+                let _ = self.app.refresh_popover_anchor();
+            }
+            // Menu du module « bureau » : modes et rangements, ceux en place
+            // cochés. Ancré au module, comme son clic.
+            if SCENES[self.scene] == "bar-menu-desktop" {
+                let monitor = self.app.bar_surfaces[&self.bar].monitor.clone();
+                let entries = super::plugins::bar::menus::desktop_entries(&self.app, &monitor);
+                let _ = self.app.open_popover(
+                    self.bar,
+                    "desktop".into(),
                     popover::Kind::Menu {
                         entries,
                         source: popover::MenuSource::Module,
@@ -4636,6 +4734,7 @@ impl Preview {
                         monitor: self.app.monitors[0].name.clone(),
                         windows: 0,
                         fullscreen: false,
+                        layout: String::new(),
                     }));
                 for i in 0..10 {
                     let id = format!("preview-module-{i}");
@@ -4765,6 +4864,7 @@ impl Preview {
                     monitor: self.app.monitors[0].name.clone(),
                     windows: 1,
                     fullscreen: false,
+                    layout: String::new(),
                 })
                 .collect();
             let mut m = if SCENES[self.scene] == "menu-espace" {
@@ -4944,6 +5044,47 @@ impl Preview {
                 ratio,
             })
             .collect();
+            // Les tuiles d'une seule mesure ; la température de la carte
+            // graphique manque, comme sur un poste qui ne la donne pas : sa
+            // case reste vide et les suivantes s'affichent.
+            let one = |label: &str, value: String, ratio: Option<f32>| crate::widgets::SysLine {
+                label: label.into(),
+                value,
+                ratio,
+            };
+            self.app.panorama.sys_ids = [
+                ("cpu", one("CPU", "12 %".into(), Some(0.12))),
+                (
+                    "ram",
+                    one("RAM", format!("6.4 {gib} / 32.0 {gib}"), Some(0.2)),
+                ),
+                ("gpu", one("GPU", "35 %".into(), Some(0.35))),
+                (
+                    "vram",
+                    one("VRAM", format!("1.3 {gib} / 8.0 {gib}"), Some(0.16)),
+                ),
+                ("cpu_temp", one("CPU °C", "47.4 °C".into(), Some(0.47))),
+                (
+                    "disk",
+                    one("/", format!("128.0 {gib} / 512.0 {gib}"), Some(0.25)),
+                ),
+                (
+                    "load",
+                    one(crate::i18n::tr("Charge"), "0.42 0.38 0.35".into(), None),
+                ),
+            ]
+            .map(|(id, line)| (id.to_string(), line))
+            .into();
+            for line in self.app.panorama.sys_ids.values() {
+                if let Some(v) = line.ratio {
+                    self.app.panorama.history.insert(
+                        line.label.clone(),
+                        (0..60)
+                            .map(|n| (v + ((n as f32 * 0.31).sin() * 0.08)).clamp(0.0, 1.0))
+                            .collect(),
+                    );
+                }
+            }
             let preset = SCENES[self.scene].trim_start_matches("panorama-");
             if crate::panorama::design::PRESETS.contains(&preset) {
                 let c = &mut Arc::make_mut(&mut self.app.cfg).general.panorama;
@@ -5514,7 +5655,7 @@ impl Preview {
             Msg::Panorama(m) => {
                 use panorama::PMsg;
                 match m {
-                    m @ (PMsg::Swipe(..) | PMsg::Goto(..) | PMsg::Pressed) => {
+                    m @ (PMsg::Swipe(..) | PMsg::Goto(..) | PMsg::Pressed | PMsg::Seek(_)) => {
                         return self
                             .app
                             .panorama_update(m)
@@ -5557,6 +5698,13 @@ impl Preview {
                         let next = ids[(cur + d).rem_euclid(ids.len() as i32) as usize].0;
                         let l = c.layout;
                         c.set_pane(l, i, next);
+                    }
+                    // Pas de lecteur derrière : la barre reste où on la laisse.
+                    PMsg::SeekEnd => {
+                        let at = self.app.panorama.seek.take();
+                        if let (Some(at), Some(m)) = (at, self.app.panorama.media.as_mut()) {
+                            m.position = Some(at.round() as i64);
+                        }
                     }
                     PMsg::Control("PlayPause") => {
                         if let Some(m) = self.app.panorama.media.as_mut() {
@@ -5633,6 +5781,13 @@ impl Preview {
                     popover::Request::Calendar => popover::Kind::Calendar,
                     popover::Request::Widget(id) => popover::Kind::Widget(id),
                     popover::Request::Workspaces => popover::Kind::Workspaces,
+                    popover::Request::Desktop => popover::Kind::Menu {
+                        entries: super::plugins::bar::menus::desktop_entries(
+                            &self.app,
+                            &self.app.bar_surfaces[&self.bar].monitor,
+                        ),
+                        source: popover::MenuSource::Module,
+                    },
                     popover::Request::Overflow => {
                         popover::Kind::Overflow(self.app.bar_overflow_items(self.bar))
                     }

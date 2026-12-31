@@ -5,7 +5,8 @@
 use hyprdesk_store::config::Theme as Choix;
 use hyprdesk_theme_client::Palette;
 use iced::widget::{button, container, text_input};
-use iced::{Background, Border, Color, Theme};
+use iced::{Background, Border, Color, Element, Theme};
+use wonderful_iced::halo;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Design {
@@ -95,7 +96,7 @@ impl Design {
 
     pub fn theme(&self) -> Theme {
         Theme::custom(
-            "HyprStore",
+            "KStore",
             iced::theme::Palette {
                 background: self.fond,
                 text: self.encre,
@@ -140,17 +141,17 @@ impl Design {
         }
     }
 
-    /// Squelette de chargement.
-    pub fn squelette(&self) -> impl Fn(&Theme) -> container::Style + 'static {
-        let r = self.releve;
-        move |_| container::Style {
-            background: Some(Background::Color(r)),
-            border: Border {
-                radius: 8.0.into(),
-                ..Default::default()
-            },
-            ..Default::default()
-        }
+    /// Voile de survol, en fondu, derrière une entrée ou une puce.
+    pub fn voile<'a, M: 'a>(
+        &self,
+        contenu: impl Into<Element<'a, M>>,
+        rayon: f32,
+    ) -> Element<'a, M> {
+        halo(contenu)
+            .color(self.encre)
+            .strength(0.08, 0.14)
+            .radius(rayon)
+            .into()
     }
 
     /// Message qui demande une action (back-end absent, démonstration).
@@ -182,53 +183,33 @@ impl Design {
     }
 
     /// Entrée de la navigation : choisie ou non. Le choix se lit aussi au
-    /// texte (gras) et au liseré, pas seulement à la couleur.
+    /// texte (gras) et au liseré, pas seulement à la couleur. Le survol vient
+    /// de [`Self::voile`].
     pub fn entree(
         &self,
         choisie: bool,
     ) -> impl Fn(&Theme, button::Status) -> button::Style + 'static {
-        let (a, e, r) = (self.accent, self.encre, self.releve);
-        move |_, st| {
-            let fond = if choisie {
-                Some(Background::Color(Color { a: 0.20, ..a }))
-            } else if matches!(st, button::Status::Hovered | button::Status::Pressed) {
-                Some(Background::Color(r))
-            } else {
-                None
-            };
-            button::Style {
-                background: fond,
-                text_color: e,
-                border: Border {
-                    color: if choisie { a } else { Color::TRANSPARENT },
-                    width: if choisie { 1.0 } else { 0.0 },
-                    radius: 8.0.into(),
-                },
-                ..Default::default()
-            }
+        let (a, e) = (self.accent, self.encre);
+        move |_, _| button::Style {
+            background: choisie.then_some(Background::Color(Color { a: 0.20, ..a })),
+            text_color: e,
+            border: Border {
+                color: if choisie { a } else { Color::TRANSPARENT },
+                width: if choisie { 1.0 } else { 0.0 },
+                radius: 8.0.into(),
+            },
+            ..Default::default()
         }
     }
 
-    /// Puce de filtre (catégories).
+    /// Puce de filtre (catégories). Le survol vient de [`Self::voile`].
     pub fn puce(
         &self,
         choisie: bool,
     ) -> impl Fn(&Theme, button::Status) -> button::Style + 'static {
-        let (a, sa, e, t, r) = (
-            self.accent,
-            self.sur_accent,
-            self.encre,
-            self.trait_,
-            self.releve,
-        );
-        move |_, st| button::Style {
-            background: Some(Background::Color(if choisie {
-                a
-            } else if matches!(st, button::Status::Hovered | button::Status::Pressed) {
-                r
-            } else {
-                Color::TRANSPARENT
-            })),
+        let (a, sa, e, t) = (self.accent, self.sur_accent, self.encre, self.trait_);
+        move |_, _| button::Style {
+            background: choisie.then_some(Background::Color(a)),
             text_color: if choisie { sa } else { e },
             border: Border {
                 color: if choisie { a } else { t },

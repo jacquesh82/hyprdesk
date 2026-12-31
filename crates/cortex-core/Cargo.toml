@@ -1,0 +1,23 @@
+[package]
+name = "cortex-core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "GPL-3.0-or-later"
+description = "Kinesis Cortex : types communs, événements, contrats de décision et budgets"
+publish = false
+
+# Socle du moteur Cortex, partagé par toutes les crates et toutes les
+# applications clientes (hyprdesk, kinesis, frost). Aucune dépendance hors
+# sérialisation : les types circulent sur l'IPC et doivent rester stables.
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[features]
+# Générateurs de données synthétiques reproductibles (tests, benchmarks).
+generateur = []
+
+[dev-dependencies]
+# Tests aller-retour des formats d'échange ; hors du graphe de production.
+serde_json = "1"

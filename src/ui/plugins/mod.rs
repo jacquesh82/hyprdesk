@@ -12,6 +12,7 @@ use iced::{Element, Task};
 
 use super::panel::Panel;
 use super::{App, Msg};
+use crate::compositeur::Compositeur;
 
 pub mod about;
 pub mod accessibility;
@@ -139,6 +140,35 @@ pub const BUILTIN: &[PluginInfo] = &[
     performance::INFO,
     hyprconfig::INFO,
 ];
+
+/// Ce qu'il faut à un compositeur pour qu'un réglage s'y montre.
+pub type Capacite = fn(Compositeur) -> bool;
+
+/// Paquets sans objet chez un compositeur, avec ce qu'il leur faut (MLG-800) :
+/// ni dans la navigation, ni dans la recherche, ni en ligne de commande.
+const SELON_COMPOSITEUR: &[(&str, Capacite)] = &[
+    // Le ménage de hyprland.lua, hyprpm et les options brutes de Hyprland.
+    ("hyprconfig", Compositeur::menage),
+];
+
+/// Le paquet a un objet chez ce compositeur.
+fn present_chez(id: &str, c: Compositeur) -> bool {
+    SELON_COMPOSITEUR
+        .iter()
+        .all(|(p, sait)| *p != id || sait(c))
+}
+
+/// Le paquet a un objet ici. Demandé pour chaque entrée de la navigation et de
+/// la recherche : le compositeur est relevé une fois.
+pub fn present(id: &str) -> bool {
+    static ICI: std::sync::OnceLock<Compositeur> = std::sync::OnceLock::new();
+    present_chez(id, *ICI.get_or_init(crate::compositeur::actuel))
+}
+
+/// Les paquets qui ont un objet ici, dans l'ordre des Réglages.
+pub fn presents() -> impl Iterator<Item = &'static PluginInfo> {
+    BUILTIN.iter().filter(|p| present(p.id))
+}
 
 /// Groupe de la navigation des Réglages : titre, paquets dans l'ordre.
 pub struct Group {
@@ -869,7 +899,7 @@ pub fn find(id: &str) -> Option<&'static PluginInfo> {
         "sauvegarde" | "sauvegardes" | "backups" | "restic" | "time-machine" => "backup",
         other => other,
     };
-    BUILTIN.iter().find(|p| p.id == id)
+    presents().find(|p| p.id == id)
 }
 
 /// Message d'un paquet, enveloppé dans `PanelMsg::Plugin`.

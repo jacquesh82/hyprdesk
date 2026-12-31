@@ -514,7 +514,7 @@ impl Store {
         };
         std::fs::create_dir_all(dir)?;
         let header = tr(
-            "-- Écrit par les préférences de HyprTerm, appliqué par-dessus hyprterm.lua.\n-- Pour écrire vos réglages à la main : hyprterm.lua, à côté.",
+            "-- Écrit par les préférences de KTerm, appliqué par-dessus hyprterm.lua.\n-- Pour écrire vos réglages à la main : hyprterm.lua, à côté.",
         );
         let text = format!("{header}\nreturn {}\n", lua_value(&self.settings, 0));
         let tmp = dir.join("settings.lua.new");

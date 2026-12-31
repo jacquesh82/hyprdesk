@@ -283,7 +283,7 @@ pub fn context(cfg: &Config, config_path: &std::path::Path) -> String {
         }
     );
     o += "## Paquets\n\n";
-    for p in crate::ui::plugins::BUILTIN {
+    for p in crate::ui::plugins::presents() {
         o += &format!(
             "- {} (`{}`) : {} — {}\n",
             p.label,
@@ -393,10 +393,10 @@ pub fn context(cfg: &Config, config_path: &std::path::Path) -> String {
          - `{p1}` : réglages générés par l'écran Réglages et `hyprdesk config` (ne pas éditer)\n\
          - `{p2}` : écrans, généré par hyprdesk (ne pas éditer)\n\
          - `{p3}` : plugins Lua de widgets\n",
-        p0 = config_path.display(),
-        p1 = crate::config::lua::settings_path(config_path).display(),
+        p0 = crate::config::depot::ou(config_path),
+        p1 = crate::config::depot::ou(&crate::config::lua::settings_path(config_path)),
         p2 = crate::screens::monitors_path(config_path).display(),
-        p3 = dir.join("hyprdesk/widgets").display()
+        p3 = crate::config::dossier_annexe(dir).join("widgets").display()
     );
     o += crate::i18n::tr(
         "\n## Index de fichiers (recherche :f du lanceur)\n\n\
@@ -426,22 +426,22 @@ pub fn context(cfg: &Config, config_path: &std::path::Path) -> String {
           - session : `hyprdesk lock`, `hyprdesk screens-off` ; mises à jour en attente : `hyprdesk updates`\n",
     );
     o += crate::i18n::tr(
-        "\n## HyprFiles (gestionnaire de fichiers)\n\n\
+        "\n## KFiles (gestionnaire de fichiers)\n\n\
           - `hyprdesk browse <dossier>` l'ouvre, `hyprdesk reveal <chemin>` y montre un fichier, `hyprdesk quicklook <fichier>` en donne l'aperçu\n\
           - `hyprdesk dirstats <dossier> --json` : ce qui occupe la place\n",
     );
     if crate::companion::term_command(&[]).is_some() {
         o += crate::i18n::tr(
-            "\n## HyprTerm (terminal)\n\n\
+            "\n## KTerm (terminal)\n\n\
               - réglages, profils, raccourcis et plugins : `hyprterm config list --json`, `hyprterm config set <clé> <valeur>`, `hyprterm config unset <clé>`\n\
               - profils : `hyprterm config add-profile <nom>`, `hyprterm config remove-profile <nom>` ; plugins : `hyprterm plugin list|enable|disable <id>` (l'allumer lui donne ses permissions : les dire avant)\n\
               - piloter les terminaux ouverts : `hyprterm @ ls`, `hyprterm @ new-tab`, `hyprterm @ split --right`, `hyprterm @ get-text --pane <n>`, `hyprterm @ send-text --pane <n> <texte>`\n\
-              - cette commande à distance est refusée au départ ; seul l'utilisateur la permet, dans les Préférences de HyprTerm (page Comportement)\n",
+              - cette commande à distance est refusée au départ ; seul l'utilisateur la permet, dans les Préférences de KTerm (page Comportement)\n",
         );
     }
     if crate::companion::store_command(&[]).is_some() {
         o += crate::i18n::tr(
-            "\n## HyprStore (centre logiciel)\n\n\
+            "\n## KStore (centre logiciel)\n\n\
               - `hyprstore --search <texte>`, `hyprstore --page mises-a-jour|installees|sources`, `hyprstore --app <source:identifiant>` : ouvre la fenêtre ; l'utilisateur installe lui-même\n",
         );
     }
@@ -449,7 +449,7 @@ pub fn context(cfg: &Config, config_path: &std::path::Path) -> String {
     // proposer des groupes depuis une conversation.
     if crate::companion::perfmon_installed() {
         o += crate::i18n::tr(
-            "\n## HyprPerf (moniteur système, cgroups)\n\n- `hyprdesk-perfmon snapshot` : la machine et ce qui y tourne (processeur, mémoire, pression, groupes systemd utilisateur et leurs plafonds, programmes les plus gourmands)\n- `hyprdesk-perfmon propose` : groupes de ressources (slices systemd utilisateur) proposés pour cette machine, vérifiés, sans rien créer\n- `hyprdesk-perfmon --tab performances|processus|groupes|regles` : ouvre la fenêtre ; la création d'un groupe se fait dans l'onglet Groupes\n- placer un programme dans un groupe : `systemd-run --user --scope --slice=<groupe>.slice -- <commande>` ; régler un groupe : `systemctl --user set-property [--runtime] <unité> CPUQuota=… MemoryHigh=…`\n",
+            "\n## KPerf (moniteur système, cgroups)\n\n- `kinesis-perfmon snapshot` : la machine et ce qui y tourne (processeur, mémoire, pression, groupes systemd utilisateur et leurs plafonds, programmes les plus gourmands)\n- `kinesis-perfmon propose` : groupes de ressources (slices systemd utilisateur) proposés pour cette machine, vérifiés, sans rien créer\n- `kinesis-perfmon --tab performances|processus|groupes|regles` : ouvre la fenêtre ; la création d'un groupe se fait dans l'onglet Groupes\n- placer un programme dans un groupe : `systemd-run --user --scope --slice=<groupe>.slice -- <commande>` ; régler un groupe : `systemctl --user set-property [--runtime] <unité> CPUQuota=… MemoryHigh=…`\n",
         );
     }
     o += &panorama_context(cfg);

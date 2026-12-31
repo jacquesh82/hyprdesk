@@ -1,7 +1,7 @@
 # Miroir public de HyprFiles (scripts/miroir.sh) : ce qui part de hyprdesk
-# vers github.com/jacquesh82/hyprfiles, aux mêmes chemins. Clés : voir
+# vers github.com/jacquesh82/kfiles, aux mêmes chemins. Clés : voir
 # hyprterm.liste.
-depot   jacquesh82/hyprfiles
+depot   jacquesh82/kfiles
 paquet  hyprdesk-scout
 membre  crates/hyprdesk-scout
 membre  crates/hyprdesk-compositeur
@@ -30,4 +30,4 @@ chemin  packaging/hyprfiles
 chemin  docs/hyprfiles
 chemin  LICENSE
 modele  hyprfiles
-installeur hyprfiles hyprdesk-scout hyprfiles io.github.jacquesh82.HyprFiles files the_default_file_manager
+installeur hyprfiles hyprdesk-scout kinesis-scout hyprfiles io.github.jacquesh82.HyprFiles files the_default_file_manager

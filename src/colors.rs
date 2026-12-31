@@ -264,11 +264,8 @@ pub fn import(config_path: &std::path::Path, file: &str) -> Result<String, Strin
             ));
         }
     }
-    let dir = config_path
-        .parent()
-        .unwrap_or(std::path::Path::new("."))
-        .join("hyprdesk")
-        .join("calibration");
+    let dir = config_path.parent().unwrap_or(std::path::Path::new("."));
+    let dir = crate::config::dossier_annexe(dir).join("calibration");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let dest = dir.join(src.file_name().unwrap_or_default());
     if dest != src {
@@ -645,6 +642,11 @@ impl State {
                 }
                 Some(a) => {
                     if o.failed || o.blocked {
+                        continue;
+                    }
+                    if let Some(e) = session_sans_gamma() {
+                        o.failed = true;
+                        reports.push((name, Some(e)));
                         continue;
                     }
                     if o.control.is_none()
@@ -1136,9 +1138,29 @@ pub fn icc_in_use(monitor: &str) -> Option<String> {
     None
 }
 
+/// `AQ_NO_ATOMIC=1` : Hyprland affiche par l'ancienne interface DRM, qui n'a
+/// pas de table gamma. Aucun écran ne l'aura avant une session sans elle.
+fn sans_atomique(kinesis: bool, valeur: Option<&std::ffi::OsStr>) -> bool {
+    !kinesis && valeur.is_some_and(|v| v == "1")
+}
+
+/// Pourquoi aucun écran de cette session ne peut avoir de table gamma, su
+/// d'avance : ni demande ni réglage enregistré pour rien.
+pub fn session_sans_gamma() -> Option<String> {
+    sans_atomique(crate::compositeur::kinesis(), std::env::var_os("AQ_NO_ATOMIC").as_deref()).then(|| {
+        crate::i18n::tr(
+            "Hyprland affiche sans tables gamma dans cette session (AQ_NO_ATOMIC=1, un contournement pour NVIDIA) : les couleurs ne peuvent pas changer tant que cette variable est posée",
+        )
+        .to_string()
+    })
+}
+
 /// Pourquoi Hyprland refuse la table gamma d'un écran. `had_size` : la
 /// taille de la table avait été reçue avant le refus.
 pub fn refusal_reason(monitor: &str, had_size: bool, with_hyprdesk: bool) -> String {
+    if let Some(e) = session_sans_gamma() {
+        return e;
+    }
     let holders = gamma_holders(with_hyprdesk);
     if !holders.is_empty() {
         return crate::tr!(
@@ -1512,6 +1534,15 @@ mod tests {
         assert_eq!(known_comm("hyprsunset", GAMMA_CLIENTS), None);
         assert!(gone(u32::MAX));
         assert!(!gone(std::process::id()));
+    }
+
+    #[test]
+    fn sans_affichage_atomique_pas_de_table() {
+        let un = Some(std::ffi::OsStr::new("1"));
+        assert!(sans_atomique(false, un));
+        assert!(!sans_atomique(true, un));
+        assert!(!sans_atomique(false, None));
+        assert!(!sans_atomique(false, Some(std::ffi::OsStr::new("0"))));
     }
 
     #[test]

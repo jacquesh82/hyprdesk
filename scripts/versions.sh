@@ -9,6 +9,10 @@
 #   myMFA  https://github.com/lelabnet-creator/mindlog.mymfa.clients/releases
 #          (tags linux-v* : le client Linux, seul installé par hyprdesk)
 #
+#   Kinesis  https://github.com/lelabnet-creator/mindlog.kinesis (sans release :
+#          épinglé par son seul commit). La CI le met dans le paquet
+#          kinesis_desktop, install_nightly_build.sh le compile (scripts/kinesis.sh)
+#
 # Chaque composant est épinglé deux fois (MLG-154) : par son tag, et par le
 # SHA complet du commit que ce tag désignait à la release. Après le clone,
 # install.sh et update.sh comparent le commit obtenu à celui-ci et refusent
@@ -24,7 +28,16 @@ LYRA_REF="${HYPRDESK_LYRA_REF:-v0.1.0}"
 LYRA_COMMIT="${HYPRDESK_LYRA_COMMIT:-3309cbfea75c73a81c753ed48290732c89ae5b1a}"
 MYMFA_REF="${HYPRDESK_MYMFA_REF:-linux-v0.1.0}"
 MYMFA_COMMIT="${HYPRDESK_MYMFA_COMMIT:-ad63ac8de409432a21053f2eae506c9ea700bc45}"
+# Le compositeur de kinesis_desktop (MLG-823), à relever avec le bureau : les
+# deux se parlent par sa socket. HYPRDESK_KINESIS_SRC : un dossier à prendre
+# tel quel, HYPRDESK_KINESIS_REF : une branche ou un autre commit.
+KINESIS_REPO="${HYPRDESK_KINESIS_REPO:-https://github.com/lelabnet-creator/mindlog.kinesis}"
+KINESIS_COMMIT="${HYPRDESK_KINESIS_COMMIT:-b8198f63a22e14e62f39b786a684e3ded97ad7cd}"
+KINESIS_REF="${HYPRDESK_KINESIS_REF:-$KINESIS_COMMIT}"
+# La première release qui a le paquet kinesis_desktop.
+KINESIS_PAQUET_DEPUIS="${HYPRDESK_KINESIS_PAQUET_DEPUIS:-0.6.0}"
 # Référence passée à la main sans son commit : rien à vérifier.
+if [[ -n "${HYPRDESK_KINESIS_REF:-}" && -z "${HYPRDESK_KINESIS_COMMIT:-}" ]]; then KINESIS_COMMIT=""; fi
 if [[ -n "${HYPRDESK_LYRA_REF:-}" && -z "${HYPRDESK_LYRA_COMMIT:-}" ]]; then LYRA_COMMIT=""; fi
 if [[ -n "${HYPRDESK_MYMFA_REF:-}" && -z "${HYPRDESK_MYMFA_COMMIT:-}" ]]; then MYMFA_COMMIT=""; fi
 # Plugins de Hyprland (Hyprbars, hyprwm/hyprland-plugins) : vide, hyprpm

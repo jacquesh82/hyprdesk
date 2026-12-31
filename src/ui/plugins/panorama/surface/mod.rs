@@ -1,7 +1,9 @@
 //! Panorama (MLG-164) : surface plein écran tactile des écrans bandeau.
 //!
-//! - une surface layer-shell par écran au rôle Panorama (calque Top, jamais
-//!   de focus clavier : toucher le Panorama ne prend pas le clavier à la
+//! - une surface layer-shell par écran au rôle Panorama, sous les fenêtres
+//!   (calque Bottom) : aucune ne peut se perdre derrière elle, et celles qui
+//!   arrivent sur l'écran en repartent (`degage`). Jamais de focus clavier :
+//!   toucher le Panorama ne prend pas le clavier à la
 //!   fenêtre de l'écran principal — sauf le temps de saisir un réglage de
 //!   module, appui long sur une tuile : Entrée le rend) ;
 //! - des pages qu'on fait glisser (`swipe`), au doigt ou à la souris ;
@@ -11,6 +13,7 @@
 
 mod dashboard;
 mod drag;
+mod entrance;
 mod flux;
 mod fx;
 mod halo;
@@ -23,6 +26,7 @@ mod pip_offer;
 mod side;
 mod swipe;
 mod tap;
+mod touch;
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -39,6 +43,8 @@ use crate::panorama::layout::{self, Orientation, Zones};
 use crate::ui::{App, Msg, color};
 use crate::widgets::media::Status;
 
+/// Calque de la surface : au-dessus du fond d'écran, sous les fenêtres.
+const SURFACE_LAYER: Layer = Layer::Bottom;
 /// Poignée de l'écran escamoté.
 const HANDLE_W: u32 = 180;
 const HANDLE_H: u32 = 26;
@@ -130,6 +136,8 @@ pub(in crate::ui) fn preview_video(name: &str) -> panes::Video {
         known: Vec::new(),
         error: None,
         placed: None,
+        hidden: false,
+        moving: false,
         focus_back: None,
         borrowed: None,
     }
@@ -180,6 +188,9 @@ pub struct State {
     pub sys_ids: HashMap<String, crate::widgets::SysLine>,
     /// Dernier toucher (la veille attend `sleep_minutes` sans toucher ni lecture).
     pub last_press: Option<Instant>,
+    /// Progression tenue au doigt, en secondes : le lecteur ne la reçoit
+    /// qu'au relâcher.
+    pub seek: Option<f32>,
     pub cover: Option<(String, image::Handle)>,
     /// Fenêtre d'aperçu ouverte.
     pub preview: Option<Preview>,
@@ -435,6 +446,8 @@ pub enum PMsg {
     SideTaken(Instant, bool, Result<crate::panorama::guest::Guest, String>),
     /// Fin d'une pose ou d'une restitution de la fenêtre invitée.
     SideDone(Result<(), String>),
+    /// La fenêtre invitée est posée, ou en coulisses.
+    SidePlaced(Result<(), String>),
     /// Préréglage de la zone d'accueil (rang 0 à 4) : appuyé (true) ou relâché.
     SidePreset(usize, bool),
     /// Fin du délai d'appui long : (rang, appui).
@@ -465,6 +478,9 @@ pub enum PMsg {
     /// Bande des modules : catalogue ouvert ou fermé ; module ajouté/retiré.
     ModulesEdit(bool),
     ModuleToggle(String),
+    /// Progression du morceau tirée au doigt (secondes), puis relâchée.
+    Seek(f32),
+    SeekEnd,
     /// Tuile Notes : ouvre l'éditeur.
     NotesOpen,
     NotesOpened(Result<(), String>),
@@ -711,6 +727,19 @@ pub(in crate::ui) fn fmt_time(secs: i64) -> String {
     }
 }
 
+/// Couleurs d'un curseur élastique (`wonderful_iced`).
+fn slider_style(
+    fg: Color,
+    accent: Color,
+) -> impl Fn(&iced::Theme) -> wonderful_iced::slider::Style {
+    move |_| wonderful_iced::slider::Style {
+        track: fx::alpha(fg, 0.18),
+        fill: accent,
+        knob: fg,
+        focus: accent,
+    }
+}
+
 impl App {
     fn panorama_font(&self) -> iced::Font {
         let family = &self.cfg.general.panorama.design.font_family;
@@ -745,6 +774,20 @@ impl App {
             self.panorama_palette().2,
             self.panorama_motion(),
         )
+    }
+
+    /// Couleurs d'un choix à pastille glissante (`wonderful_iced`).
+    fn panorama_segments(
+        &self,
+    ) -> impl Fn(&iced::Theme) -> wonderful_iced::segmented::Style + use<> {
+        let (bg, fg, accent) = self.panorama_palette();
+        move |_| wonderful_iced::segmented::Style {
+            track: fx::alpha(fg, 0.09),
+            pill: accent,
+            text: fg,
+            text_selected: crate::ui::design::on_accent(accent, fg, bg),
+            focus: accent,
+        }
     }
 
     /// Configuration du Panorama en vigueur (réglages en cours, sinon chargée).
@@ -953,7 +996,10 @@ impl App {
             tasks.push(Task::done(Msg::NewLayerShell {
                 settings: NewLayerShellSettings {
                     size: Some(size),
-                    layer: Layer::Top,
+                    // Sous les fenêtres : aucune ne passe derrière. La vidéo
+                    // et la fenêtre invitée se posent donc par-dessus leur
+                    // zone, et vont en coulisses quand elle ne se voit pas.
+                    layer: SURFACE_LAYER,
                     anchor,
                     exclusive_zone: Some(if exclusive > 0 { exclusive as i32 } else { -1 }),
                     keyboard_interactivity: KeyboardInteractivity::None,
@@ -2049,6 +2095,7 @@ impl App {
             | PMsg::TerminalReady(..)
             | PMsg::SideTaken(..)
             | PMsg::SideDone(_)
+            | PMsg::SidePlaced(_)
             | PMsg::SidePreset(..)
             | PMsg::SideHold(..)
             | PMsg::SideEdit(_)
@@ -2428,6 +2475,32 @@ impl App {
                 Task::perform(crate::widgets::media::media_control(bus, method), |_| {
                     wrap(PMsg::Tick)
                 })
+            }
+            PMsg::Seek(at) => {
+                self.panorama.last_press = Some(Instant::now());
+                self.panorama.seek = Some(at);
+                Task::none()
+            }
+            PMsg::SeekEnd => {
+                let Some(to) = self.panorama.seek.take() else {
+                    return Task::none();
+                };
+                let Some((bus, by)) = self.panorama.media.as_mut().and_then(|s| {
+                    let to = to.round() as i64;
+                    // La barre y reste en attendant le relevé suivant.
+                    let from = s.position.replace(to)?;
+                    Some((s.bus.clone(), to - from))
+                }) else {
+                    return Task::none();
+                };
+                Task::perform(
+                    async move {
+                        if let Err(e) = crate::widgets::media::seek(&bus, by).await {
+                            tracing::warn!("Panorama : avancer {bus} : {e}");
+                        }
+                    },
+                    |_| wrap(PMsg::Tick),
+                )
             }
             PMsg::Pressed => {
                 self.panorama.last_press = Some(Instant::now());
@@ -2875,7 +2948,7 @@ impl App {
             };
             return halo::view(from, to, t, strength);
         }
-        self.view_panorama_surface(id)
+        touch::lifts(self.view_panorama_surface(id))
     }
 
     fn panorama_dots<'a>(
@@ -2887,41 +2960,22 @@ impl App {
         accent: Color,
     ) -> Element<'a, Msg> {
         let mon = mon.to_string();
-        Self::panorama_pager(n, cur, fg, accent, move |i| {
+        // Posés sur le contenu, parfois à cheval sur deux zones : un fond.
+        let plate = fx::alpha(self.panorama_palette().0, 0.7);
+        touch::dots(n, cur, fg, accent, Some(plate), move |i| {
             wrap(PMsg::Goto(mon.clone(), i))
         })
     }
 
-    /// Points de pages : la page affichée en trait, les autres en point ;
-    /// un appui y mène.
+    /// Points de pages (`touch::dots`), hauts de `touch::PAGER`.
     pub(in crate::ui) fn panorama_pager<'a>(
         n: usize,
         cur: usize,
         fg: Color,
         accent: Color,
-        go: impl Fn(usize) -> Msg,
+        go: impl Fn(usize) -> Msg + 'a,
     ) -> Element<'a, Msg> {
-        let items: Vec<Element<'a, Msg>> = (0..n)
-            .map(|i| {
-                let on = i == cur;
-                button(
-                    container(Space::new().width(if on { 26 } else { 10 }).height(10)).style(
-                        move |_| container::Style {
-                            background: Some(
-                                if on { accent } else { Color { a: 0.35, ..fg } }.into(),
-                            ),
-                            border: Border::default().rounded(999),
-                            ..Default::default()
-                        },
-                    ),
-                )
-                .padding(10)
-                .on_press(go(i))
-                .style(|_, _| button::Style::default())
-                .into()
-            })
-            .collect();
-        row(items).spacing(2).into()
+        touch::dots(n, cur, fg, accent, None, go)
     }
 
     fn panorama_button<'a>(&self, icon: &str, size: f32, fg: Color, msg: Msg) -> Element<'a, Msg> {
@@ -2977,6 +3031,67 @@ impl App {
         )
     }
 
+    /// Cible tactile de l'écran `key` (nom d'écran, ou `PREVIEW`).
+    fn panorama_target(&self, key: &str) -> f32 {
+        layout::target(
+            self.panorama_surfs()
+                .iter()
+                .find(|s| s.key == key)
+                .and_then(|s| s.ppm),
+        )
+    }
+
+    /// Progression du morceau : elle se tire au doigt, prise sur `reach` de
+    /// haut. Avec la position montrée et la durée, en secondes.
+    fn panorama_progress(&self, reach: f32) -> Option<(Element<'_, Msg>, i64, i64)> {
+        let s = self.panorama.media.as_ref()?;
+        let (p, l) = (s.position?, s.length?);
+        // Un direct annonce parfois une durée absurde : rien plutôt que faux.
+        if l <= 0 || l >= 48 * 3600 || !(0..=l).contains(&p) {
+            return None;
+        }
+        let (_, fg, accent) = self.panorama_palette();
+        let at = self.panorama.seek.unwrap_or(p as f32).min(l as f32);
+        let bar = wonderful_iced::slider(0.0..=l as f32, at)
+            .on_change(|v| wrap(PMsg::Seek(v)))
+            .on_release(wrap(PMsg::SeekEnd))
+            .style(slider_style(fg, accent));
+        Some((touch::reach(bar, reach), at.round() as i64, l))
+    }
+
+    /// Précédent, lecture ou pause, suivant : ronds de `side`, celui du milieu
+    /// plus grand.
+    fn panorama_transport(&self, side: f32, fg: Color) -> Element<'_, Msg> {
+        let playing = self.panorama.media.as_ref().is_some_and(|s| s.playing);
+        row![
+            self.panorama_button(
+                "media-skip-backward-symbolic",
+                side,
+                fg,
+                wrap(PMsg::Control("Previous"))
+            ),
+            self.panorama_button(
+                if playing {
+                    "media-playback-pause-symbolic"
+                } else {
+                    "media-playback-start-symbolic"
+                },
+                side * 1.35,
+                fg,
+                wrap(PMsg::Control("PlayPause"))
+            ),
+            self.panorama_button(
+                "media-skip-forward-symbolic",
+                side,
+                fg,
+                wrap(PMsg::Control("Next"))
+            ),
+        ]
+        .spacing(side * 0.35)
+        .align_y(Alignment::Center)
+        .into()
+    }
+
     fn panorama_media(&self, z: &Zones, fg: Color) -> Element<'_, Msg> {
         let accent = self.panorama_palette().2;
         let dim = Color { a: 0.6, ..fg };
@@ -3002,7 +3117,7 @@ impl App {
         );
         let tgt = z.target;
         let short = z.unit;
-        let (title, sub, playing, pos, len) = match &self.panorama.media {
+        let (title, sub, playing) = match &self.panorama.media {
             Some(s) => (
                 if s.title.is_empty() {
                     s.player.clone()
@@ -3016,76 +3131,29 @@ impl App {
                     .collect::<Vec<_>>()
                     .join(" · "),
                 s.playing,
-                s.position,
-                s.length,
             ),
             None => (
                 crate::i18n::tr("Rien ne joue").to_string(),
                 crate::i18n::tr("Lancez un lecteur (Spotify, Firefox, mpv…)").to_string(),
                 false,
-                None,
-                None,
             ),
         };
-        let progress: Element<'_, Msg> = match (pos, len) {
-            // Un direct annonce parfois une durée absurde : rien plutôt que faux.
-            (Some(p), Some(l)) if l > 0 && l < 48 * 3600 && (0..=l).contains(&p) => {
-                let r = (p as f32 / l as f32).clamp(0.0, 1.0);
-                let filled = (r * 1000.0) as u16;
-                let bar = |portion: u16, c: Option<Color>| -> Element<'_, Msg> {
-                    container(Space::new())
-                        .width(Length::FillPortion(portion.max(1)))
-                        .height(8)
-                        .style(move |_| container::Style {
-                            background: c.map(Into::into),
-                            border: Border::default().rounded(4),
-                            ..Default::default()
-                        })
-                        .into()
-                };
-                column![
-                    row![
-                        bar(filled, Some(accent)),
-                        bar(1000 - filled, Some(Color { a: 0.15, ..fg }))
-                    ],
-                    row![
-                        text(fmt_time(p)).size(short * 0.045).color(dim),
-                        Space::new().width(Length::Fill),
-                        text(fmt_time(l)).size(short * 0.045).color(dim)
-                    ]
+        let progress: Element<'_, Msg> = match self.panorama_progress(tgt) {
+            Some((bar, at, l)) => column![
+                bar,
+                row![
+                    wonderful_iced::number(at as f64, fmt_time(at))
+                        .size(short * 0.045)
+                        .color(dim),
+                    Space::new().width(Length::Fill),
+                    text(fmt_time(l)).size(short * 0.045).color(dim)
                 ]
-                .spacing(6)
-                .into()
-            }
-            _ => Space::new().into(),
+            ]
+            .into(),
+            None => Space::new().into(),
         };
-        let controls = row![
-            self.panorama_button(
-                "media-skip-backward-symbolic",
-                tgt,
-                fg,
-                wrap(PMsg::Control("Previous"))
-            ),
-            self.panorama_button(
-                if playing {
-                    "media-playback-pause-symbolic"
-                } else {
-                    "media-playback-start-symbolic"
-                },
-                tgt * 1.35,
-                fg,
-                wrap(PMsg::Control("PlayPause"))
-            ),
-            self.panorama_button(
-                "media-skip-forward-symbolic",
-                tgt,
-                fg,
-                wrap(PMsg::Control("Next"))
-            ),
-        ]
-        .spacing(tgt * 0.4)
-        .align_y(Alignment::Center);
-        let info = column![
+        let controls = self.panorama_transport(tgt * 1.2, fg);
+        let titles = column![
             container(
                 row![
                     container(Space::new())
@@ -3110,28 +3178,46 @@ impl App {
             )
             .padding([6, 10])
             .style(move |_| fx::glass(bg, fg, accent, 20.0)),
-            text(title)
-                .size((short * 0.095).clamp(20.0, 64.0))
-                .color(fg)
-                .font(iced::Font {
-                    weight: iced::font::Weight::Semibold,
-                    ..self.panorama_font()
-                })
-                .wrapping(text::Wrapping::None),
-            text(sub)
-                .size((short * 0.045).clamp(13.0, 30.0))
-                .color(dim)
-                .font(self.panorama_font())
-                .wrapping(text::Wrapping::None),
-            Space::new().height(Length::Fill),
-            progress,
-            Space::new().height(z.pad / 2.0),
-            controls,
+            entrance::title(
+                text(title.clone())
+                    .size((short * 0.095).clamp(20.0, 64.0))
+                    .color(fg)
+                    .font(iced::Font {
+                        weight: iced::font::Weight::Semibold,
+                        ..self.panorama_font()
+                    })
+                    .wrapping(text::Wrapping::None),
+                title,
+            ),
+            entrance::title(
+                text(sub.clone())
+                    .size((short * 0.045).clamp(13.0, 30.0))
+                    .color(dim)
+                    .font(self.panorama_font())
+                    .wrapping(text::Wrapping::None),
+                sub,
+            ),
         ]
-        .spacing(8)
-        .width(z.main.w)
-        .height(z.main.h)
-        .clip(true);
+        .spacing(8);
+        let below = column![progress, Space::new().height(z.pad / 2.0), controls]
+            .width(Length::Fill)
+            .align_x(Alignment::Center);
+        // Pochette à côté du titre : elle sort de la colonne (voir `Zones`).
+        if z.beside {
+            return column![
+                row![art, container(titles).width(Length::Fill).clip(true)].spacing(z.pad),
+                Space::new().height(Length::Fill),
+                below
+            ]
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding(z.pad)
+            .into();
+        }
+        let info = column![titles, Space::new().height(Length::Fill), below]
+            .width(z.main.w)
+            .height(z.main.h)
+            .clip(true);
         let side: Element<'_, Msg> = match (z.side, &self.panorama.media) {
             (Some(r), Some(s)) => column![
                 text(crate::i18n::tr("Lecteur"))
@@ -3206,28 +3292,11 @@ impl App {
             .map(|l| {
                 let bg = self.panorama_palette().0;
                 let gauge: Element<'_, Msg> = match l.ratio {
-                    Some(r) => {
-                        let f = (r.clamp(0.0, 1.0) * 1000.0) as u16;
-                        row![
-                            container(Space::new())
-                                .width(Length::FillPortion(f.max(1)))
-                                .height(gauge_height)
-                                .style(move |_| container::Style {
-                                    background: Some(accent.into()),
-                                    border: Border::default().rounded(5),
-                                    ..Default::default()
-                                }),
-                            container(Space::new())
-                                .width(Length::FillPortion((1000 - f).max(1)))
-                                .height(gauge_height)
-                                .style(move |_| container::Style {
-                                    background: Some(Color { a: 0.15, ..fg }.into()),
-                                    border: Border::default().rounded(5),
-                                    ..Default::default()
-                                }),
-                        ]
-                        .into()
-                    }
+                    Some(r) => wonderful_iced::progress(r)
+                        .thickness(gauge_height)
+                        .color(accent)
+                        .track(fx::alpha(fg, 0.15))
+                        .into(),
                     None => Space::new().into(),
                 };
                 self.panorama_feedback(
@@ -3240,7 +3309,7 @@ impl App {
                                     weight: iced::font::Weight::Semibold,
                                     ..self.panorama_font()
                                 }),
-                            text(l.value.clone())
+                            wonderful_iced::number(instruments::trend(l), l.value.clone())
                                 .size(
                                     (short * 0.09)
                                         .min(card_width * 0.11)
@@ -3256,7 +3325,6 @@ impl App {
                                         .clamp(11.0, 42.0)
                                 )
                                 .color(fg)
-                                .wrapping(text::Wrapping::None)
                                 .font(self.panorama_font()),
                             Space::new().height(Length::Fill),
                             gauge,
@@ -3329,7 +3397,8 @@ impl App {
             .format_localized("%A %e %B", crate::i18n::chrono_locale())
             .to_string();
         let mut col = column![
-            text(
+            wonderful_iced::number(
+                now.timestamp() as f64,
                 now.format(&crate::region::clock_format(
                     "%H:%M",
                     chrono::Timelike::hour(&now),
