@@ -25,6 +25,12 @@ and this project adheres to
 
 ### Fixed
 
+- **KTerm: drag a tab onto the terminal to split it** — a tab dropped on the
+  terminal of its own window always went to a new window; only another window
+  could be split that way. The tab shown before now comes back while you drag,
+  and dropping near an edge of one of its panes splits it on that side, with
+  the same preview. In the middle of a pane, or outside KTerm, the tab still
+  gets its own window (MLG-865).
 - **KTerm uses much less memory** — about 55 MB less when it opens, and 90 MB
   less after a lot of output (measured with an NVIDIA card: 170 MB instead of
   225, 185 instead of 275). It no longer loads OpenGL next to Vulkan, its
