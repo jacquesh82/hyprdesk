@@ -38,6 +38,13 @@ and this project adheres to
   view in every direction and it glides on when they leave. Pinching with three
   fingers, or with two outside a window, zooms the plane around the pointer and
   stops at 100%. A gesture set in Settings comes first (MLG-852).
+- **The mouse turns the globe** — on Kinesis, once zoomed out, drag the background
+  or an empty screen with the left button, or anything with the right or middle
+  one, to turn the ball; in a row or a grid, the view follows the hand. A plain
+  click still goes where it lands (MLG-867).
+- **The infinite plane is bare** — no screen is drawn on it any more, near or far:
+  only a dot for each place you marked (MLG-860). A window that leaves it for a
+  tiled screen takes that screen's layout instead of staying floating (MLG-864).
 - **The bar's desktop menu asks for the universe first** — on Kinesis, the
   layout comes after it, and only where it does something: on the infinite plane
   every window floats, so the menu no longer offers a layout there, and the
