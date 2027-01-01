@@ -48,6 +48,8 @@ struct Frame {
     profile: Option<String>,
     #[serde(default)]
     preferences: bool,
+    #[serde(default)]
+    layout: Option<String>,
 }
 
 /// Commande à distance (`hyprterm @ …`).
@@ -112,6 +114,7 @@ impl Frame {
             env: r.env.iter().map(|(k, v)| (bytes(k), bytes(v))).collect(),
             profile: r.args.profile.clone(),
             preferences: r.args.preferences,
+            layout: r.args.layout.clone(),
         }
     }
 
@@ -153,6 +156,7 @@ impl Frame {
                 standalone: false,
                 profile: self.profile,
                 preferences: self.preferences,
+                layout: self.layout,
             },
             cwd,
             env,
@@ -410,6 +414,7 @@ mod tests {
                 standalone: false,
                 profile: Some("Serveurs".into()),
                 preferences: false,
+                layout: Some("Mon travail".into()),
             },
             cwd: Some("/home/moi".into()),
             env: vec![("SSH_AUTH_SOCK".into(), "/run/agent".into())],

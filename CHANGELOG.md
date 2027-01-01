@@ -78,6 +78,12 @@ and this project adheres to
 
 ### Added
 
+- **KTerm saves the layout of a window** — ≡ → **Save the layout…** keeps its
+  tabs, the panes of each with their place and size, and for every terminal its
+  folder, profile, tint and the program it was opened with. **Open a layout…**
+  brings it back in a window of its own, or as tabs in the current one with
+  Shift+Enter; `hyprterm --layout NAME` does the same from a script or at
+  startup. Commands typed in a shell are not run again.
 - **Choose what the Panorama's System page shows** — processor, graphics card,
   network, memory, disks, programs using the most memory, time since startup:
   each reading has its switch, on the page itself or in Settings → Panorama →

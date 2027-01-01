@@ -7,6 +7,7 @@
 mod app;
 mod cli;
 mod complete;
+mod composition;
 mod config;
 mod dock;
 mod env;
@@ -71,6 +72,13 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::from(2);
         }
     };
+    // Dit ici, où l'erreur se lit, plutôt que dans la fenêtre du serveur.
+    if let Some(name) = &args.layout
+        && let Err(e) = composition::named(name)
+    {
+        eprintln!("hyprterm : {e}");
+        return std::process::ExitCode::from(2);
+    }
     let request = request::Request::here(args);
     #[cfg(windows)]
     let request = request::Request {
