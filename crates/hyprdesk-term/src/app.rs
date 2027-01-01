@@ -20,7 +20,6 @@ use crate::secrets::Secret;
 use crate::shortcuts::{Action, Bound, Keymap};
 use crate::term::{self, Effect, Term, TermId};
 use crate::tint::Tint;
-use hyprdesk_theme_client::{Palette, ThemeClient};
 use hyprterm_plugin::Event;
 use hyprterm_view::{Appearance, Context, GridSize};
 use hyprterm_vt::Screen;
@@ -28,6 +27,7 @@ use hyprterm_vt::colors::{Dynamic, default_color_table};
 use iced::futures::{SinkExt, Stream};
 use iced::widget::pane_grid::{self, Axis, Pane};
 use iced::{Color, Element, Point, Size, Subscription, Task, Theme, event, stream, window};
+use kthemes::{Palette, ThemeClient};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 #[cfg(unix)]
@@ -2947,15 +2947,15 @@ pub fn open_url(url: &str) {
     }
 }
 
-fn rgb(c: hyprdesk_theme_client::Color) -> u32 {
+fn rgb(c: kthemes::Color) -> u32 {
     (c.r as u32) << 16 | (c.g as u32) << 8 | c.b as u32
 }
 
-fn color(c: hyprdesk_theme_client::Color) -> Color {
+fn color(c: kthemes::Color) -> Color {
     Color::from_rgba8(c.r, c.g, c.b, c.a as f32 / 255.0)
 }
 
-/// Thème du bureau, suivi en direct (hyprdesk-theme-client).
+/// Thème du bureau, suivi en direct (kthemes).
 fn palette() -> impl Stream<Item = Message> {
     stream::channel(4, async |mut out| {
         let client = ThemeClient::new();

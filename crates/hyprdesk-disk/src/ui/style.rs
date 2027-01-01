@@ -1,10 +1,10 @@
 //! Couleurs de HyprDisk : la palette publiée par `hyprdesk-theme-engine`
-//! (lue par `hyprdesk-theme-client`), sinon un thème sombre par défaut.
+//! (lue par `kthemes`), sinon un thème sombre par défaut.
 
 use hyprdesk_disk::couleurs;
-use hyprdesk_theme_client::Palette;
 use iced::widget::{button, container, text_input};
 use iced::{Background, Border, Color, Theme};
+use kthemes::Palette;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Design {

@@ -489,7 +489,7 @@ démon, ses commandes et les binaires dédiés de `src/bin/` (`hyprdesk-lock`,
 `hyprdesk-term`, `hyprdesk-perfmon`, `hyprdesk-store`, `hyprdesk-note`,
 `hyprdesk-calc`, `hyprdesk-disk`), l'index de fichiers (`hyprdesk-index`) et les bibliothèques
 qu'elles partagent, comme `hyprdesk-files` (objets fichiers, icônes,
-recherche), `hyprdesk-theme-client` (la palette pour les autres
+recherche), `kthemes` (la palette pour les autres
 applications), `hyprdesk-auth` (PAM, fprintd), `hyprdesk-i18n`
 (traductions) et `hyprdesk-compositeur` (ce qui distingue Hyprland de
 Kinesis). Le [guide de développement](docs/ADVANCED.md#development) et

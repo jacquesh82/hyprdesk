@@ -1,6 +1,6 @@
 # hyprdesk-theme-engine — spécification
 
-Statut : implémentée (v1, phases 1 et 2 du §20 pour l'essentiel) dans `src/theme_engine/`, `src/bin/hyprdesk-theme-engine.rs` et `crates/hyprdesk-theme-client` ; les écarts encore ouverts sont signalés sur place. Le binaire `hyprdesk-theme-engine` est le moteur de thème unique de hyprdesk : découverte, résolution, génération et application des thèmes pour Hyprland, hyprdesk et les applications. Il remplace progressivement la logique dispersée de `src/theme.rs` (préréglages) et `src/apptheme/` (cibles kitty, Thunar) tout en conservant leurs contrats et leurs clés de réglage.
+Statut : implémentée (v1, phases 1 et 2 du §20 pour l'essentiel) dans `src/theme_engine/`, `src/bin/hyprdesk-theme-engine.rs` et `crates/kthemes` ; les écarts encore ouverts sont signalés sur place. Le binaire `hyprdesk-theme-engine` est le moteur de thème unique de hyprdesk : découverte, résolution, génération et application des thèmes pour Hyprland, hyprdesk et les applications. Il remplace progressivement la logique dispersée de `src/theme.rs` (préréglages) et `src/apptheme/` (cibles kitty, Thunar) tout en conservant leurs contrats et leurs clés de réglage.
 
 Références au code existant : `src/theme.rs`, `src/apptheme/mod.rs` (contrat `Target`), `src/colors.rs`, `src/share.rs`, `src/history.rs`, `src/doctor.rs`, `src/genfiles.rs`, `src/portal.rs`, `src/config/model.rs`.
 
@@ -435,14 +435,14 @@ Pour les applications lancées par hyprdesk (lanceur, dock, autostart), le démo
 
 Les applications sont lancées par Hyprland (`hl.dsp.exec_cmd`), pas par le démon : chaque lancement exporte les variables de la palette publiée **à cet instant** (`export HYPRDESK_…; commande`), valeurs bornées à un identifiant, une variante ou un `#hex` (MLG-235).
 
-### 9.3 Crate cliente iced — `hyprdesk-theme-client`
+### 9.3 Crate cliente iced — `kthemes`
 
 Guide d'intégration pour une application tierce (canaux, règles, critères de réussite) : [THEME-CLIENT.md](THEME-CLIENT.md).
 
-Nouvelle crate du workspace (`crates/hyprdesk-theme-client`, même modèle que hyprdesk-i18n et hyprdesk-auth) : elle ne lie ni le démon, ni iced, ni mlua — serde et inotify suffisent.
+Nouvelle crate du workspace (`crates/kthemes`, même modèle que hyprdesk-i18n et hyprdesk-auth) : elle ne lie ni le démon, ni iced, ni mlua — serde et inotify suffisent.
 
 ```rust
-use hyprdesk_theme_client::ThemeClient;
+use kthemes::ThemeClient;
 
 let client = ThemeClient::new()?;              // lit palette.json (schema 1)
 let pal = client.palette();                    // slots typés en Rgba + effets
@@ -451,7 +451,7 @@ client.subscribe(move |pal| /* callbacks hors thread UI */);
 
 - Suivi sans sondage : la crate surveille le **dossier** de `palette.json` (le moteur publie par renommage, un suivi du fichier lui-même perdrait l'inode remplacé), filtre le nom du fichier et compare la révision avant d'appeler le rappel.
 - `Palette` expose les slots du §5, les effets et la révision ; méthodes utilitaires (`is_dark()`, `contrast_ratio(a, b)`).
-- Intégration iced : le callback hors thread UI est converti par l'application en `Task`/`Message` (pattern hyprdesk : rechargement local des seules surfaces touchées, `transition = "none"` respecté). L'application mappe `Palette` vers ses propres couleurs ; un helper `hyprdesk_theme_client::iced_palette(&pal)` fournit un point de départ (`iced::Color` par slot).
+- Intégration iced : le callback hors thread UI est converti par l'application en `Task`/`Message` (pattern hyprdesk : rechargement local des seules surfaces touchées, `transition = "none"` respecté). L'application mappe `Palette` vers ses propres couleurs ; un helper `kthemes::iced_palette(&pal)` fournit un point de départ (`iced::Color` par slot).
 - mindlog et les autres applications du dépôt l'adoptent comme implémentation de référence ; une application tierce ne dépend que de cette crate, jamais du démon.
 
 ### 9.4 GTK — deux couches
@@ -738,10 +738,10 @@ Workflow complet : demande (« un thème calme, vert sauge, sombre ») → inten
 - [ ] Cibles `hyprland`, `hyprlock`, `kitty`, `gtk`, `thunar` (kitty/thunar migrés depuis `apptheme`, clés conservées).
 - [ ] Application transactionnelle : staging, hash, `.bak`, rollback, rapport JSON, `last-applied.json`.
 - [ ] Binaire `src/bin/hyprdesk-theme-engine.rs` : `list`, `info`, `use`, `apply`, `generate`, `palette`, `--json`.
-- [ ] Publication `palette.json` (révision) et crate `crates/hyprdesk-theme-client` ; les surfaces iced du démon suivent la révision.
+- [ ] Publication `palette.json` (révision) et crate `crates/kthemes` ; les surfaces iced du démon suivent la révision.
 - [ ] Préréglages `src/theme.rs` convertis en packs embarqués ; palette implicite « thème réglé ».
 - [ ] Démon : `hyprdesk config set theme.*` → apply debouncé ; fragment `hyprland` inclus par `hyprsrc.rs`.
-- Acceptance : `use ardoise --variant light` en session commute Hyprland, kitty et GTK sans reconnexion ; une application iced tierce (liée à `hyprdesk-theme-client` seule) suit la variante à chaud ; `--mode hot` ne persiste rien ; `--mode dry-run` n'écrit rien ; retour arrière Historique fonctionnel.
+- Acceptance : `use ardoise --variant light` en session commute Hyprland, kitty et GTK sans reconnexion ; une application iced tierce (liée à `kthemes` seule) suit la variante à chaud ; `--mode hot` ne persiste rien ; `--mode dry-run` n'écrit rien ; retour arrière Historique fonctionnel.
 
 ### Phase 2 — distribution et couverture
 

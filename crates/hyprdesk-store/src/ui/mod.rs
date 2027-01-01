@@ -24,11 +24,11 @@ use hyprdesk_store::diagnostics::Rapport;
 use hyprdesk_store::langue::t;
 use hyprdesk_store::modele::{PackageCandidate, Source, UpdateCandidate};
 use hyprdesk_store::{BackendId, Registre};
-use hyprdesk_theme_client::{Palette, ThemeClient};
 use iced::futures::{SinkExt, Stream};
 use iced::keyboard::{self, Key, key::Named};
 use iced::widget::operation;
 use iced::{Element, Event, Size, Subscription, Task, Theme, event, window};
+use kthemes::{Palette, ThemeClient};
 
 use style::Design;
 

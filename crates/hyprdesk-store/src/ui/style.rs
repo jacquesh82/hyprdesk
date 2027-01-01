@@ -1,11 +1,11 @@
 //! Couleurs de HyprStore : la palette publiée par `hyprdesk-theme-engine`
-//! (lue par `hyprdesk-theme-client`, suivie en direct), sinon les jetons de
+//! (lue par `kthemes`, suivie en direct), sinon les jetons de
 //! la spécification (§4.2), clairs ou sombres.
 
 use hyprdesk_store::config::Theme as Choix;
-use hyprdesk_theme_client::Palette;
 use iced::widget::{button, container, text_input};
 use iced::{Background, Border, Color, Element, Theme};
+use kthemes::Palette;
 use wonderful_iced::halo;
 
 #[derive(Debug, Clone, Copy, PartialEq)]

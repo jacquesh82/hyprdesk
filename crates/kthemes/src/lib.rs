@@ -6,7 +6,7 @@
 //! démon ni de ses réglages :
 //!
 //! ```no_run
-//! use hyprdesk_theme_client::ThemeClient;
+//! use kthemes::ThemeClient;
 //!
 //! let client = ThemeClient::new();
 //! if let Ok(pal) = client.palette() {
@@ -336,7 +336,7 @@ fn follow(
         .watch(dir, notify::RecursiveMode::NonRecursive)
         .map_err(|e| Error::Watch(e.to_string()))?;
     let handle = std::thread::Builder::new()
-        .name("hyprdesk-theme-client".to_string())
+        .name("kthemes".to_string())
         .spawn(move || {
             // Bloquant : aucun réveil tant que rien ne change ; la perte
             // du watcher ferme le canal et termine le fil.

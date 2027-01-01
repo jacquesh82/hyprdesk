@@ -21,7 +21,7 @@ pub struct ActiveTheme {
 }
 
 /// Palette publiée pour les applications tierces (§9.1) : la source de vérité
-/// lue par `hyprdesk-theme-client` et le portail.
+/// lue par `kthemes` et le portail.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PaletteDoc {
     pub schema: u32,

@@ -5,7 +5,7 @@
 //! ```no_run
 //! # fn set_reduced(_: bool) {}
 //! // Le veilleur vit aussi longtemps que l'application.
-//! let _veilleur = hyprdesk_theme_client::motion::follow_reduced(set_reduced);
+//! let _veilleur = kthemes::motion::follow_reduced(set_reduced);
 //! ```
 
 use std::path::Path;

@@ -23,13 +23,13 @@ required-features = ["ui"]
 
 [features]
 default = ["ui"]
-ui = ["dep:iced", "dep:tokio", "dep:hyprdesk-theme-client", "dep:serde", "dep:serde_json"]
+ui = ["dep:iced", "dep:tokio", "dep:kthemes", "dep:serde", "dep:serde_json"]
 
 [dependencies]
 # Hyprland ou Kinesis : la session, son hyprctl, le bureau qui tourne.
 hyprdesk-compositeur = { path = "../hyprdesk-compositeur" }
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }
-hyprdesk-theme-client = { path = "../hyprdesk-theme-client", optional = true }
+kthemes = { path = "../kthemes", optional = true }
 iced = { version = "0.14", features = ["canvas", "tokio"], optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "sync"], optional = true }

@@ -15,9 +15,9 @@ use hyprdesk_perfmon::processus::{self, Proc, Signal};
 use hyprdesk_perfmon::psi::Ressource;
 use hyprdesk_perfmon::regles::Config;
 use hyprdesk_perfmon::systeme::{self, Releve};
-use hyprdesk_theme_client::{Palette, ThemeClient};
 use iced::futures::{SinkExt, Stream};
 use iced::{Element, Subscription, Task, Theme, stream};
+use kthemes::{Palette, ThemeClient};
 
 use crate::colonnes::{Largeurs, Saisie};
 use crate::langue::t;

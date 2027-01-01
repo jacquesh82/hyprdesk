@@ -2546,7 +2546,7 @@ fn main() -> ExitCode {
                 match args.get(1).map(String::as_str) {
                     None => println!("{}", serde_json::to_string_pretty(&preferences)?),
                     Some("--publish") => hyprdesk::desktop_context::publish(
-                        &hyprdesk_theme_client::desktop::published_path(),
+                        &kthemes::desktop::published_path(),
                         &preferences,
                     )?,
                     Some(other) => anyhow::bail!("desktop-context: {other}"),

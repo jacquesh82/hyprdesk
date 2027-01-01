@@ -50,7 +50,7 @@ members = [
     "crates/hyprdesk-compositeur",
     "crates/hyprdesk-i18n",
     "crates/hyprdesk-auth",
-    "crates/hyprdesk-theme-client",
+    "crates/kthemes",
     "crates/hyprdesk-preview",
     "crates/hyprdesk-files",
     "crates/hyprdesk-dnd",
@@ -97,7 +97,7 @@ hyprdesk-i18n = { path = "crates/hyprdesk-i18n" }
 # kinesis_desktop), repris sous crate::compositeur.
 hyprdesk-compositeur = { path = "crates/hyprdesk-compositeur" }
 hyprdesk-auth = { path = "crates/hyprdesk-auth" }
-hyprdesk-theme-client = { path = "crates/hyprdesk-theme-client" }
+kthemes = { path = "crates/kthemes" }
 # Gestes root par le helper (verbes vérifiés, pkexec, polkit : MLG-507).
 hyprdesk-helper = { path = "crates/hyprdesk-helper" }
 hyprdesk-hote = { path = "crates/hyprdesk-hote" }

@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Nom du thème d'icônes (dossier dans `$XDG_DATA_HOME/icons`).
-pub use hyprdesk_theme_client::desktop::SMARTUI_THEME as THEME_NAME;
+pub use kthemes::desktop::SMARTUI_THEME as THEME_NAME;
 
 /// Option active : le thème passe avant celui de l'utilisateur.
 static ENABLED: AtomicBool = AtomicBool::new(false);
@@ -93,7 +93,7 @@ pub fn dir() -> PathBuf {
 
 /// Nom de fichier d'une classe de fenêtre (ou d'un id .desktop).
 pub fn slug(class: &str) -> String {
-    hyprdesk_theme_client::desktop::smartui_slug(class)
+    kthemes::desktop::smartui_slug(class)
 }
 
 /// Dossier du thème d'icônes SmartUI.
@@ -177,11 +177,7 @@ pub fn pack_dir(context: &str) -> PathBuf {
 /// clients (`desktop.json`) pour qu'ils relisent leurs icônes.
 pub fn stamp() -> u64 {
     std::iter::once(apps_dir())
-        .chain(
-            hyprdesk_theme_client::desktop::SMARTUI_PACK
-                .iter()
-                .map(|c| pack_dir(c)),
-        )
+        .chain(kthemes::desktop::SMARTUI_PACK.iter().map(|c| pack_dir(c)))
         .filter_map(|d| d.metadata().ok()?.modified().ok())
         .filter_map(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_millis() as u64)
@@ -287,8 +283,8 @@ pub fn themed(name: &str) -> Option<PathBuf> {
     // « Dossier personnel », ancienne `application-pdf`) ne le cache pas.
     // Il a sa propre option, celle de Thème → Thèmes.
     if pack_enabled()
-        && let Some(pack) = hyprdesk_theme_client::desktop::pack_name(name)
-        && let Some(found) = hyprdesk_theme_client::desktop::SMARTUI_PACK
+        && let Some(pack) = kthemes::desktop::pack_name(name)
+        && let Some(found) = kthemes::desktop::SMARTUI_PACK
             .iter()
             .map(|c| pack_dir(c).join(format!("{pack}.svg")))
             .find(|p| p.is_file())

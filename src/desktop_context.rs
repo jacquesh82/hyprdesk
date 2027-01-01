@@ -1,7 +1,7 @@
 //! Publie les réglages effectifs utiles aux autres applications natives.
 
 use crate::{apps, config::General, theme_engine::state};
-use hyprdesk_theme_client::desktop::{self, Preferences};
+use kthemes::desktop::{self, Preferences};
 use std::path::Path;
 
 pub fn preferences(g: &General) -> Preferences {
