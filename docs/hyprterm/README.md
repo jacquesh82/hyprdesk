@@ -206,6 +206,31 @@ sur le clavier : Alt+1 est la touche « & » d'un clavier AZERTY.
 Tous se changent dans **Préférences → Raccourcis** : cliquer sur une ligne,
 taper la combinaison. Une combinaison déjà prise est signalée avant.
 
+## Compositions
+
+Une composition garde l'arrangement d'une fenêtre pour la rouvrir plus tard :
+**≡ → Enregistrer la composition…**, un nom, Entrée. Un nom déjà pris est
+signalé, et Entrée remplace l'ancienne.
+
+- Elle retient les onglets et leur ordre, les panneaux de chacun avec leur
+  place et leurs proportions, le panneau agrandi, celui qui a le clavier et la
+  taille de la fenêtre ; pour chaque terminal, son dossier, son profil, sa
+  teinte et le programme demandé à son ouverture (`-e`, connexion SSH, session
+  GNU Screen…).
+- Elle ne retient pas ce qui était affiché, ni une commande tapée dans un
+  shell : le shell rouvre dans le même dossier, sans la relancer.
+- **≡ → Ouvrir une composition…** : Entrée l'ouvre dans sa fenêtre, Maj+Entrée
+  ajoute ses onglets à la fenêtre courante, « × » la supprime (deux clics).
+- Un dossier ou un profil qui n'existe plus est signalé ; le terminal s'ouvre
+  alors dans votre dossier personnel, ou avec le profil par défaut.
+- `hyprterm --layout NOM` la rouvre d'un script, d'un raccourci du bureau ou au
+  démarrage ; avec `--tab`, dans la dernière fenêtre.
+
+Les deux commandes n'ont pas de raccourci au départ : **Préférences →
+Raccourcis** leur en donne un. Les compositions sont dans
+`~/.config/hyprterm/compositions.json`, lisible par vous seul. La place de la
+fenêtre à l'écran revient au bureau.
+
 ## Préférences et profils
 
 **≡ → Préférences** (Ctrl+,) règle le comportement, les profils, les

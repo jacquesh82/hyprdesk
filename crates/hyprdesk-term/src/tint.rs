@@ -9,7 +9,8 @@ use hyprdesk_i18n::tr;
 /// assez peu pour que le texte garde son contraste (voir les essais).
 const SHARE: f32 = 0.16;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Tint {
     Red,
     Orange,

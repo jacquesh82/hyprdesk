@@ -3,6 +3,7 @@
 //! que leurs numéros, ce qui permet de le déplacer d'une fenêtre à l'autre.
 
 use crate::complete::{self, Item, Query};
+use crate::composition::{Composition, Node, Saved};
 use crate::config::{self, Config, Profile, Store};
 use crate::dock::{self, Drop};
 use crate::finder::{Find, Finder};
@@ -402,6 +403,8 @@ pub struct Win {
     pub picker: Option<Picker>,
     /// Message passager, en bas.
     pub notice: Option<(String, Instant)>,
+    /// Composition rouverte ou enregistrée ici : le nom proposé ensuite.
+    pub layout: Option<String>,
 }
 
 impl Win {
@@ -419,6 +422,7 @@ impl Win {
             find: None,
             picker: None,
             notice: None,
+            layout: None,
         }
     }
 
@@ -858,7 +862,7 @@ impl App {
         // Le terminal d'où part une commande à distance.
         spec.env
             .push(("HYPRTERM_PANE".into(), id.to_string().into()));
-        let mut t = Term::new(id, spec, profile, req.args.hold);
+        let mut t = Term::new(id, spec, profile, req.args.command.clone(), req.args.hold);
         configure_colors(&mut t.screen, self.palette.as_ref(), profile, None);
         self.terms.insert(id, t);
         id
@@ -916,6 +920,12 @@ impl App {
         if req.args.preferences {
             return self.open_prefs();
         }
+        if let Some(name) = &req.args.layout {
+            let into = self
+                .last
+                .filter(|w| req.args.tab && self.windows.contains_key(w));
+            return self.open_layout(name, into, req);
+        }
         if req.args.tab
             && let Some(w) = self.last.filter(|w| self.windows.contains_key(w))
         {
@@ -931,14 +941,192 @@ impl App {
     }
 
     fn open_window(&mut self, tab: Tab) -> Task<Message> {
-        let (id, task) = window::open(window_settings(self.translucent()));
-        self.windows.insert(id, Win::new(tab));
+        self.show_window(Win::new(tab)).1
+    }
+
+    /// Ouvre une fenêtre déjà composée, à sa taille.
+    fn show_window(&mut self, win: Win) -> (window::Id, Task<Message>) {
+        let (id, task) = window::open(window::Settings {
+            size: win.size,
+            ..window_settings(self.translucent())
+        });
+        self.windows.insert(id, win);
         self.last = Some(id);
         // Dès l'ouverture : les fichiers lâchés sur la fenêtre (MLG-562).
-        task.then(|id| {
+        let task = task.then(|id| {
             window::run(id, |w| hyprdesk_dnd::handles(w))
                 .map(move |handles| Message::DndReady(id, handles))
+        });
+        (id, task)
+    }
+
+    /// La fenêtre telle qu'elle est composée.
+    pub fn composition(&self, w: window::Id) -> Option<Composition> {
+        let win = self.windows.get(&w)?;
+        let tabs = win
+            .tabs
+            .iter()
+            .map(|t| {
+                let zoomed = t.panes.maximized();
+                Node::capture(&t.panes, &mut |p, id| {
+                    Some(Saved {
+                        focused: p == t.focus,
+                        zoomed: zoomed == Some(p),
+                        ..self.terms.get(id)?.saved()
+                    })
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(Composition {
+            size: (!win.fullscreen).then_some([win.size.width, win.size.height]),
+            active: win.active,
+            tabs,
         })
+    }
+
+    /// Rouvre une composition : dans sa propre fenêtre, ou en onglets à la
+    /// suite de ceux de `into`. `req` : d'où vient la demande (son
+    /// environnement passe aux terminaux).
+    pub fn open_layout(
+        &mut self,
+        name: &str,
+        into: Option<window::Id>,
+        req: &Request,
+    ) -> Task<Message> {
+        let c = match crate::composition::named(name) {
+            Ok(c) => c,
+            Err(e) => {
+                // Sans fenêtre où le dire, une fenêtre ordinaire.
+                let (w, task) = match into.or(self.last) {
+                    Some(w) if self.windows.contains_key(&w) => (w, Task::none()),
+                    _ => {
+                        let id = self.new_term(req, None);
+                        self.show_window(Win::new(Tab::new(id)))
+                    }
+                };
+                return Task::batch([task, self.notice(w, e)]);
+            }
+        };
+        let mut lost = Vec::new();
+        let tabs: Vec<Tab> = c
+            .tabs
+            .iter()
+            .map(|n| self.saved_tab(n, req, &mut lost))
+            .collect();
+        let (w, task) = match into {
+            Some(w) => {
+                let win = self.windows.get_mut(&w).expect("fenêtre");
+                let first = win.tabs.len();
+                win.tabs.extend(tabs);
+                win.select(first + c.active);
+                (w, window::gain_focus(w))
+            }
+            None => {
+                let mut tabs = tabs.into_iter();
+                let Some(first) = tabs.next() else {
+                    return Task::none();
+                };
+                let mut win = Win::new(first);
+                win.tabs.extend(tabs);
+                win.select(c.active);
+                win.layout = Some(name.to_owned());
+                if let Some([width, height]) = c.size {
+                    win.size = Size::new(width.clamp(360.0, 16384.0), height.clamp(200.0, 16384.0));
+                }
+                self.show_window(win)
+            }
+        };
+        if lost.is_empty() {
+            return task;
+        }
+        let text = hyprdesk_i18n::tr!("Introuvable : {l}", l = lost.join(", "));
+        Task::batch([task, self.notice(w, text)])
+    }
+
+    /// Les terminaux d'une composition rouverte dont le panneau n'est pas à
+    /// l'écran (autre onglet, panneau agrandi) partent sans attendre qu'on
+    /// les montre, à la taille qu'ils auront, à peu près : elle se corrige à
+    /// l'affichage. `g` : la grille d'un voisin, `id`, qui vient d'être
+    /// mesurée.
+    fn start_hidden(&mut self, id: TermId, g: GridSize) {
+        let Some(win) = self.locate(id).and_then(|(w, ..)| self.windows.get(&w)) else {
+            return;
+        };
+        let body = win.body();
+        for (i, tab) in win.tabs.iter().enumerate() {
+            let zoomed = tab.panes.maximized();
+            if i == win.active && zoomed.is_none() {
+                continue;
+            }
+            for (pane, r) in tab.panes.layout().pane_regions(PANE_SPACING, 50.0, body) {
+                let shown = i == win.active && zoomed == Some(pane);
+                if let Some(t) = tab.panes.get(pane).and_then(|id| self.terms.get_mut(id))
+                    && t.waiting()
+                    && !shown
+                {
+                    let size = if zoomed == Some(pane) { body } else { r.size() };
+                    t.resize(GridSize {
+                        columns: (size.width / g.metrics.cell_width).clamp(2.0, 1000.0) as u16,
+                        lines: (size.height / g.metrics.cell_height).clamp(1.0, 1000.0) as u16,
+                        ..g
+                    });
+                }
+            }
+        }
+    }
+
+    /// Un onglet d'une composition, ses terminaux lancés ; `lost` reçoit les
+    /// dossiers et les profils qui n'existent plus.
+    fn saved_tab(&mut self, node: &Node, req: &Request, lost: &mut Vec<String>) -> Tab {
+        let (mut focus, mut zoomed) = (None, None);
+        let config = node.configuration(&mut |s: &Saved| {
+            let mut r = Request {
+                env: req.env.clone(),
+                cwd: std::env::home_dir().or_else(|| req.cwd.clone()),
+                ..Request::default()
+            };
+            r.args.command = s.command.iter().map(Into::into).collect();
+            r.args.hold = s.hold;
+            r.args.profile = s.profile.clone();
+            r.args.working_directory = s.cwd.clone().filter(|d| d.is_dir());
+            let mut miss = |what: String| {
+                if !lost.contains(&what) {
+                    lost.push(what);
+                }
+            };
+            if let Some(d) = s.cwd.as_ref().filter(|d| !d.is_dir()) {
+                miss(d.display().to_string());
+            }
+            if let Some(p) = &s.profile
+                && !self.config.profiles.contains_key(p)
+            {
+                miss(hyprdesk_i18n::tr!("profil « {p} »", p = p));
+            }
+            let id = self.new_term(&r, None);
+            self.set_tint(id, s.tint);
+            if s.focused {
+                focus = Some(id);
+            }
+            if s.zoomed {
+                zoomed = Some(id);
+            }
+            id
+        });
+        let panes = pane_grid::State::with_configuration(config);
+        let first = *panes.iter().next().expect("panneau").0;
+        let mut tab = Tab {
+            panes,
+            focus: first,
+            activity: false,
+            bell: false,
+        };
+        if let Some(p) = focus.and_then(|id| tab.pane_of(id)) {
+            tab.focus = p;
+        }
+        if let Some(p) = zoomed.and_then(|id| tab.pane_of(id)) {
+            tab.panes.maximize(p);
+        }
+        tab
     }
 
     fn translucent(&self) -> bool {
@@ -1357,6 +1545,8 @@ impl App {
             }
             Palette => return self.open_palette(w),
             ChooseProfile => return self.open_profiles(w),
+            SaveLayout => return self.open_save_layout(w),
+            OpenLayout => return self.open_layouts(w),
             Preferences => return self.open_prefs(),
             ClosePane => return self.close(w, Closing::Pane, false),
             CloseTab => {
@@ -1595,6 +1785,7 @@ impl App {
                 if let Some(t) = self.terms.get_mut(&id) {
                     t.resize(g);
                 }
+                self.start_hidden(id, g);
             }
             Message::Scroll(id, n) => {
                 self.close_popup(id);

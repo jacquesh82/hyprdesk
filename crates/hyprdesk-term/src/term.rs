@@ -1,6 +1,7 @@
 //! Un terminal : l'écran, son analyseur et son pseudo-terminal. Un panneau
 //! en montre un ; un onglet en tient un ou plusieurs (MLG-452).
 
+use crate::composition::Saved;
 use crate::config::Profile;
 use crate::request::Request;
 use crate::tint::Tint;
@@ -48,6 +49,15 @@ pub enum Effect {
     Password(bool),
 }
 
+/// Ce qu'on a demandé en ouvrant un terminal.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Origin {
+    /// Programme de la demande ; vide : celui du profil, sinon le shell.
+    pub command: Vec<OsString>,
+    pub cwd: Option<PathBuf>,
+    pub hold: bool,
+}
+
 pub struct Term {
     pub id: TermId,
     pub screen: Screen,
@@ -66,6 +76,8 @@ pub struct Term {
     pub profile: String,
     /// Teinte choisie dans le menu de l'onglet.
     pub tint: Option<Tint>,
+    /// Ce qui a été demandé à son ouverture, pour les compositions.
+    pub origin: Origin,
     /// Un programme attend un mot de passe.
     pub password: bool,
     /// Dossier annoncé par le shell (OSC 7).
@@ -131,7 +143,18 @@ pub fn spawn_spec(req: &Request, cwd: Option<PathBuf>, integrate: bool) -> Spawn
 }
 
 impl Term {
-    pub fn new(id: TermId, spec: Spawn, profile: &Profile, hold: bool) -> Term {
+    pub fn new(
+        id: TermId,
+        spec: Spawn,
+        profile: &Profile,
+        command: Vec<OsString>,
+        hold: bool,
+    ) -> Term {
+        let origin = Origin {
+            command,
+            cwd: spec.cwd.clone(),
+            hold,
+        };
         let osc7 = if cfg!(windows) {
             spec.cwd.clone()
         } else {
@@ -154,6 +177,7 @@ impl Term {
             exited: false,
             profile: profile.name.clone(),
             tint: None,
+            origin,
             password: false,
             osc7,
             osc52_pending: String::new(),
@@ -339,6 +363,33 @@ impl Term {
             .and_then(|p| p.foreground().ok())
             .and_then(|f| f.cwd)
             .or_else(|| self.osc7.clone())
+    }
+
+    /// Ce qu'une composition garde de ce terminal. Son dossier est celui où
+    /// il en est ; pour un programme demandé à l'ouverture, celui d'où il est
+    /// parti (sa ligne de commande peut en dépendre).
+    pub fn saved(&self) -> Saved {
+        let text = |a: &OsString| a.to_str().map(str::to_owned);
+        let command: Option<Vec<_>> = self.origin.command.iter().map(text).collect();
+        let cwd = if self.origin.command.is_empty() {
+            self.cwd().or_else(|| self.origin.cwd.clone())
+        } else {
+            self.origin.cwd.clone()
+        };
+        Saved {
+            // Un chemin qui n'est pas du texte ne s'écrit pas en JSON.
+            cwd: cwd.filter(|d| d.is_absolute() && d.to_str().is_some()),
+            profile: Some(self.profile.clone()),
+            command: command.unwrap_or_default(),
+            hold: self.origin.hold,
+            tint: self.tint,
+            ..Saved::default()
+        }
+    }
+
+    /// Son programme attend la première taille pour partir.
+    pub fn waiting(&self) -> bool {
+        self.pending.is_some()
     }
 
     /// Dossier annoncé par le shell à sa dernière invite (OSC 7), sinon
