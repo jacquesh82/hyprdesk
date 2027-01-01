@@ -405,9 +405,10 @@ impl App {
             ),
             text(crate::i18n::tr(
                 "Chaque écran compte ses workspaces à partir de 1. Aligné : côte à côte. Grille : \
-                 en lignes et en colonnes. Plan infini : la vue glisse où l'on veut. Globe : on en \
-                 fait le tour, et de loin on le voit rond. S'il y en a moins, les fenêtres de ceux \
-                 qui partent rejoignent le dernier."
+                 en lignes et en colonnes. Plan infini : un seul plan où toutes les fenêtres \
+                 flottent, sans layout, et où les numéros sont des lieux. Globe : on en fait le \
+                 tour, et de loin on le voit rond. S'il y en a moins, les fenêtres de ceux qui \
+                 partent rejoignent le dernier."
             ))
             .font(self.font)
             .size(crate::ui::tokens::ts(12.0))

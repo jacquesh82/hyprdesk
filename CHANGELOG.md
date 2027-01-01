@@ -8,6 +8,21 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Changed
+
+- **The infinite plane is now a single plane** — on Kinesis, this universe used
+  to be a grid of workspaces that could grow. Each screen now has one plane
+  without edges: every window floats, the view moves over it like a camera and
+  follows the keyboard to the nearest window, a window held at the edge of the
+  screen takes the view along, and resizing a window pushes the ones stuck to
+  it. The workspace numbers become places on the plane, so the bar and the
+  Panorama keep working, and switching from the grid and back moves nothing
+  (MLG-849).
+- **The touchpad leads the infinite plane** — on Kinesis, three fingers move the
+  view in every direction and it glides on when they leave. Pinching with three
+  fingers, or with two outside a window, zooms the plane around the pointer and
+  stops at 100%. A gesture set in Settings comes first (MLG-852).
+
 ### Fixed
 
 - **KTerm uses much less memory** — about 55 MB less when it opens, and 90 MB
@@ -17,6 +32,14 @@ and this project adheres to
   scrollback gives the memory back to the system. A program that animates
   colours no longer makes it grow without end. The other windows of the desktop
   that draw with Vulkan also skip OpenGL (MLG-848).
+- **The Panorama's curves cost less** — they were redrawn 30 times a second for
+  figures that change once a second, even with the session locked. They now
+  glide at 10 images a second, and stop when nobody can see the screen.
+- **Closing Settings gives the whole screen back** — on Kinesis, changing the
+  layout or the universe of a screen while the Settings or assistant drawer was
+  open left its room reserved after it closed: windows stopped short of the
+  right side. Closing the drawer without changing anything could also lose the
+  layout and the universe of the screen.
 - **The Panorama's System page tells the truth from the start** — its curves
   began at zero, and the programs using the most memory showed names such as
   `session-30` or `python3`. The desktop now counts as one line, and services
@@ -459,6 +482,11 @@ and this project adheres to
 
 ### Security
 
+- **A call arriving at the wrong moment can no longer block the desktop's
+  portals** — while a service added or removed an object, reading its properties
+  could leave both waiting forever: screen captures, shortcuts or file choosers
+  asked by applications then got no answer until a restart. zbus 5.19.3 fixes it
+  (RUSTSEC-2026-0752, MLG-854).
 - **A program can no longer cut the desktop off from D-Bus with one message** —
   any local program allowed to write to a desktop service could end its
   connection, or make it use up to 3 GiB of memory. zbus 5.19.2 and zvariant

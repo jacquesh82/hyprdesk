@@ -110,6 +110,14 @@ fn preview_rule_lua(w: u32, h: u32) -> String {
 
 /// Relevés (lecteur, système) tant qu'un Panorama est affiché.
 pub const TICK: Duration = Duration::from_secs(1);
+
+/// Une image de l'onde et du halo de LYRA : 30 par seconde.
+pub const VOICE_FRAME: Duration = Duration::from_millis(33);
+
+/// Une image des courbes : elles n'avancent que d'un relevé par seconde, dix
+/// images suffisent à les faire glisser.
+pub const CURVE_FRAME: Duration = Duration::from_millis(100);
+
 /// Inhibiteur logind `idle` tenu pendant qu'une vidéo du Panorama joue
 /// (MLG-249) : une fenêtre empruntée (PiP d'un navigateur) ne retient pas
 /// elle-même la veille.
@@ -1337,6 +1345,29 @@ impl App {
         self.panorama.sys_at.map_or(1.0, |t| {
             (t.elapsed().as_secs_f32() / TICK.as_secs_f32()).min(1.0)
         })
+    }
+
+    /// Le Panorama se voit sur un écran au moins : ni session verrouillée, ni
+    /// écran éteint, ni plein écran par-dessus. Sinon, rien ne s'anime.
+    pub(in crate::ui) fn panorama_seen(&self) -> bool {
+        let surfs = self.panorama_surfs();
+        surfs.iter().any(|s| self.screen_visible(&s.key))
+    }
+
+    /// Rythme des images du Panorama ; `None` : rien ne bouge, ou rien ne se
+    /// voit.
+    pub(in crate::ui) fn panorama_pace(&self) -> Option<Duration> {
+        // Le halo passe au-dessus du plein écran, et sur les écrans sans
+        // Panorama : seul le verrou le cache.
+        if !self.panorama.halo.is_empty() && !self.locked {
+            Some(VOICE_FRAME)
+        } else if !self.panorama_seen() {
+            None
+        } else if self.panorama.radio.is_some() {
+            Some(VOICE_FRAME)
+        } else {
+            self.panorama_graphs_shown().then_some(CURVE_FRAME)
+        }
     }
 
     /// Des courbes sont à l'écran (mesures en graphique) : le Panorama est
