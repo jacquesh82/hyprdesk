@@ -966,9 +966,12 @@ and disabled bindings are kept. A hand-written file is copied
   view moves over it like a camera, and the numbers are places to come back to.
   On a touchpad, three fingers move the view anywhere, and pinching with three
   (two outside a window) zooms the plane; a gesture set in Settings comes first. Set them
-  from the bar's **desktop** menu, in **Settings → Layouts**, or with
+  from the bar's **desktop** menu (the universe first, then the layout, except on
+  the infinite plane, which follows none), in **Settings → Layouts**, or with
   `hyprdesk layout next`, `hyprdesk universe globe`, and `hyprdesk workspaces 6`.
-  See [the shortcuts](#screen-shortcuts).
+  See [the shortcuts](#screen-shortcuts). When you change workspace, their map
+  shows for a moment in the middle of the screen: a frame travels from the one
+  you leave to the one you reach.
 - **Layouts and zones.** Pick a layout per workspace, or per screen on Kinesis
   (Dwindle, Master, Scrolling, or Monocle). **Settings → Screens → Zones** splits one screen
   into 1×2, 1×3, 2×2, or 3×3 zones. Each window stays in its zone, and

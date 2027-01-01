@@ -2437,9 +2437,9 @@ impl App {
                     .into()
             }
             // Ce qui est en place, et rien d'autre : l'icône du mode du bureau,
-            // puis l'icône et le nom du rangement. Les choix, chacun avec son
-            // nom, sont dans le menu qu'ouvre un clic. Sans la place, le nom
-            // se retire.
+            // puis l'icône et le nom du rangement (ceux du plan infini, qui n'en
+            // suit aucun). Les choix, chacun avec son nom, sont dans le menu
+            // qu'ouvre un clic. Sans la place, le nom se retire.
             BarItem::Desktop => {
                 // Le mode de cet écran (celui du workspace qu'il affiche).
                 let (mode_icon, mode_name) = mode_look(self.monitor_mode(&monitor));
@@ -2454,12 +2454,21 @@ impl App {
                 let here = self
                     .layout_on(&monitor)
                     .filter(|_| !bar.position.vertical() && !self.bar_layouts().is_empty());
+                let space = self.space_on(&monitor).map(|s| s.shape());
+                let boundless = space.filter(|u| !u.arranged());
                 if let Some(here) = here {
-                    let plan = PLANS.iter().find(|p| p.name == here);
+                    let look = match boundless {
+                        Some(u) => Some((u.icon(), u.label())),
+                        None => PLANS
+                            .iter()
+                            .find(|p| p.name == here)
+                            .map(|p| (p.icon, p.label)),
+                    };
                     // Un rangement à soi n'a que son nom.
-                    let name = plan.map_or(here, |p| crate::i18n::tr(p.label));
-                    let icon =
-                        plan.and_then(|p| self.icon_named_weighted(p.icon, isz, fg, LABEL_WEIGHT));
+                    let name = look.map_or(here, |(_, label)| crate::i18n::tr(label));
+                    let icon = look.and_then(|(icon, _)| {
+                        self.icon_named_weighted(icon, isz, fg, LABEL_WEIGHT)
+                    });
                     let folded = compact || self.bar_layouts_folded.contains(&bar_id);
                     let named = !folded || icon.is_none();
                     content = content.push(Space::new().width(2)).push(icon);
@@ -2468,8 +2477,9 @@ impl App {
                     }
                     tip = crate::tr!("{m} — {t}", m = tip, t = name);
                 }
-                if let Some(space) = self.space_on(&monitor) {
-                    let u = crate::i18n::tr(space.shape().label());
+                // Déjà dit quand il tient lieu de rangement.
+                if let Some(u) = space.filter(|_| here.is_none() || boundless.is_none()) {
+                    let u = crate::i18n::tr(u.label());
                     tip = crate::tr!("{m} — {t}", m = tip, t = u);
                 }
                 self.module(

@@ -1003,9 +1003,12 @@ application : `hyprdesk binds generate --write`.
   les numéros sont des lieux où revenir. Au pavé tactile, trois doigts mènent la
   vue partout, et pincer à trois doigts (à deux hors d'une fenêtre) zoome le
   plan ; un geste des Réglages passe avant. Tout se règle dans le menu **bureau**
-  de la barre, dans
+  de la barre (l'univers d'abord, puis la disposition, sauf sur le plan infini
+  qui n'en suit aucune), dans
   **Réglages → Layouts**, ou par `hyprdesk layout next`, `hyprdesk universe globe`
   et `hyprdesk workspaces 6`. Voir [les raccourcis](#raccourcis-de-lécran).
+  Quand vous changez de workspace, leur carte paraît un instant au centre de
+  l'écran : un cadre y va de celui que vous quittez à celui où vous arrivez.
 - **Layouts et zones.** Choisissez un layout par workspace, ou par écran sur
   Kinesis (Dwindle, Master, Scrolling ou Monocle). **Réglages → Écrans → Zones** découpe un écran en
   1×2, 1×3, 2×2 ou 3×3. Chaque fenêtre reste dans sa zone, et maximiser ne

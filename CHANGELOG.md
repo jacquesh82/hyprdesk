@@ -8,6 +8,15 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **A map of the workspaces when you change** — in the middle of the screen, all
+  the workspaces of that screen appear where they stand in its universe (in a
+  row, in a grid, on the plane or around the globe), with their windows, and a
+  frame travels from the one you leave to the one you reach. On the globe it
+  goes over the edge when that is shorter. The map fades on its own and lets
+  clicks and keys through; with reduced motion the frame does not travel.
+
 ### Changed
 
 - **The infinite plane is now a single plane** — on Kinesis, this universe used
@@ -22,6 +31,10 @@ and this project adheres to
   view in every direction and it glides on when they leave. Pinching with three
   fingers, or with two outside a window, zooms the plane around the pointer and
   stops at 100%. A gesture set in Settings comes first (MLG-852).
+- **The bar's desktop menu asks for the universe first** — on Kinesis, the
+  layout comes after it, and only where it does something: on the infinite plane
+  every window floats, so the menu no longer offers a layout there, and the
+  bar's button says **Infinite plane** instead of a layout that is not in use.
 
 ### Fixed
 

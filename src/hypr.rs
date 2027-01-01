@@ -1277,6 +1277,9 @@ pub fn build_keys_lua(
         );
     }
     lua += "pcall(function() table.insert(__hyprdesk_rules, hl.layer_rule({ match = { namespace = \"^hyprdesk-(popover|launcher|launcher-popup|drag)$\" }, animation = \"none\" })) end)\n";
+    // La carte des workspaces a son propre fondu : celui du compositeur, plus
+    // lent, cacherait le trajet.
+    lua += "pcall(function() table.insert(__hyprdesk_rules, hl.layer_rule({ match = { namespace = \"^hyprdesk-space-map$\" }, no_anim = true })) end)\n";
     lua
 }
 

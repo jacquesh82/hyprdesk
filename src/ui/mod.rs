@@ -64,6 +64,7 @@ mod search;
 mod selectable;
 mod settings_layout;
 mod settings_search;
+mod space_map;
 mod switcher;
 mod toasts;
 mod tour;
@@ -314,6 +315,8 @@ pub enum Msg {
     Rotate,
     /// L'affichage à l'écran (OSD) s'efface-t-il ?
     OsdTick,
+    /// Le temps de la carte des workspaces est passé (numéro du changement).
+    SpaceMapEnd(u64),
     /// Temps d'écran (MLG-482) : la session devient inactive ou reprend
     /// (`ext-idle-notify-v1`).
     ScreenIdle(bool),
@@ -642,6 +645,8 @@ pub struct App {
     desk_windows: HashSet<String>,
     /// Affichage à l'écran des touches de volume et de luminosité.
     osd: Option<osd::Osd>,
+    /// Carte des workspaces, le temps d'un changement.
+    space_map: Option<space_map::SpaceMap>,
     /// Carte d'authentification polkit ouverte.
     polkit: Option<polkit::Dialog>,
     /// Trousseau myMFA : état connu, carte de déverrouillage ouverte.
@@ -1327,6 +1332,7 @@ impl App {
             launch_front: launch_front::LaunchFront::default(),
             desk_windows: HashSet::new(),
             osd: None,
+            space_map: None,
             polkit: None,
             mfa: Default::default(),
             mfa_dialog: None,
@@ -3521,6 +3527,10 @@ impl App {
                 .is_some_and(|q| !q.opening.done(Instant::now()))
             // Entrée et sortie de l'Exposé (MLG-363).
             || self.expose_animating()
+            || self
+                .space_map
+                .as_ref()
+                .is_some_and(|c| c.animating(Instant::now()))
     }
 
     /// Millisecondes d'un fondu de survol ou de fermeture : celles réglées, dans
@@ -3941,6 +3951,7 @@ impl App {
         if self.visible {
             tasks.push(Task::done(Msg::Poll));
         }
+        tasks.push(self.space_map_follow(&old));
         Task::batch(tasks)
     }
 
@@ -5005,6 +5016,12 @@ impl App {
                 .filter(|q| q.opening.moved_since(last))
                 .map(|q| q.win),
         );
+        ids.extend(
+            self.space_map
+                .as_ref()
+                .filter(|c| c.moved_since(last))
+                .map(|c| c.win),
+        );
         Damage::Only(ids.into_iter().collect())
     }
 
@@ -5053,6 +5070,10 @@ impl App {
     fn damage_of(&mut self, msg: &Msg) -> Damage {
         match msg {
             Msg::Frame => self.frame_damage(),
+            Msg::SpaceMapEnd(turn) => match &self.space_map {
+                Some(c) if c.is_turn(*turn) => Damage::Only(vec![c.win]),
+                _ => Damage::None,
+            },
             // Courbes, onde et halo du Panorama : ses surfaces seules.
             Msg::Panorama(panorama::PMsg::GraphFrame) => Damage::Only(
                 self.panorama
@@ -6262,6 +6283,7 @@ impl App {
                 Task::none()
             }
             Msg::OsdTick => self.osd_tick(),
+            Msg::SpaceMapEnd(turn) => self.space_map_end(turn),
             Msg::ScreenIdle(idle) => {
                 let locked = crate::lock::running();
                 self.screentime.set_idle(
@@ -6429,6 +6451,7 @@ impl App {
                     self.toasts_frame(),
                     self.overview_frame(),
                     self.expose_frame(),
+                    self.space_map_frame(),
                     self.finish_fade(),
                 ])
             }
@@ -7073,6 +7096,10 @@ impl App {
                 }
                 if self.osd.as_ref().is_some_and(|o| o.win == id) {
                     self.osd = None;
+                    return Task::none();
+                }
+                if self.space_map.as_ref().is_some_and(|c| c.win == id) {
+                    self.space_map = None;
                     return Task::none();
                 }
                 if self.toasts.win == Some(id) {
@@ -8010,6 +8037,9 @@ impl App {
         if self.osd.as_ref().is_some_and(|o| o.win == id) {
             return self.view_osd();
         }
+        if self.space_map.as_ref().is_some_and(|c| c.win == id) {
+            return self.view_space_map();
+        }
         if self.polkit.as_ref().is_some_and(|d| d.win == id) {
             return self.view_polkit();
         }
@@ -8222,6 +8252,7 @@ fn msg_name(m: &Msg) -> &'static str {
         Msg::Frame => "Frame",
         Msg::Rotate => "Rotate",
         Msg::OsdTick => "OsdTick",
+        Msg::SpaceMapEnd(..) => "SpaceMapEnd",
         Msg::ScreenIdle(_) => "ScreenIdle",
         Msg::ScreenTick => "ScreenTick",
         Msg::Toasts(..) => "Toasts",
