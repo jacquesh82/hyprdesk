@@ -16,13 +16,13 @@ use crate::{
     watch,
     zoom::Zoom,
 };
-use hyprdesk_theme_client::Palette;
 use iced::{
     Element, Event, Size, Subscription, Task, Theme, event, keyboard,
     widget::operation::{self, AbsoluteOffset},
     window,
 };
 use keyboard::{Key, Modifiers, key::Named};
+use kthemes::Palette;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
@@ -325,7 +325,7 @@ impl App {
             .map_or_else(|error| (Default::default(), Some(error)), |v| (v, None));
         let views_valid = views_error.is_none();
         let palette = (settings.appearance == Appearance::Hyprdesk)
-            .then(|| hyprdesk_theme_client::ThemeClient::new().palette().ok())
+            .then(|| kthemes::ThemeClient::new().palette().ok())
             .flatten();
         let desktop = crate::desktop::Desktop::initial();
         settings.follow_desktop(desktop.preferences.as_ref());
@@ -578,8 +578,8 @@ impl App {
             values.push(
                 Subscription::run_with(
                     (
-                        hyprdesk_theme_client::desktop::published_path(),
-                        hyprdesk_theme_client::desktop::smartui_apps(data),
+                        kthemes::desktop::published_path(),
+                        kthemes::desktop::smartui_apps(data),
                     ),
                     crate::desktop::watch,
                 )

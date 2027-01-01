@@ -89,8 +89,7 @@ fn main() -> std::process::ExitCode {
         return std::process::ExitCode::SUCCESS;
     }
     // « Mouvement réduit » du bureau, suivi tant que la fenêtre vit.
-    let _mouvement =
-        hyprdesk_theme_client::motion::follow_reduced(wonderful_iced::motion::set_reduced);
+    let _mouvement = kthemes::motion::follow_reduced(wonderful_iced::motion::set_reduced);
     let result = iced::application(
         move || ui::App::boot(chemins.clone(), demande.clone()),
         ui::App::update,

@@ -1020,7 +1020,7 @@ async fn query_index_uses_reply_metadata_and_filters_to_the_current_folder() {
 
 #[test]
 fn scout_reads_resolved_typography_and_validated_smartui_icons() {
-    use hyprdesk_theme_client::{
+    use kthemes::{
         ThemeClient,
         desktop::{self, Preferences},
     };

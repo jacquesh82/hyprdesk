@@ -1,8 +1,8 @@
-use hyprdesk_theme_client::ThemeClient;
 use iced::{
     futures::{SinkExt, Stream},
     stream, window,
 };
+use kthemes::ThemeClient;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use std::{path::PathBuf, time::Duration};
 
@@ -36,7 +36,7 @@ pub fn directories(
     })
 }
 
-pub fn palette() -> impl Stream<Item = hyprdesk_theme_client::Palette> + use<> {
+pub fn palette() -> impl Stream<Item = kthemes::Palette> + use<> {
     stream::channel(4, async |mut output| {
         let client = ThemeClient::new();
         let (tx, mut rx) = tokio::sync::watch::channel(None);

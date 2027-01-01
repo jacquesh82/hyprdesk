@@ -2,10 +2,10 @@
 
 use hyprdesk_calc::courbe::Vue;
 use hyprdesk_calc::{Angle, Contexte, Expr, Genre, Syntaxe, analyser, evaluer, format};
-use hyprdesk_theme_client::{Palette, ThemeClient};
 use iced::futures::{SinkExt, Stream};
 use iced::widget::{canvas, operation};
 use iced::{Element, Subscription, Task, Theme, stream};
+use kthemes::{Palette, ThemeClient};
 
 use crate::etat::{self, Etat};
 use crate::langue::{fr, t};

@@ -10,7 +10,7 @@ publish = false
 [features]
 # Recherche d'une icône dans le design (SmartUI) puis le thème d'icônes, la
 # même pour HyprFiles et HyprNote (MLG-719).
-theme = ["dep:freedesktop-icons", "dep:hyprdesk-theme-client"]
+theme = ["dep:freedesktop-icons", "dep:kthemes"]
 
 [dependencies]
 # Hyprland ou Kinesis : la session, son hyprctl, le bureau qui tourne.
@@ -18,7 +18,7 @@ hyprdesk-compositeur = { path = "../hyprdesk-compositeur" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 freedesktop-icons = { version = "0.4", optional = true }
-hyprdesk-theme-client = { path = "../hyprdesk-theme-client", optional = true }
+kthemes = { path = "../kthemes", optional = true }
 
 [dev-dependencies]
 tempfile = "3"

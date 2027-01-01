@@ -1,6 +1,6 @@
 use crate::config::{Appearance, Settings};
-use hyprdesk_theme_client::{Palette, desktop::Preferences};
 use iced::{Background, Border, Color, Font, Theme, font, theme};
+use kthemes::{Palette, desktop::Preferences};
 
 #[derive(Clone, Copy)]
 pub struct Design {
@@ -155,7 +155,7 @@ impl Typography {
     }
 }
 
-fn composite(background: Color, foreground: hyprdesk_theme_client::Color) -> Color {
+fn composite(background: Color, foreground: kthemes::Color) -> Color {
     mix(
         background,
         Color::from_rgb8(foreground.r, foreground.g, foreground.b),

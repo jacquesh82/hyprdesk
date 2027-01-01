@@ -7,7 +7,7 @@ Le workspace Hyprdesk accueille le paquet autonome `hyprdesk-scout`. Son interfa
 - ADR 01 — Un paquet Cargo et des modules séparés pour le modèle, le système de fichiers, les opérations, la configuration, les aperçus et l’interface. Le verrou Cargo et les correctifs du renderer restent partagés avec Hyprdesk.
 - ADR 02 — `iced::daemon` gère les fenêtres ordinaires et Coup d’œil. Les onglets conservent leurs chemins, sélections et modèles de vue. Les demandes asynchrones portent les identifiants de leurs destinataires et de leurs révisions.
 - ADR 03 — Les listes, la grille et les colonnes utilisent la hauteur logique du contenu avec des entretoises. Iced dispose les widgets de la fenêtre visible et d’une marge bornée. La mesure de la zone visible et les événements de défilement alimentent ce calcul.
-- ADR 04 — La crate existante `hyprdesk-theme-client` fournit la palette Hyprdesk. Le rôle Fichiers et le catalogue Desktop Entry fournissent les points d’intégration avec le lanceur et les résultats de recherche.
+- ADR 04 — La crate existante `kthemes` fournit la palette Hyprdesk. Le rôle Fichiers et le catalogue Desktop Entry fournissent les points d’intégration avec le lanceur et les résultats de recherche.
 - ADR 05 — Iced expose la réception de fichiers via les événements de fenêtre du backend. La disponibilité réelle de ces événements sous Wayland et l’émission d’un glisser-déposer doivent être validées avec un client externe. Le data device de `layershellev` pilote les surfaces du bureau et ne s’applique pas aux fenêtres winit.
 
 ## Acceptation

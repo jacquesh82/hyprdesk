@@ -6,7 +6,7 @@ depot   jacquesh82/knotes
 paquet  hyprdesk-note
 membre  crates/hyprdesk-note
 membre  crates/hyprdesk-compositeur
-membre  crates/hyprdesk-theme-client
+membre  crates/kthemes
 membre  crates/hyprnote-plugin
 # Sélection dans l'aperçu Markdown, commune avec LYRA.
 membre  crates/hyprdesk-selection

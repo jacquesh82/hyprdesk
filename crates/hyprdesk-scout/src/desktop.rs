@@ -2,12 +2,12 @@ use crate::{
     model::{Entry, Kind},
     preview::{self, Preview},
 };
-use hyprdesk_theme_client::desktop::{self, Preferences};
 use iced::{
     futures::{SinkExt, Stream},
     stream,
     widget::image::Handle,
 };
+use kthemes::desktop::{self, Preferences};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use std::{
     collections::{HashMap, HashSet},

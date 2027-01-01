@@ -6,7 +6,7 @@ depot   jacquesh82/kdisk
 paquet  hyprdesk-disk
 membre  crates/hyprdesk-disk
 membre  crates/hyprdesk-compositeur
-membre  crates/hyprdesk-theme-client
+membre  crates/kthemes
 # Disques et partitions, communs à HyprFiles et HyprDisk (MLG-787).
 membre  crates/hyprdesk-partitions
 membre  crates/hyprdesk-preview

@@ -18,7 +18,7 @@ use crate::config::Vue;
 use crate::explorateur::{self, Arbre, Edition, Entree, Lu, nom_valide, suivre};
 use crate::fouille::{self, Bilan, Trouve};
 use crate::langue::{t, tf};
-use hyprdesk_theme_client::desktop::Preferences;
+use kthemes::desktop::Preferences;
 
 pub const CHAMP_FICHIER: &str = "nom-fichier";
 pub const CHAMP_RECHERCHE: &str = "chercher-fichiers";
@@ -144,8 +144,8 @@ impl Fichiers {
             demandees: HashSet::new(),
             integrees: HashMap::new(),
             par_chemin: HashMap::new(),
-            preferences: Preferences::read(&hyprdesk_theme_client::desktop::published_path()),
-            apps: hyprdesk_theme_client::desktop::smartui_apps(&donnees),
+            preferences: Preferences::read(&kthemes::desktop::published_path()),
+            apps: kthemes::desktop::smartui_apps(&donnees),
             appui: None,
             survol: None,
             fenetre: None,

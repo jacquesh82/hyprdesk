@@ -7,7 +7,7 @@
 //!
 //! Bibliothèque d'abord : le démon l'appelle en cours de processus (Réglages
 //! → Thème), le binaire `hyprdesk-theme-engine` en ligne de commande, et la
-//! crate cliente `hyprdesk-theme-client` lit la palette publiée. Le module ne
+//! crate cliente `kthemes` lit la palette publiée. Le module ne
 //! dépend ni de `settings`, ni de `ui` : le binaire dédié ne tire ni Lua, ni
 //! iced, ni l'index.
 //!

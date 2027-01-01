@@ -19,7 +19,7 @@ base64 = "0.22"
 # Journal des gels et des arrêts brutaux (journal.rs).
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 log = "0.4"
-hyprdesk-theme-client = { path = "../hyprdesk-theme-client" }
+kthemes = { path = "../kthemes" }
 # Mots de passe rangés au trousseau, jamais dans les réglages.
 hyprdesk-keyring = { path = "../hyprdesk-keyring" }
 hyprterm-plugin = { path = "../hyprterm-plugin" }

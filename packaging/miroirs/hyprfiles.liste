@@ -5,7 +5,7 @@ depot   jacquesh82/kfiles
 paquet  hyprdesk-scout
 membre  crates/hyprdesk-scout
 membre  crates/hyprdesk-compositeur
-membre  crates/hyprdesk-theme-client
+membre  crates/kthemes
 # Disques et partitions, communs à HyprFiles et HyprDisk (MLG-787).
 membre  crates/hyprdesk-partitions
 # Règles des objets fichiers communes avec le bureau (MLG-509).

@@ -471,7 +471,7 @@ fn folders_never_fall_back_to_a_document() {
 #[cfg(feature = "theme")]
 #[test]
 fn icone_du_design_avant_le_theme() {
-    use hyprdesk_theme_client::desktop::{Preferences, SCHEMA, smartui_apps};
+    use kthemes::desktop::{Preferences, SCHEMA, smartui_apps};
     let d = tempfile::tempdir().unwrap();
     let apps = smartui_apps(d.path());
     let pack = apps.parent().unwrap().join("mimetypes");

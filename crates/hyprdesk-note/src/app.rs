@@ -15,10 +15,10 @@ use hyprdesk_note::depot::{self, Erreur, Note};
 use hyprdesk_note::recherche::{self, Trouvee};
 use hyprdesk_note::syntaxe::Langage;
 use hyprdesk_note::texte::{self, Compte, Entree, Prefixe};
-use hyprdesk_theme_client::{Palette, ThemeClient};
 use iced::futures::{SinkExt, Stream};
 use iced::widget::operation;
 use iced::{Element, Subscription, Task, Theme, stream};
+use kthemes::{Palette, ThemeClient};
 use serde::{Deserialize, Serialize};
 
 use crate::config::{self, Affichage, Config, TAILLES};

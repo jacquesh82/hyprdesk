@@ -31,7 +31,7 @@ ui = [
     "dep:zbus",
     "dep:serde",
     "dep:serde_json",
-    "dep:hyprdesk-theme-client",
+    "dep:kthemes",
 ]
 
 [dependencies]
@@ -43,7 +43,7 @@ hyprdesk-preview = { path = "../hyprdesk-preview" }
 hyprdesk-i18n = { path = "../hyprdesk-i18n" }
 # Disques, formatage et partitions, communs avec HyprFiles (MLG-787).
 hyprdesk-partitions = { path = "../hyprdesk-partitions", default-features = false }
-hyprdesk-theme-client = { path = "../hyprdesk-theme-client", optional = true }
+kthemes = { path = "../kthemes", optional = true }
 libc = "0.2"
 iced = { version = "0.14", features = ["canvas", "tokio"], optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"], optional = true }

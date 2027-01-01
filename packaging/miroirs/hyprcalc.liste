@@ -6,7 +6,7 @@ depot   jacquesh82/kcalc
 paquet  hyprdesk-calc
 membre  crates/hyprdesk-calc
 membre  crates/hyprdesk-compositeur
-membre  crates/hyprdesk-theme-client
+membre  crates/kthemes
 patch   iced_wgpu
 patch   iced_graphics
 patch   iced_tiny_skia

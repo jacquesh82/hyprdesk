@@ -10,10 +10,10 @@ use hyprdesk_disk::lieux::{self, Lieu};
 use hyprdesk_i18n::tr;
 use hyprdesk_partitions::panneau::{self, Cible as Volume, Panneau, Suite};
 use hyprdesk_preview::dirstats::Arbre;
-use hyprdesk_theme_client::{Palette, ThemeClient};
 use iced::futures::{SinkExt, Stream};
 use iced::widget::operation;
 use iced::{Subscription, Task, Theme, stream};
+use kthemes::{Palette, ThemeClient};
 
 use crate::etat::{self, Etat, tilde};
 use crate::portail;
