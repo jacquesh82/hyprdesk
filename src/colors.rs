@@ -1067,7 +1067,7 @@ fn gamma_holders_in(procs: &[crate::procfs::Proc], me: u32, with_hyprdesk: bool)
         let comm = p.comm();
         let hit = if let Some(n) = known_comm(&comm, GAMMA_CLIENTS) {
             Some(n.to_string())
-        } else if with_hyprdesk && comm == "hyprdesk" {
+        } else if with_hyprdesk && hyprdesk_compositeur::bureau::est_le_bureau(&comm) {
             let cmd = p.cmdline().unwrap_or_default();
             desktop_daemon(&cmd).then(|| format!("hyprdesk daemon ({pid})"))
         } else {

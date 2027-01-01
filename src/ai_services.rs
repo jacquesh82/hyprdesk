@@ -243,7 +243,7 @@ pub const CONSUMERS: &[Consumer] = &[
         label: "SmartUI design",
         summary: "Icônes du lanceur redessinées dans un même style",
     },
-    // HyprPerf (crates/hyprdesk-perfmon) par `hyprdesk ai-ask perfmon`.
+    // HyprPerf (kapps/kperf) par `hyprdesk ai-ask perfmon`.
     Consumer {
         id: "perfmon",
         label: "Groupes KPerf",

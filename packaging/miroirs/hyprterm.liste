@@ -10,7 +10,7 @@ membre  crates/hyprdesk-compositeur
 #   modele   dossier de packaging/miroirs/ posé à la racine (README, CI)
 depot   jacquesh82/kterm
 paquet  hyprdesk-term
-membre  crates/hyprdesk-term
+membre  kapps/kterm
 membre  crates/hyprterm-vt
 membre  crates/hyprterm-pty
 membre  crates/hyprterm-view

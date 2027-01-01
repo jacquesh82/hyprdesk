@@ -9,6 +9,10 @@
 //! un fil à part ; la réponse secrète est effacée après envoi. Session
 //! lancée : le greeter quitte et greetd prend le relais.
 //!
+//! Mouvement (`wonderful_iced`) : le formulaire et chaque question arrivent
+//! en fondu, l'heure roule à la minute, une erreur secoue son message. Rien
+//! ne bouge au repos, ni avec le mouvement réduit de la session.
+//!
 //! `hyprdesk greeter --demo` : le même écran sans greetd, pour l'essayer
 //! dans une session ouverte (aucun mot de passe vérifié, rien n'est lancé ;
 //! Échap ou « Quitter la démo » le referme).
@@ -20,10 +24,17 @@ use std::time::Duration;
 use crate::greeter::{self, AuthKind, Request, Response, Session, Step};
 use crate::i18n::text;
 use iced::widget::{Space, button, column, container, image, pick_list, row, stack, text_input};
-use iced::{Alignment, Border, Color, Element, Font, Length, Subscription, Task};
+use iced::{Alignment, Border, Color, Element, Font, Length, Subscription, Task, Vector};
 use iced_layershell::reexport::{Anchor, KeyboardInteractivity, Layer};
 use iced_layershell::settings::{LayerShellSettings, StartMode};
 use iced_layershell::to_layer_message;
+use wonderful_iced::Look;
+use wonderful_iced::motion::Pace;
+
+/// Course du formulaire et de l'alimentation à leur arrivée, en pixels.
+const ENTER: f32 = 24.0;
+/// Écart de départ d'un message d'erreur, qui revient en oscillant.
+const SHAKE: f32 = 24.0;
 
 const USER_ID: &str = "greeter-user";
 const ANSWER_ID: &str = "greeter-answer";
@@ -129,6 +140,8 @@ pub struct Greeter {
     anchor: u8,
     /// Logo de hyprdesk, en haut à gauche.
     logo: image::Handle,
+    /// Aperçu de la documentation : tout est déjà à sa place.
+    still: bool,
 }
 
 /// Comment le fond vidéo est porté : par mpv en GPU (le rendu vsyncé de
@@ -684,6 +697,7 @@ impl Greeter {
             anchor: profile.anchor.unwrap_or(8),
             video,
             logo: image::Handle::from_bytes(LOGO),
+            still: false,
         }
     }
 
@@ -781,6 +795,7 @@ impl Greeter {
         g.video = None;
         g.wallpaper = Some(image::Handle::from_bytes(DEFAULT_WALLPAPER));
         g.anchor = 8;
+        g.still = true;
         g.user = "jacques".into();
         *g.answer = "secret".into();
         g.phase = Phase::Ask(AuthKind::Secret, "Mot de passe :".into());
@@ -1034,10 +1049,14 @@ impl Greeter {
         // taille, et le champ, décalé d'un rang, perdrait son focus.
         let head: Element<'_, GMsg> = if fit.clock > 0.0 {
             column![
-                text(now.format("%H:%M").to_string())
-                    .font(self.title_font)
-                    .size(px(fit.clock))
-                    .color(fg),
+                // La minute donne le sens : toujours vers l'avant.
+                wonderful_iced::number(
+                    now.timestamp().div_euclid(60) as f64,
+                    now.format("%H:%M").to_string(),
+                )
+                .font(self.title_font)
+                .size(px(fit.clock))
+                .color(fg),
                 text(
                     now.format_localized("%A %-d %B", crate::lock::locale())
                         .to_string(),
@@ -1088,8 +1107,9 @@ impl Greeter {
         }
         match &self.phase {
             Phase::Ask(kind, q) => {
-                col = col.push(text(q.clone()).font(self.font).size(px(14.0)).color(fg));
-                col = col.push(
+                // D'en haut : plus bas, le bord du formulaire la couperait.
+                let ask = column![
+                    text(q.clone()).font(self.font).size(px(14.0)).color(fg),
                     text_input("", self.answer.as_str())
                         .id(ANSWER_ID)
                         .secure(*kind == AuthKind::Secret)
@@ -1099,14 +1119,26 @@ impl Greeter {
                         .size(px(18.0))
                         .padding(14.0 * k)
                         .style(field),
-                );
+                ]
+                .align_x(Alignment::Center)
+                .spacing(6);
+                col = col.push(self.enter(ask, -8.0, Duration::ZERO));
             }
             Phase::Waiting => {
                 col = col.push(
-                    text(crate::i18n::tr("Vérification…"))
-                        .font(self.font)
-                        .size(px(14.0))
-                        .color(dim),
+                    row![
+                        wonderful_iced::progress(None)
+                            .ring(px(14.0))
+                            .thickness(2.0)
+                            .color(accent)
+                            .track(Color { a: 0.2, ..fg }),
+                        text(crate::i18n::tr("Vérification…"))
+                            .font(self.font)
+                            .size(px(14.0))
+                            .color(dim),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
                 );
             }
             Phase::User => {
@@ -1146,39 +1178,40 @@ impl Greeter {
             );
         }
         if let Some(e) = &self.error {
+            // Seulement déplacé, jamais transparent : lisible tout de suite.
             col = col.push(
-                text(e.clone())
-                    .font(self.font)
-                    .size(px(14.0))
-                    .color(Color::from_rgb8(0xff, 0x95, 0x80)),
+                wonderful_iced::layer(
+                    text(e.clone())
+                        .font(self.font)
+                        .size(px(14.0))
+                        .color(Color::from_rgb8(0xff, 0x95, 0x80)),
+                )
+                .from(Look {
+                    offset: Vector::new(SHAKE, 0.0),
+                    ..Look::PLAIN
+                })
+                .pace(Pace::new(420, 0.75)),
             );
         }
         let bg = rgba(th.bg, 1.0);
         let power = |label: &'static str, verb: &'static str| {
-            button(
-                text(crate::i18n::tr(label))
-                    .font(self.font)
-                    .size(px(13.0))
-                    .color(dim),
+            wonderful_iced::halo(
+                button(
+                    text(crate::i18n::tr(label))
+                        .font(self.font)
+                        .size(px(13.0))
+                        .color(dim),
+                )
+                .padding([6.0 * k, 14.0 * k])
+                .style(move |_, _| button::Style {
+                    text_color: fg,
+                    ..Default::default()
+                })
+                .on_press(GMsg::Power(verb)),
             )
-            .padding([6.0 * k, 14.0 * k])
-            .style(move |_, status| button::Style {
-                background: Some(
-                    Color {
-                        a: if matches!(status, button::Status::Hovered) {
-                            0.18
-                        } else {
-                            0.0
-                        },
-                        ..accent
-                    }
-                    .into(),
-                ),
-                border: Border::default().rounded(12),
-                text_color: fg,
-                ..Default::default()
-            })
-            .on_press(GMsg::Power(verb))
+            .color(accent)
+            .radius(12.0)
+            .strength(0.18, 0.30)
         };
         // Zone de connexion en bas à droite, sur un voile du thème (lisible
         // sur n'importe quelle image ou vidéo) ; alimentation en bas à gauche.
@@ -1217,7 +1250,7 @@ impl Greeter {
         // Formulaire à son ancrage ; logo et alimentation en face (colonne
         // opposée, à l'autre bout de l'écran).
         let (h_card, v_card, h_aux) = anchor_aligns(self.anchor);
-        let overlay = container(card)
+        let overlay = container(self.enter(card, ENTER, Duration::ZERO))
             .width(Length::Fill)
             .height(Length::Fill)
             .padding(iced::Padding {
@@ -1234,7 +1267,7 @@ impl Greeter {
                 h_card
             })
             .align_y(v_card);
-        let power_overlay = container(power_row)
+        let power_overlay = container(self.enter(power_row, ENTER, Duration::from_millis(120)))
             .width(Length::Fill)
             .height(Length::Fill)
             .padding(fit.margin)
@@ -1333,33 +1366,23 @@ impl Greeter {
                 .size(px(13.0))
                 .color(if on { fg } else { dim });
             chips = chips.push(
-                button(label)
-                    .padding([6.0 * k, 12.0 * k])
-                    .style(move |_, status| {
-                        let hover = matches!(status, button::Status::Hovered);
-                        button::Style {
-                            background: Some(
-                                Color {
-                                    a: if on {
-                                        0.35
-                                    } else if hover {
-                                        0.15
-                                    } else {
-                                        0.0
-                                    },
-                                    ..accent
-                                }
-                                .into(),
-                            ),
+                wonderful_iced::halo(
+                    button(label)
+                        .padding([6.0 * k, 12.0 * k])
+                        .style(move |_, _| button::Style {
+                            background: on.then(|| Color { a: 0.35, ..accent }.into()),
                             border: Border::default().rounded(12).width(1).color(Color {
                                 a: if on { 1.0 } else { 0.35 },
                                 ..accent
                             }),
                             text_color: fg,
                             ..Default::default()
-                        }
-                    })
-                    .on_press(GMsg::Session(c)),
+                        })
+                        .on_press(GMsg::Session(c)),
+                )
+                .color(accent)
+                .radius(12.0)
+                .strength(0.15, 0.25),
             );
         }
         column![
@@ -1373,6 +1396,27 @@ impl Greeter {
         .align_x(Alignment::Center)
         .width(Length::Fill)
         .into()
+    }
+
+    /// Contenu qui arrive en fondu, de `rise` pixels plus bas (plus haut si négatif).
+    fn enter<'a>(
+        &self,
+        content: impl Into<Element<'a, GMsg>>,
+        rise: f32,
+        delay: Duration,
+    ) -> Element<'a, GMsg> {
+        if self.still {
+            return content.into();
+        }
+        wonderful_iced::layer(content)
+            .from(Look {
+                opacity: 0.0,
+                offset: Vector::new(0.0, rise),
+                ..Look::PLAIN
+            })
+            .pace(Pace::new(420, 0.0))
+            .delay(delay)
+            .into()
     }
 
     fn subscription(&self) -> Subscription<GMsg> {
@@ -1451,12 +1495,17 @@ fn boot(demo: bool, window: bool) -> (Greeter, Task<GMsg>) {
     } else {
         Greeter::new(window)
     };
+    let profile = crate::greeter_setup::Profile::installed();
+    let mon = profile
+        .as_ref()
+        .and_then(crate::greeter_setup::login_monitor);
+    wonderful_iced::motion::set_reduced(profile.as_ref().is_some_and(|p| p.reduced_motion));
+    // Les fondus passent par une image : à l'échelle de l'écran, sans excès.
+    if let Some(m) = mon.filter(|m| m.scale > 0.0) {
+        wonderful_iced::capture::set_scale(m.scale);
+    }
     // mpv lancé : à sa place, sur l'écran de la connexion.
     let task = if matches!(g.video, Some(Video::Mpv(_))) {
-        let profile = crate::greeter_setup::Profile::installed();
-        let mon = profile
-            .as_ref()
-            .and_then(crate::greeter_setup::login_monitor);
         position_player(
             mon.map(|m| m.name.clone())
                 .or_else(crate::greeter_setup::login_screen),

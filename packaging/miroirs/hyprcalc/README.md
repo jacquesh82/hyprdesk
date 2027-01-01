@@ -29,7 +29,7 @@ desktop for Hyprland, and takes its colors when hyprdesk is there. It also runs
 on its own, in any Linux Wayland or X11 session.
 
 > **This repository is a mirror.** KCalc is developed in the hyprdesk
-> repository (`crates/hyprdesk-calc`), which is the source of truth, and synced here
+> repository (`kapps/kcalc`), which is the source of truth, and synced here
 > by `scripts/miroir.sh`; the synced commit is in [`HYPRDESK_SYNC`](HYPRDESK_SYNC).
 > Please open issues and pull requests on
 > [hyprdesk](https://github.com/jacquesh82/hyprdesk/issues).
@@ -70,7 +70,7 @@ The history and functions are kept in `~/.local/state/hyprcalc/etat.json`. The
 interface follows `HYPRDESK_LANG` (`fr` or `en`), or the system language.
 
 The calculation engine is a library without dependencies
-(`crates/hyprdesk-calc`, without its default features).
+(`kapps/kcalc`, without its default features).
 
 ## License
 

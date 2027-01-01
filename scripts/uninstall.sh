@@ -122,7 +122,8 @@ AUTRE="$LA_KINESIS"
 if [[ "$COMPOSITEUR" == kinesis ]]; then
     KINESIS=1
     AUTRE="$LA_HYPRLAND"
-    BIN="$KINESIS_DOSSIER/hyprdesk"
+    BIN="$KINESIS_DOSSIER/kinesis_desktop"
+    [[ -x "$BIN" ]] || BIN="$KINESIS_DOSSIER/hyprdesk" # avant MLG-871
     if [[ "$RESTORE" == 1 ]]; then
         hd_die_line "$(t "--restore : sans objet avec Kinesis, qui ne touche pas à la configuration de Hyprland" "--restore: not applicable with Kinesis, which leaves the Hyprland configuration alone")"
         exit 2
@@ -137,7 +138,7 @@ fi
 # L'écran de connexion est-il celui de ce bureau-ci ?
 greeter_ici() {
     hyprdesk_greeter_ours || return 1
-    if grep -qsE "^[[:space:]]*command[[:space:]]*=.*$KINESIS_DOSSIER/" "${HYPRDESK_RACINE:-}/etc/greetd/config.toml"; then
+    if hyprdesk_greeter_chez_kinesis; then
         ((KINESIS))
     else
         ((!KINESIS || !AUTRE))
@@ -444,7 +445,7 @@ sans_kinesis() {
         [[ "$(readlink "/proc/$p/exe" 2>/dev/null)" == "$KINESIS_DOSSIER"/* ]] || echo "$p"
     done
 }
-demons() { pgrep -u "$(id -u)" -f '(^|/)hyprdesk( .*)? start$' | sans_kinesis; }
+demons() { pgrep -u "$(id -u)" -f '(^|/)(hyprdesk|kinesis_desktop)( .*)? start$' | sans_kinesis; }
 do_ "$(t "Kinesis et son portail arrêtés, plus lancés à la connexion" "Kinesis and its portal stopped, no longer started at login")" \
     stop_hyprdesk || true
 rm_path "$UNIT_DIR/hyprdesk.service" "$UNIT_DIR/hyprdesk.service.d" \
@@ -637,7 +638,7 @@ fi # sans Kinesis
 hd_section "🗑" "Fichiers" "Files"
 # Les binaires du bureau (scripts/deps.sh, HYPRDESK_BINARIES, MLG-442), ceux
 # que install.sh pose en compilation.
-((KINESIS)) || for b in "${HYPRDESK_BINARIES[@]}"; do rm_path "$BIN_DIR/$b"; done
+((KINESIS)) || for b in "${HYPRDESK_BINARIES[@]}" hyprdesk-greeter; do rm_path "$BIN_DIR/$b"; done
 # Les Réglages en programme (MLG-799) : le lien, l'entrée de menu, l'icône.
 if ((!KINESIS)) && [[ -L "$BIN_DIR/$HYPRDESK_REGLAGES" ]]; then
     rm_path "$BIN_DIR/$HYPRDESK_REGLAGES" "$DATA/applications/$HYPRDESK_REGLAGES.desktop" \
@@ -662,7 +663,9 @@ if ((!KINESIS)); then
 # Copies root de la compilation (/usr/local/bin : écran de connexion,
 # gestes root), rendues inutiles une fois l'écran de connexion rétabli.
 rm_system /usr/local/bin/hyprdesk "$(t "copie root de Kinesis" "root copy of Kinesis")"
-rm_system /usr/local/bin/hyprdesk-greeter "$(t "copie root de l'écran de connexion" "root copy of the login screen")"
+for b in kgreeter hyprdesk-greeter; do
+    rm_system "/usr/local/bin/$b" "$(t "copie root de l'écran de connexion" "root copy of the login screen")"
+done
 # Helper root de la compilation (MLG-507) et sa politique polkit.
 rm_system /usr/local/bin/hyprdesk-helper "$(t "helper root de Kinesis" "Kinesis root helper")"
 rm_system /usr/share/polkit-1/actions/io.github.jacquesh82.hyprdesk.helper-local.policy "$(t "politique polkit du helper root" "root helper polkit policy")"

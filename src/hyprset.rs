@@ -1142,8 +1142,14 @@ pub fn permission_presets_for(
     if let Some(dir) = exe.and_then(|e| e.parent()).and_then(|d| d.to_str())
         && !matches!(dir, "/usr/bin" | "/usr/local/bin")
     {
+        // Les compagnons gardent hyprdesk- ; le bureau de Kinesis a son nom.
+        let noms = if dir == hyprdesk_compositeur::bureau::DOSSIER {
+            "(hyprdesk|kinesis_desktop)"
+        } else {
+            "hyprdesk"
+        };
         v.push((
-            format!("{}/hyprdesk(-[a-z]+)?", regex_escape(dir)),
+            format!("{}/{noms}(-[a-z]+)?", regex_escape(dir)),
             "screencopy",
             "allow",
         ));
@@ -1603,6 +1609,12 @@ mod tests {
         let (t, k, m) = dev.last().unwrap();
         assert_eq!(t, r"/home/j\.doe/\.local/bin/hyprdesk(-[a-z]+)?");
         assert_eq!((*k, *m), ("screencopy", "allow"));
+        let kinesis =
+            permission_presets_for(Some(Path::new("/usr/lib/kinesis_desktop/kinesis_desktop")));
+        assert_eq!(
+            kinesis.last().unwrap().0,
+            "/usr/lib/kinesis_desktop/(hyprdesk|kinesis_desktop)(-[a-z]+)?"
+        );
         // Déjà posées : plus rien ne manque.
         let all: Vec<Permission> = permission_presets()
             .into_iter()

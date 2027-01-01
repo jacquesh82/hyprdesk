@@ -4,7 +4,7 @@
 # après cargo build (README du modèle).
 depot   jacquesh82/kcalc
 paquet  hyprdesk-calc
-membre  crates/hyprdesk-calc
+membre  kapps/kcalc
 membre  crates/hyprdesk-compositeur
 membre  crates/kthemes
 patch   iced_wgpu

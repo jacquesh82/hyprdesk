@@ -15,14 +15,14 @@ on:
   push:
     branches: [main]
     paths:
-      - 'crates/hyprdesk-term/**'
+      - 'kapps/kterm/**'
       - 'crates/hyprterm-*/**'
-      - 'crates/hyprdesk-scout/**'
+      - 'kapps/kfiles/**'
       - 'crates/hyprdesk-index/**'
-      - 'crates/hyprdesk-perfmon/**'
-      - 'crates/hyprdesk-note/**'
-      - 'crates/hyprdesk-calc/**'
-      - 'crates/hyprdesk-disk/**'
+      - 'kapps/kperf/**'
+      - 'kapps/knotes/**'
+      - 'kapps/kcalc/**'
+      - 'kapps/kdisk/**'
       - 'crates/hyprdesk-partitions/**'
       - 'crates/hyprdesk-preview/**'
       - 'crates/kthemes/**'

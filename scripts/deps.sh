@@ -184,9 +184,11 @@ hyprdesk_root_owned() {
 # Rien : code 1 (compilation : hyprdesk_root_install_build d'abord).
 hyprdesk_root_bin() {
     local f
-    local -a ou=(/usr/bin /usr/local/bin)
-    [[ "$(hyprdesk_compositeur)" == kinesis ]] && ou=(/usr/lib/kinesis_desktop)
-    for f in "${ou[@]/%//hyprdesk}"; do
+    local -a ou=(/usr/bin/hyprdesk /usr/local/bin/hyprdesk)
+    # Le second : une installation d'avant MLG-871.
+    [[ "$(hyprdesk_compositeur)" == kinesis ]] \
+        && ou=(/usr/lib/kinesis_desktop/kinesis_desktop /usr/lib/kinesis_desktop/hyprdesk)
+    for f in "${ou[@]}"; do
         hyprdesk_root_owned "$f" && { echo "$f"; return 0; }
     done
     return 1
@@ -199,9 +201,11 @@ hyprdesk_root_install_build() {
     # Écran de connexion en binaire dédié (lancé par greetd), s'il a été
     # construit à côté : même copie root.
     local greeter
-    greeter="$(dirname -- "$1")/hyprdesk-greeter"
-    [[ ! -x "$greeter" ]] \
-        || hyprdesk_root install -o root -g root -m0755 "$greeter" /usr/local/bin/hyprdesk-greeter
+    greeter="$(dirname -- "$1")/kgreeter"
+    [[ -x "$greeter" ]] || return 0
+    # Son nom jusqu'à la 0.5.2 reste un lien : greetd peut encore le lancer.
+    hyprdesk_root install -o root -g root -m0755 "$greeter" /usr/local/bin/kgreeter \
+        && hyprdesk_root ln -sfn kgreeter /usr/local/bin/hyprdesk-greeter
 }
 
 # Binaires dédiés installés à côté de hyprdesk : écran de verrouillage,
@@ -210,7 +214,7 @@ hyprdesk_root_install_build() {
 # code ; MLG-230 pour le moteur, MLG-465 pour l'index, MLG-489 pour
 # l'économiseur).
 # shellcheck disable=SC2034 # lue par les scripts qui sourcent celui-ci
-HYPRDESK_COMPANIONS=(hyprdesk-lock hyprdesk-greeter hyprdesk-polkit hyprdesk-portal hyprdesk-theme-engine hyprdesk-index hyprdesk-screensaver)
+HYPRDESK_COMPANIONS=(hyprdesk-lock kgreeter hyprdesk-polkit hyprdesk-portal hyprdesk-theme-engine hyprdesk-index hyprdesk-screensaver)
 
 # Les binaires du bureau (MLG-442), dans l'ordre de la pose : les dédiés, puis
 # hyprdesk en dernier (il ne lance les autres que s'ils sont là). Posés, mis à
@@ -220,14 +224,20 @@ HYPRDESK_COMPANIONS=(hyprdesk-lock hyprdesk-greeter hyprdesk-polkit hyprdesk-por
 # (hyprdesk media-player, hyprdesk-portal --selecteur-partage) sont dans ces
 # binaires : rien d'autre à poser. C'est tout ce que contient le paquet
 # hyprdesk : les applications autonomes sont plus bas.
-HYPRDESK_BINARIES=(hyprdesk-lock hyprdesk-greeter hyprdesk-polkit hyprdesk-portal hyprdesk-theme-engine hyprdesk-index hyprdesk-screensaver hyprdesk)
+HYPRDESK_BINARIES=(hyprdesk-lock kgreeter hyprdesk-polkit hyprdesk-portal hyprdesk-theme-engine hyprdesk-index hyprdesk-screensaver hyprdesk)
+# hyprdesk_construit <dossier construit> <binaire> : son fichier. cargo
+# construit le bureau sous le nom kinesis_desktop (MLG-871) ; sur Hyprland il
+# se pose sous le nom hyprdesk, /usr/bin/kinesis_desktop étant à l'autre paquet.
+hyprdesk_construit() {
+    if [[ "$2" == hyprdesk ]]; then echo "$1/kinesis_desktop"; else echo "$1/$2"; fi
+}
 # Binaires root seulement (MLG-507), jamais posés pour l'utilisateur : le
 # helper des gestes d'administration, posé par root (/usr/bin par le paquet,
 # /usr/local/bin par install.sh) avec sa politique polkit.
 # shellcheck disable=SC2034 # lue par src/companion.rs (test)
 HYPRDESK_ROOT_BINARIES=(hyprdesk-helper)
 # Les crates qui les construisent (cargo build -p).
-HYPRDESK_CRATES=(hyprdesk hyprdesk-index hyprdesk-screensaver hyprdesk-helper)
+HYPRDESK_CRATES=(hyprdesk kgreeter hyprdesk-index hyprdesk-screensaver hyprdesk-helper)
 
 # -- Applications autonomes : packaging/applications.tsv (MLG-700) --------------
 # HyprFiles, HyprTerm, HyprPerf, HyprStore, HyprNote, HyprCalc et HyprDisk : au choix,
@@ -433,16 +443,19 @@ hyprdesk_symbols_split() {
 # (mv), jamais un binaire à moitié écrit. Code 1 au premier binaire absent ou
 # impossible à poser.
 hyprdesk_bins_place() {
-    local src="$1" dst="$2" b stage
+    local src="$1" dst="$2" b f stage
     mkdir -p -- "$dst" || return 1
     for b in "${HYPRDESK_BINARIES[@]}"; do
-        [[ -x "$src/$b" ]] || { hd_ko "$b : $(hyprdesk_t "absent de" "missing from") $src"; return 1; }
+        f="$(hyprdesk_construit "$src" "$b")"
+        [[ -x "$f" ]] || { hd_ko "$b : $(hyprdesk_t "absent de" "missing from") $src"; return 1; }
         stage="$(mktemp "$dst/.hyprdesk-install.XXXXXX")" || return 1
-        if ! install -m755 -- "$src/$b" "$stage" || ! mv -f -- "$stage" "$dst/$b"; then
+        if ! install -m755 -- "$f" "$stage" || ! mv -f -- "$stage" "$dst/$b"; then
             rm -f -- "$stage"
             return 1
         fi
     done
+    # Le nom de KGreeter jusqu'à la 0.5.2.
+    ln -sfn -- kgreeter "$dst/hyprdesk-greeter"
 }
 
 # Les Réglages en programme (MLG-799) : hyprdesk sous un second nom, son
@@ -478,7 +491,9 @@ hyprdesk_reglages_remove() {
 hyprdesk_bins_missing() {
     local dir="$1" b
     for b in "${HYPRDESK_BINARIES[@]}"; do
-        [[ -x "$dir/$b" ]] || echo "$b"
+        [[ -x "$dir/$b" ]] && continue
+        # Un paquet d'avant MLG-871 : KGreeter y a son ancien nom.
+        [[ "$b" == kgreeter && -x "$dir/hyprdesk-greeter" ]] || echo "$b"
     done
     return 0
 }
@@ -488,7 +503,7 @@ hyprdesk_bins_missing() {
 hyprdesk_bins_differ() {
     local src="$1" dst="$2" b
     for b in "${HYPRDESK_BINARIES[@]}"; do
-        cmp -s -- "$src/$b" "$dst/$b" || echo "$b"
+        cmp -s -- "$(hyprdesk_construit "$src" "$b")" "$dst/$b" || echo "$b"
     done
     return 0
 }
@@ -500,7 +515,7 @@ hyprdesk_bins_differ() {
 # pas restent.
 hyprdesk_bins_clear_user() {
     local dir="$1" b
-    for b in "${HYPRDESK_BINARIES[@]}"; do
+    for b in "${HYPRDESK_BINARIES[@]}" hyprdesk-greeter; do
         [[ -e "$dir/$b" || -L "$dir/$b" ]] || continue
         [[ -x "/usr/bin/$b" ]] || continue
         rm -f -- "${dir:?}/$b" || continue
@@ -725,6 +740,23 @@ hyprdesk_dm() {
 hyprdesk_greeter_ours() {
     [[ "$(hyprdesk_dm)" == greetd ]] \
         && grep -qsE '^[[:space:]]*command[[:space:]]*=.*hyprdesk' "${HYPRDESK_RACINE:-}/etc/greetd/config.toml"
+}
+
+# hyprdesk_greeter_chez_kinesis [programme] : vrai si l'écran de connexion en
+# place lance un programme (celui-là) du dossier de Kinesis. Il est nommé par la
+# commande de greetd, ou par la configuration du compositeur qui le porte.
+hyprdesk_greeter_chez_kinesis() {
+    local d="${HYPRDESK_RACINE:-}/etc/greetd" p="/usr/lib/kinesis_desktop/${1:-}"
+    hyprdesk_greeter_ours || return 1
+    grep -qF "$p" < <(grep -hE '^[[:space:]]*command[[:space:]]*=' "$d/config.toml" 2>/dev/null
+        grep -hvE '^[[:space:]]*--' "$d/hyprdesk-hyprland.lua" 2>/dev/null)
+}
+# Vrai si cet écran n'est pas KGreeter alors que Kinesis l'apporte : celui du
+# paquet hyprdesk, ou le programme d'avant MLG-871.
+hyprdesk_greeter_perime() {
+    hyprdesk_greeter_ours \
+        && [[ -x "${HYPRDESK_RACINE:-}/usr/lib/kinesis_desktop/kgreeter" ]] \
+        && ! hyprdesk_greeter_chez_kinesis kgreeter
 }
 
 # Consoles qui ouvrent une session toutes seules et lancent Hyprland : elles

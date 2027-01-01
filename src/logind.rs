@@ -105,7 +105,7 @@ pub fn geste_de(commande: &str) -> Option<Énergie> {
     let mut mots = commande.split_whitespace();
     let geste = match (mots.next()?, mots.next()?) {
         ("systemctl", g) => g,
-        ("hyprdesk", "power") => mots.next()?,
+        ("hyprdesk" | "kinesis_desktop", "power") => mots.next()?,
         _ => return None,
     };
     mots.next().is_none().then(|| Énergie::from_id(geste))?
@@ -114,7 +114,7 @@ pub fn geste_de(commande: &str) -> Option<Énergie> {
 /// La commande shell du geste, par le programme hyprdesk en place (pas
 /// forcément dans le PATH de qui la lance : hypridle, Hyprland).
 pub fn commande(e: Énergie) -> String {
-    let exe = crate::companion::path("hyprdesk")
+    let exe = crate::companion::programme_du_bureau()
         .or_else(|| std::env::current_exe().ok())
         .unwrap_or_else(|| "hyprdesk".into());
     format!(

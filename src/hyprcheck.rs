@@ -792,7 +792,7 @@ pub fn contradictions(src: &str, workspaces: bool, monitors_ours: bool) -> Vec<F
         if t.starts_with("--") {
             continue;
         }
-        if t.contains("hyprdesk start") {
+        if t.contains("hyprdesk start") || t.contains("kinesis_desktop start") {
             seen.extend(crate::superviseur::SESSION.map(String::from));
         }
         if !t.contains("import-environment") {

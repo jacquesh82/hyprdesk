@@ -74,7 +74,7 @@ hyprland|full` retient le mode pour doctor et Réglages.
 Le paquet installe ses binaires dans `/usr/bin` ; `--from-source` les
 compile dans `~/.local/bin`. À côté de `hyprdesk` (le démon et ses
 commandes), trois binaires dédiés s'occupent de l'authentification :
-`hyprdesk-lock` (verrouillage), `hyprdesk-greeter` (écran de connexion) et
+`hyprdesk-lock` (verrouillage), `kgreeter` (écran de connexion) et
 `hyprdesk-polkit` (agent polkit). Chacun ne contient que son propre code (ni
 démon, ni Lua, ni index de fichiers), et `hyprdesk lock`, `hyprdesk greeter`
 et `hyprdesk polkit-ui` leur passent la main. Un quatrième,
@@ -219,7 +219,7 @@ dans `~/.cargo` si la Rust du système est trop ancienne.
 
 ### Intégrations
 
-- **LYRA** est compilée depuis [mindlog.hyprland_tools](https://github.com/jacquesh82/mindlog.hyprland_tools). L'installateur compile la release publiée avec cette version de hyprdesk ([`scripts/versions.sh`](../scripts/versions.sh)). `HYPRDESK_LYRA_SRC` pointe vers une copie locale, `HYPRDESK_LYRA_REF` choisit un autre tag ou une branche (`main` suit le développement).
+- **LYRA** vit dans **KChat**, compilé depuis [`kapps/kchat`](../kapps/README.md). Son serveur d'outils (`hyprpanel`) vient de [mindlog.hyprland_tools](https://github.com/jacquesh82/mindlog.hyprland_tools) : l'installateur en compile la release publiée avec cette version de hyprdesk ([`scripts/versions.sh`](../scripts/versions.sh)). `HYPRDESK_LYRA_SRC` pointe vers une copie locale, `HYPRDESK_LYRA_REF` choisit un autre tag ou une branche (`main` suit le développement).
 - **myMFA** est un trousseau pour mots de passe et codes 2FA. `HYPRDESK_MYMFA_SRC` pointe vers une copie locale de [mindlog.mymfa.clients](https://github.com/lelabnet-creator/mindlog.mymfa.clients), `HYPRDESK_MYMFA_REF` choisit un autre tag ou une branche que la release du client Linux de `scripts/versions.sh`. Si l'installateur n'atteint pas le dépôt, il en note la raison au journal et continue.
 - **Hyprbars** ajoute les boutons réduire, agrandir et fermer en bureau complet. hyprdesk le compile lui-même, sans mot de passe, contre le Hyprland installé, et le recompile en arrière-plan à chaque mise à jour de Hyprland (il faut `git`, `make` et `g++`).
 
@@ -1003,9 +1003,12 @@ application : `hyprdesk binds generate --write`.
   les numéros sont des lieux où revenir. Au pavé tactile, trois doigts mènent la
   vue partout, et pincer à trois doigts (à deux hors d'une fenêtre) zoome le
   plan ; un geste des Réglages passe avant. Tout se règle dans le menu **bureau**
-  de la barre, dans
+  de la barre (l'univers d'abord, puis la disposition, sauf sur le plan infini
+  qui n'en suit aucune), dans
   **Réglages → Layouts**, ou par `hyprdesk layout next`, `hyprdesk universe globe`
   et `hyprdesk workspaces 6`. Voir [les raccourcis](#raccourcis-de-lécran).
+  Quand vous changez de workspace, leur carte paraît un instant au centre de
+  l'écran : un cadre y va de celui que vous quittez à celui où vous arrivez.
 - **Layouts et zones.** Choisissez un layout par workspace, ou par écran sur
   Kinesis (Dwindle, Master, Scrolling ou Monocle). **Réglages → Écrans → Zones** découpe un écran en
   1×2, 1×3, 2×2 ou 3×3. Chaque fenêtre reste dans sa zone, et maximiser ne

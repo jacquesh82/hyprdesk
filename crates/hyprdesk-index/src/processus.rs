@@ -22,6 +22,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use hyprdesk_compositeur::bureau::{KGREETER, PROGRAMME};
 use hyprdesk_compositeur::session;
 
 /// Plafond de surveillances quand la limite du noyau est illisible.
@@ -42,7 +43,7 @@ pub fn est_demon_index(cmdline: &[u8]) -> bool {
     if nom == crate::BINAIRE.as_bytes() {
         return true;
     }
-    if !nom.starts_with(b"hyprdesk") {
+    if !nom.starts_with(b"hyprdesk") && nom != PROGRAMME.as_bytes() {
         return false;
     }
     loop {
@@ -62,7 +63,7 @@ pub fn est_demon_index(cmdline: &[u8]) -> bool {
 pub fn est_hyprdesk(cmdline: &[u8]) -> bool {
     let prog = cmdline.split(|b| *b == 0).next().unwrap_or_default();
     let nom = prog.rsplit(|b| *b == b'/').next().unwrap_or(prog);
-    nom.starts_with(b"hyprdesk")
+    nom.starts_with(b"hyprdesk") || nom == PROGRAMME.as_bytes() || nom == KGREETER.as_bytes()
 }
 
 /// Propriétaire déclaré en ligne de commande (`--owner <pid>`).
@@ -652,6 +653,8 @@ mod tests {
         assert!(!est_demon_index(b"/usr/bin/hyprdesk-indexer\0"));
         assert!(est_hyprdesk(b"/usr/bin/hyprdesk-index\0"));
         assert!(est_hyprdesk(b"/usr/bin/hyprdesk-polkit\0"));
+        let kinesis = b"/usr/lib/kinesis_desktop/kinesis_desktop\0index\0daemon\0";
+        assert!(est_hyprdesk(kinesis) && est_demon_index(kinesis));
         assert!(!est_hyprdesk(b"/usr/bin/hypridle\0-c\0"));
     }
 

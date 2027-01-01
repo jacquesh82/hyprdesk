@@ -16,7 +16,7 @@
 # la fenêtre change de taille.
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-DEV="${HYPRDESK_BIN:-$REPO/target/debug/hyprdesk}"
+DEV="${HYPRDESK_BIN:-$REPO/target/debug/kinesis_desktop}"
 [[ -x "$DEV" ]] || DEV="$(command -v hyprdesk)"
 OUT="${OUT:?OUT=dossier de sortie}"
 WS="${WS:-3}"

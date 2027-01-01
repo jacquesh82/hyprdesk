@@ -144,9 +144,13 @@ pub fn locked(command: &str) -> bool {
 pub fn starts_hyprdesk(command: &str) -> bool {
     let c = command.replace(['"', '\''], "");
     c.contains("hyprdesk.service")
-        || c.contains("hyprdesk start")
-        || c.contains("hyprdesk daemon")
-        || c.trim().rsplit('/').next() == Some("hyprdesk")
+        || ["hyprdesk", "kinesis_desktop"]
+            .iter()
+            .any(|p| c.contains(&format!("{p} start")) || c.contains(&format!("{p} daemon")))
+        || c.trim()
+            .rsplit('/')
+            .next()
+            .is_some_and(hyprdesk_compositeur::bureau::est_le_bureau)
 }
 
 /// Commandes des blocs `hl.on("hyprland.start", …)` de hyprland.lua.
@@ -392,6 +396,7 @@ hl.exec_cmd("hors-bloc")
     fn lignes_qui_demarrent_hyprdesk() {
         for c in [
             "/home/x/.local/bin/hyprdesk start",
+            "/usr/lib/kinesis_desktop/kinesis_desktop start",
             "\"$HOME/.local/bin/hyprdesk\" start",
             "sh -c 'systemctl --user start hyprdesk.service'",
             "hyprdesk daemon --replace",

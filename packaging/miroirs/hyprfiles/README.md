@@ -15,7 +15,7 @@ its own, in any Linux session. When
 hyprdesk is there, KFiles follows its theme live and `SUPER + E` opens it.
 
 > **This repository is a mirror.** KFiles is developed in the hyprdesk
-> repository (`crates/hyprdesk-scout`), which is the source of truth. Every
+> repository (`kapps/kfiles`), which is the source of truth. Every
 > push to hyprdesk's `main` that touches KFiles is synced here by
 > `scripts/miroir.sh`; the synced commit is in [`HYPRDESK_SYNC`](HYPRDESK_SYNC).
 > Please open issues and pull requests on

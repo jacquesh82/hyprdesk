@@ -45,7 +45,7 @@ struct Preview {
     dialogue: super::filechooser::Dialogue,
 }
 
-const SCENES: [&str; 282] = [
+const SCENES: [&str; 284] = [
     "desktop",
     "typography",
     "icons",
@@ -395,6 +395,9 @@ const SCENES: [&str; 282] = [
     // Thème → Thèmes, section Icônes (MLG-519, MLG-520) : thème d'icônes,
     // import, pack SmartUI et son aperçu.
     "reglages-themes-icones",
+    // Carte des workspaces, à mi-chemin : en grille, et au bord du globe.
+    "carte-workspaces",
+    "carte-workspaces-globe",
 ];
 
 pub fn run(output: Option<PathBuf>) -> iced::Result {
@@ -900,6 +903,48 @@ impl Preview {
         let s = &mut self.app.settings;
         s.panorama = Some(panorama);
         s.plugin_options = Some(plugin_options);
+    }
+
+    /// La carte des workspaces en chemin : du premier au cinquième d'une
+    /// grille, ou du dernier au premier d'un globe, par-dessus le bord.
+    fn show_space_map(&mut self, globe: bool) {
+        use crate::univers::{Shape, Space};
+        let (shape, from, to) = if globe {
+            (Shape::Globe, "6", "1")
+        } else {
+            (Shape::Grid, "1", "5")
+        };
+        let m = &mut self.app.monitors[0];
+        m.universe = Some(Space {
+            shape: Some(shape),
+            count: Some(6),
+        });
+        let (name, w, h) = (m.name.clone(), m.width as i32, m.height as i32);
+        let list: Vec<_> = (1..=6)
+            .map(|n| {
+                serde_json::json!({
+                    "id": n, "name": n.to_string(), "monitor": name, "localId": n
+                })
+            })
+            .collect();
+        self.app.workspaces = crate::hypr::parse_workspaces(&serde_json::json!(list));
+        let window = |workspace: &str, rect| crate::hypr::WindowGeo {
+            address: String::new(),
+            class: String::new(),
+            title: String::new(),
+            workspace: workspace.into(),
+            floating: false,
+            rect,
+            fullscreen: false,
+        };
+        self.app.window_geos = vec![
+            window("1", (16, 60, w / 2 - 24, h - 76)),
+            window("1", (w / 2 + 8, 60, w / 2 - 24, h / 2 - 46)),
+            window("1", (w / 2 + 8, h / 2 + 30, w / 2 - 24, h / 2 - 46)),
+            window("3", (16, 60, w - 32, h - 76)),
+            window("5", (w / 4, h / 4, w / 2, h / 2)),
+        ];
+        self.app.space_map_pose(&name, from, to, 0.5);
     }
 
     fn next_capture(&self) -> Task<PreviewMsg> {
@@ -2172,6 +2217,7 @@ impl Preview {
         if SCENES[self.scene] != "osd" {
             self.app.osd = None;
         }
+        self.app.space_map = None;
         if SCENES[self.scene] == "animations-effets" {
             self.app.subtabs.insert("animations", "effets");
         }
@@ -5401,6 +5447,13 @@ impl Preview {
                 }
             }
         }
+        if let Some(globe) = match SCENES[self.scene] {
+            "carte-workspaces" => Some(false),
+            "carte-workspaces-globe" => Some(true),
+            _ => None,
+        } {
+            self.show_space_map(globe);
+        }
         // Touche de volume : la carte d'affichage à l'écran.
         if SCENES[self.scene] == "osd" {
             let _ = self.app.show_osd(crate::osd::Kind::Volume, 0.62, false);
@@ -6426,6 +6479,13 @@ impl Preview {
                 )
                 .center(Length::Fill)
                 .into(),
+            );
+        }
+        if self.app.space_map.is_some() {
+            layers.push(
+                container(self.app.view_space_map())
+                    .center(Length::Fill)
+                    .into(),
             );
         }
         if self.app.osd.is_some() {

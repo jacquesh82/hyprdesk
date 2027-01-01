@@ -4,7 +4,7 @@
 # après cargo build (README du modèle).
 depot   jacquesh82/knotes
 paquet  hyprdesk-note
-membre  crates/hyprdesk-note
+membre  kapps/knotes
 membre  crates/hyprdesk-compositeur
 membre  crates/kthemes
 membre  crates/hyprnote-plugin

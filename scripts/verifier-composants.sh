@@ -41,7 +41,7 @@ essai() {
 # composant:binaire:ce que dit l'essai avec --binary
 for spec in \
     "lock:hyprdesk-lock:/etc/pam.d/hyprdesk-lock" \
-    "greeter:hyprdesk-greeter:greeter setup install" \
+    "greeter:kgreeter:greeter setup install" \
     "polkit:hyprdesk-polkit:hyprdesk-polkit.service" \
     "theme-engine:hyprdesk-theme-engine:hyprdesk-theme-engine list" \
     "portal:hyprdesk-portal:org.freedesktop.impl.portal.desktop.hyprdesk.service"; do

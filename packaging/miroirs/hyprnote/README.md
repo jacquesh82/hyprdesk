@@ -30,7 +30,7 @@ database, no account, no format of its own.
   continue the open document (or its selection), or ask anything about it.
   Changes come back as suggestions, shown line by line: you apply them, one
   `Ctrl + Z` undoes them. Needs [LYRA](https://github.com/jacquesh82/hyprdesk)
-  (`hyprpanel-chat`), or hyprdesk and the AI service you chose there.
+  (KChat, the `hyprpanel-chat` command), or hyprdesk and the AI service you chose there.
 - **Plugins**: Lua files in `~/.config/hyprnote/plugins`, on the `hn.*` API
   (read the document, a panel of their own, suggested changes, questions to
   the AI). Each one shows the permissions it asks for and waits until you turn
@@ -44,7 +44,7 @@ desktop for Hyprland, and takes its colors when hyprdesk is there. It also runs
 on its own, in any Linux Wayland or X11 session.
 
 > **This repository is a mirror.** KNotes is developed in the hyprdesk
-> repository (`crates/hyprdesk-note`), which is the source of truth, and synced here
+> repository (`kapps/knotes`), which is the source of truth, and synced here
 > by `scripts/miroir.sh`; the synced commit is in [`HYPRDESK_SYNC`](HYPRDESK_SYNC).
 > Please open issues and pull requests on
 > [hyprdesk](https://github.com/jacquesh82/hyprdesk/issues).

@@ -134,9 +134,12 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut files = Vec::new();
         walk(&root.join("src"), "rs", &mut files);
-        // Crates du dépôt (authentification, langue) : mêmes textes affichés.
+        // Crates du dépôt (authentification, langue) et KApps : mêmes textes
+        // affichés. KChat a ses propres catalogues.
         walk(&root.join("crates"), "rs", &mut files);
-        // Plugins livrés avec HyprTerm.
+        walk(&root.join("kapps"), "rs", &mut files);
+        files.retain(|f| !f.starts_with(root.join("kapps/kchat")));
+        // Plugins livrés avec KTerm.
         walk(&root.join("crates"), "lua", &mut files);
         walk(&root.join("assets"), "lua", &mut files);
         let mut out = Vec::new();
