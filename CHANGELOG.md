@@ -10,6 +10,13 @@ and this project adheres to
 
 ### Fixed
 
+- **KTerm uses much less memory** — about 55 MB less when it opens, and 90 MB
+  less after a lot of output (measured with an NVIDIA card: 170 MB instead of
+  225, 185 instead of 275). It no longer loads OpenGL next to Vulkan, its
+  scrollback takes up to ten times less room, and closing a tab or clearing the
+  scrollback gives the memory back to the system. A program that animates
+  colours no longer makes it grow without end. The other windows of the desktop
+  that draw with Vulkan also skip OpenGL (MLG-848).
 - **The Panorama's System page tells the truth from the start** — its curves
   began at zero, and the programs using the most memory showed names such as
   `session-30` or `python3`. The desktop now counts as one line, and services

@@ -236,6 +236,8 @@ impl Term {
         self.screen.cell_width = g.metrics.cell_width.round() as usize;
         self.screen.cell_height = g.metrics.cell_height.round() as usize;
         self.screen.resize(g.lines as usize, g.columns as usize);
+        // Tout l'historique vient d'être recopié.
+        crate::memoire::rendre();
         let size = Size {
             rows: g.lines,
             cols: g.columns,
@@ -251,7 +253,12 @@ impl Term {
 
     /// Sortie du programme : analysée, réponses renvoyées, effets rendus.
     pub fn output(&mut self, bytes: &[u8]) -> Vec<Effect> {
+        let before = self.screen.history.count();
         self.parser.feed(bytes, &mut self.screen);
+        // Historique effacé (`clear`, remise à zéro).
+        if self.screen.history.count() + 500 < before {
+            crate::memoire::rendre();
+        }
         let reply = self.screen.take_response();
         self.write(&reply);
         let mut out = Vec::new();

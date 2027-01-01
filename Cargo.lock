@@ -2194,6 +2194,7 @@ dependencies = [
  "hyprterm-view",
  "hyprterm-vt",
  "iced",
+ "libc",
  "log",
  "regex",
  "rustix 1.1.6",

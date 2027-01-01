@@ -259,7 +259,7 @@ impl T {
     }
 
     fn history_text(&self, y: usize) -> String {
-        crate::line::line_as_string(self.s.history.line(y), &self.s.store.text)
+        crate::line::line_as_string(&self.s.history.line(y), &self.s.store.text)
     }
 
     fn draw(&mut self, text: &str) {

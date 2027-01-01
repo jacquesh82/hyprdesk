@@ -27,6 +27,7 @@ use crate::multicell::{char_columns, nuke_in_line, x_limit};
 use crate::parser::{Handler, Region};
 use crate::resize::{Row, Tracked, rewrap};
 use crate::store::{MAX_NUM_CODEPOINTS_PER_CELL, Store};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use unicode_segmentation::GraphemeCursor;
 use unicode_width::UnicodeWidthChar;
@@ -499,11 +500,11 @@ impl Screen {
 
     /// Cellules d'une ligne absolue (historique ou écran), si elle existe
     /// encore.
-    pub fn absolute_line(&self, abs: i64) -> Option<&[Cell]> {
+    pub fn absolute_line(&self, abs: i64) -> Option<Cow<'_, [Cell]>> {
         let total = self.scrolled_total;
         if abs >= total {
             let y = (abs - total) as usize;
-            (y < self.lines).then(|| self.linebuf().line(y))
+            (y < self.lines).then(|| Cow::Borrowed(self.linebuf().line(y)))
         } else {
             let lnum = (total - 1 - abs) as usize;
             (lnum < self.history.count()).then(|| self.history.line(lnum))
@@ -512,6 +513,12 @@ impl Screen {
 
     /// La ligne absolue se poursuit sur la suivante.
     pub fn absolute_line_wraps(&self, abs: i64) -> bool {
+        let total = self.scrolled_total;
+        if abs < total {
+            // Sans décompacter la ligne.
+            let lnum = (total - 1 - abs) as usize;
+            return self.history.line_wraps(lnum) && self.history.line_len(lnum) == self.columns;
+        }
         self.absolute_line(abs).is_some_and(|c| {
             c.len() == self.columns && c.last().is_some_and(Cell::next_char_was_wrapped)
         })
@@ -857,7 +864,7 @@ impl Screen {
 
     /// Dessine du texte (caractères de contrôle C0 compris).
     pub fn draw(&mut self, chars: &[u32]) {
-        self.collect_text_cache();
+        self.collect_caches();
         let style = self.cursor_style_idx();
         let link = self.active_hyperlink;
         let mut scratch = String::new();
@@ -1163,7 +1170,7 @@ impl Screen {
         let mut rows: Vec<Row> = (0..self.history.count())
             .rev()
             .map(|i| Row {
-                cells: self.history.line(i).to_vec(),
+                cells: self.history.line(i).into_owned(),
                 attrs: self.history.attrs(i),
                 from_history: true,
             })

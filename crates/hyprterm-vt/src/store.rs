@@ -20,7 +20,7 @@ pub struct TextCache {
     kept: usize,
 }
 
-/// Textes ajoutés au moins entre deux ménages.
+/// Textes (ou styles) ajoutés au moins entre deux ménages.
 const ADDS_BETWEEN_GCS: usize = 8192;
 
 impl TextCache {
@@ -82,6 +82,8 @@ pub struct StyleTable {
     styles: Vec<CellStyle>,
     index: HashMap<CellStyle, u32>,
     generation: u32,
+    /// Styles gardés au dernier ménage.
+    kept: usize,
 }
 
 impl Default for StyleTable {
@@ -92,6 +94,7 @@ impl Default for StyleTable {
             styles: vec![CellStyle::default()],
             index,
             generation: 1,
+            kept: 0,
         }
     }
 }
@@ -128,6 +131,34 @@ impl StyleTable {
             generation: self.generation.wrapping_add(1).max(1),
             ..Default::default()
         };
+    }
+
+    /// Assez de styles sont venus depuis le dernier ménage pour en faire un
+    /// autre : un dégradé animé en vraies couleurs en crée sans fin.
+    pub(crate) fn should_gc(&self) -> bool {
+        self.styles.len() - self.kept > ADDS_BETWEEN_GCS.max(self.kept)
+    }
+
+    /// Repart d'une table vide. Rend de quoi renuméroter les cellules :
+    /// chaque ancien index donne le nouveau, et garde son style.
+    pub(crate) fn start_gc(&mut self) -> impl FnMut(&mut Self, u32) -> u32 + use<> {
+        let old = std::mem::take(&mut self.styles);
+        self.reset();
+        let mut map = vec![u32::MAX; old.len()];
+        move |table, i| match map.get_mut(i as usize) {
+            Some(new) => {
+                if *new == u32::MAX {
+                    *new = table.intern(&old[i as usize]);
+                }
+                *new
+            }
+            None => 0,
+        }
+    }
+
+    /// Fin du ménage commencé par [`start_gc`](Self::start_gc).
+    pub(crate) fn end_gc(&mut self) {
+        self.kept = self.styles.len();
     }
 
     /// Change à chaque [`reset`](Self::reset), jamais nulle.

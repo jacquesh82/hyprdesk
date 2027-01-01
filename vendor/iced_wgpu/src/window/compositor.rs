@@ -55,6 +55,50 @@ impl Compositor {
         compatible_window: Option<W>,
         shell: Shell,
     ) -> Result<Self, Error> {
+        // hyprdesk : Vulkan d'abord, seul. Ouvrir toutes les API charge aussi
+        // OpenGL (Mesa, LLVM, EGL du pilote) : une cinquantaine de Mo par
+        // programme, pour un Vulkan choisi de toute façon. Les autres API ne
+        // sont ouvertes que si Vulkan n'offre pas de vraie carte pour cette
+        // fenêtre. Carte imposée ou économe : choix habituel, parmi toutes.
+        let compatible_window = compatible_window.map(std::sync::Arc::new);
+
+        if cfg!(target_os = "linux")
+            && settings.backends == wgpu::Backends::all()
+            && std::env::var_os("HYPRDESK_WGPU_PCI").is_none()
+            && wgpu::PowerPreference::from_env()
+                != Some(wgpu::PowerPreference::LowPower)
+        {
+            let vulkan = Settings {
+                backends: wgpu::Backends::VULKAN,
+                ..settings
+            };
+
+            match Self::request_with(
+                vulkan,
+                compatible_window.clone(),
+                shell.clone(),
+                true,
+            )
+            .await
+            {
+                Ok(compositor) => return Ok(compositor),
+                Err(error) => {
+                    log::info!("Vulkan alone is not enough: {error}");
+                }
+            }
+        }
+
+        Self::request_with(settings, compatible_window, shell, false).await
+    }
+
+    /// hyprdesk : [`Self::request`] avec les API de `settings` ; `real_gpu`
+    /// refuse un rendu par le processeur (llvmpipe).
+    async fn request_with<W: compositor::Window>(
+        settings: Settings,
+        compatible_window: Option<std::sync::Arc<W>>,
+        shell: Shell,
+        real_gpu: bool,
+    ) -> Result<Self, Error> {
         let instance = wgpu::util::new_instance_with_webgpu_detection(
             &wgpu::InstanceDescriptor {
                 backends: settings.backends,
@@ -123,6 +167,16 @@ impl Compositor {
         };
 
         log::info!("Selected: {:#?}", adapter.get_info());
+
+        if real_gpu
+            && !matches!(
+                adapter.get_info().device_type,
+                wgpu::DeviceType::DiscreteGpu
+                    | wgpu::DeviceType::IntegratedGpu
+            )
+        {
+            return Err(Error::NoAdapterFound(format!("{adapter_options:?}")));
+        }
 
         let (format, alpha_mode) = compatible_surface
             .as_ref()
