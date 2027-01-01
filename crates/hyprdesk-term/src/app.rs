@@ -147,6 +147,11 @@ pub enum Message {
     Release(window::Id),
     Context(window::Id, TermId, Context),
     TabMenu(window::Id, usize),
+    /// Clic droit sur la poignée d'un panneau.
+    PaneMenu(window::Id, TermId),
+    /// Menu d'une poignée : ce panneau part à cette place, sinon dans une
+    /// nouvelle fenêtre.
+    MovePane(window::Id, TermId, Option<(window::Id, Drop)>),
     AppMenu(window::Id),
     CloseMenu(window::Id),
     /// Choix dans un menu : le menu se ferme, puis le message passe.
@@ -357,6 +362,11 @@ pub enum Menu {
         index: usize,
         at: Point,
     },
+    /// Menu de la poignée d'un panneau.
+    Pane {
+        term: TermId,
+        at: Point,
+    },
     App {
         at: Point,
     },
@@ -456,6 +466,28 @@ impl Win {
         let term = *t.panes.get(pane)?;
         t.focus = pane;
         Some(term)
+    }
+
+    /// Ouvre le menu de la poignée du panneau `id`, dessous et aligné à
+    /// droite. Le panneau prend la main : les actions du menu portent sur
+    /// le panneau courant.
+    fn open_pane_menu(&mut self, id: TermId) {
+        let body = self.body();
+        let Some(t) = self.tab_mut() else {
+            return;
+        };
+        let Some(p) = t.pane_of(id) else {
+            return;
+        };
+        t.focus = p;
+        let Some(r) = dock::regions(&t.panes, body, PANE_SPACING).get(&p).copied() else {
+            return;
+        };
+        let at = Point::new(
+            r.x + r.width - crate::ui::MENU_WIDTH - crate::ui::GRIP_MARGIN.1,
+            BAR_HEIGHT + r.y + crate::ui::GRIP_MARGIN.0 + crate::ui::GRIP + 2.0,
+        );
+        self.menu = Some(Menu::Pane { term: id, at });
     }
 
     /// Taille de la zone des panneaux.
@@ -2117,6 +2149,13 @@ impl App {
                     });
                 }
             }
+            Message::PaneMenu(w, id) => {
+                self.popup = None;
+                if let Some(win) = self.windows.get_mut(&w) {
+                    win.open_pane_menu(id);
+                }
+            }
+            Message::MovePane(w, id, to) => return self.move_pane(w, id, to),
             Message::AppMenu(w) => {
                 if let Some(win) = self.windows.get_mut(&w) {
                     let x = (win.size.width - crate::ui::MENU_WIDTH - 4.0).max(0.0);
@@ -3244,6 +3283,27 @@ mod join_tests {
         w.drag = drag(0, Some(1));
         w.drag_out();
         assert_eq!(w.active, 0);
+    }
+
+    /// Clic droit sur une poignée (MLG-866) : le menu porte sur ce
+    /// panneau, qui prend la main, et s'ouvre sous elle.
+    #[test]
+    fn menu_d_une_poignee() {
+        let mut w = win(&[1]);
+        let t = w.tab_mut().unwrap();
+        let first = t.focus;
+        t.panes.split(Axis::Vertical, first, 2).unwrap();
+        w.open_pane_menu(2);
+        assert_eq!(w.tab().unwrap().focused_term(), Some(2));
+        let Some(Menu::Pane { term: 2, at }) = w.menu else {
+            panic!("{:?}", w.menu);
+        };
+        assert!(at.x > 450.0 && at.x + crate::ui::MENU_WIDTH < 900.0);
+        assert!(at.y > BAR_HEIGHT && at.y < BAR_HEIGHT + 40.0);
+        // Un terminal d'un autre onglet : rien.
+        w.menu = None;
+        w.open_pane_menu(7);
+        assert!(w.menu.is_none());
     }
 
     /// Menu d'onglet : l'onglet cliqué bouge, l'onglet courant reste le

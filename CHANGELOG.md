@@ -107,6 +107,9 @@ and this project adheres to
 
 ### Added
 
+- **KTerm: a menu on a pane's handle** — right-click the ⠿ handle of a pane to
+  split or maximize it, move it to a new tab or another window, tint it or
+  close it, as on a tab (MLG-866).
 - **KTerm: each terminal of a tab has its own tint** — right-click inside a
   terminal to tint that one only; the tab's line then shows every colour it
   holds. Right-clicking the tab still tints all its terminals at once.

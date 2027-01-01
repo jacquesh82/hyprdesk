@@ -63,7 +63,11 @@ visée est trouvée par l'IPC de Hyprland, et sans lui l'onglet est détaché.
 Dès qu'un onglet a plusieurs panneaux, chacun porte une poignée ⠿ en haut à
 droite : tirée, elle emmène ce seul panneau, vers un bord d'un autre panneau
 de sa fenêtre ou d'une autre, en onglet (milieu d'un panneau, barre), ou dans
-une nouvelle fenêtre hors de KTerm ; relâchée sur lui-même, il reste. Un point signale une activité dans un onglet caché ; un point rouge,
+une nouvelle fenêtre hors de KTerm ; relâchée sur lui-même, il reste. Clic droit
+sur la poignée : le menu de ce panneau (partager, agrandir, déplacer dans un
+onglet ou une autre fenêtre, teinter, fermer).
+
+Un point signale une activité dans un onglet caché ; un point rouge,
 une sonnerie. Le vide de la barre déplace la fenêtre, un double clic l'agrandit.
 
 Clic droit dans un terminal, rangée « Teinte de ce terminal » : une pastille de
