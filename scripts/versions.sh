@@ -32,7 +32,7 @@ MYMFA_COMMIT="${HYPRDESK_MYMFA_COMMIT:-ad63ac8de409432a21053f2eae506c9ea700bc45}
 # deux se parlent par sa socket. HYPRDESK_KINESIS_SRC : un dossier à prendre
 # tel quel, HYPRDESK_KINESIS_REF : une branche ou un autre commit.
 KINESIS_REPO="${HYPRDESK_KINESIS_REPO:-https://github.com/lelabnet-creator/mindlog.kinesis}"
-KINESIS_COMMIT="${HYPRDESK_KINESIS_COMMIT:-6ff3df6d810a7daca675ec145daa42ec7815f3ae}"
+KINESIS_COMMIT="${HYPRDESK_KINESIS_COMMIT:-097f0e21b6f33438e0a4ac1e172ad15745951b7e}"
 KINESIS_REF="${HYPRDESK_KINESIS_REF:-$KINESIS_COMMIT}"
 # La première release qui a le paquet kinesis_desktop.
 KINESIS_PAQUET_DEPUIS="${HYPRDESK_KINESIS_PAQUET_DEPUIS:-0.6.0}"
