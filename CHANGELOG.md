@@ -78,6 +78,9 @@ and this project adheres to
 
 ### Added
 
+- **KTerm: each terminal of a tab has its own tint** — right-click inside a
+  terminal to tint that one only; the tab's line then shows every colour it
+  holds. Right-clicking the tab still tints all its terminals at once.
 - **KTerm saves the layout of a window** — ≡ → **Save the layout…** keeps its
   tabs, the panes of each with their place and size, and for every terminal its
   folder, profile, tint and the program it was opened with. **Open a layout…**

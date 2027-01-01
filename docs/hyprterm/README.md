@@ -63,11 +63,13 @@ de sa fenêtre ou d'une autre, en onglet (milieu d'un panneau, barre), ou dans
 une nouvelle fenêtre hors de KTerm ; relâchée sur lui-même, il reste. Un point signale une activité dans un onglet caché ; un point rouge,
 une sonnerie. Le vide de la barre déplace la fenêtre, un double clic l'agrandit.
 
-Clic droit sur un onglet, rangée « Teinte » : une pastille de couleur teinte
-le fond du terminal et marque son onglet, pour reconnaître d'un coup d'œil un
-serveur ou un projet ; « × » la retire. Elle vaut pour tous les panneaux de
-l'onglet, y compris ceux ouverts ensuite, et suit le terminal quand il change
-d'onglet ou de fenêtre. Elle ne survit pas à la fermeture du terminal.
+Clic droit dans un terminal, rangée « Teinte de ce terminal » : une pastille de
+couleur teinte son fond et marque son onglet, pour reconnaître d'un coup d'œil
+un serveur ou un projet ; « × » la retire. Chaque panneau d'un onglet peut avoir
+la sienne : le trait de l'onglet montre alors toutes ses couleurs. Le clic droit
+sur l'onglet teinte d'un coup tous ses terminaux. Un nouveau panneau prend la
+teinte de celui qu'il partage ; elle suit le terminal quand il change d'onglet ou
+de fenêtre, et s'en va avec lui, sauf dans une composition enregistrée.
 
 Un onglet se partage en panneaux (à la kitty) : séparations déplaçables à la
 souris, liseré d'accent sur le panneau qui a le clavier. Un nouveau panneau

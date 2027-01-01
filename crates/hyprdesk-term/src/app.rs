@@ -189,6 +189,8 @@ pub enum Message {
     JoinTab(window::Id, usize, usize),
     /// Menu d'onglet : teinte des terminaux de cet onglet (`None` : aucune).
     TintTab(window::Id, usize, Option<Tint>),
+    /// Menu d'un terminal : sa teinte à lui.
+    TintTerm(TermId, Option<Tint>),
     /// Menu d'onglet : cet onglet d'un cran à gauche (-1) ou à droite (1).
     MoveTabAt(window::Id, usize, isize),
     /// Réponse à « Fermer quand même ? ».
@@ -771,6 +773,16 @@ impl App {
     /// Teinte d'un onglet : celle de son panneau courant.
     pub fn tab_tint(&self, tab: &Tab) -> Option<Tint> {
         self.terms.get(&tab.focused_term()?)?.tint
+    }
+
+    /// Teintes des terminaux d'un onglet, chacune une fois, dans l'ordre où
+    /// on les lit à l'écran.
+    pub fn tab_tints(&self, tab: &Tab, body: Size) -> Vec<Tint> {
+        distinct(
+            tab.ordered(body)
+                .into_iter()
+                .filter_map(|p| self.terms.get(tab.panes.get(p)?)?.tint),
+        )
     }
 
     /// Message passager en bas d'une fenêtre.
@@ -2203,6 +2215,7 @@ impl App {
                     self.set_tint(id, tint);
                 }
             }
+            Message::TintTerm(id, tint) => self.set_tint(id, tint),
             Message::MoveTabAt(w, i, d) => {
                 if let Some(win) = self.windows.get_mut(&w) {
                     win.move_tab(i, d);
@@ -2961,6 +2974,17 @@ fn palette() -> impl Stream<Item = Message> {
     })
 }
 
+/// Chaque teinte une fois, à sa première place.
+fn distinct(tints: impl Iterator<Item = Tint>) -> Vec<Tint> {
+    let mut seen = Vec::new();
+    for t in tints {
+        if !seen.contains(&t) {
+            seen.push(t);
+        }
+    }
+    seen
+}
+
 /// Colonnes que chaque moitié doit garder pour partager côte à côte.
 const JOIN_MIN_COLUMNS: f32 = 40.0;
 
@@ -2982,6 +3006,14 @@ fn join_side(width: f32, cell_width: usize) -> dock::Side {
 #[cfg(test)]
 mod tint_tests {
     use super::*;
+
+    /// Trait de l'onglet : une teinte partagée par deux terminaux n'y est
+    /// qu'une fois.
+    #[test]
+    fn teintes_d_un_onglet() {
+        let v = [Tint::Red, Tint::Blue, Tint::Red];
+        assert_eq!(distinct(v.into_iter()), [Tint::Red, Tint::Blue]);
+    }
 
     /// La teinte se mêle au fond du profil, sans toucher au texte ; retirée,
     /// elle rend le fond du profil.
