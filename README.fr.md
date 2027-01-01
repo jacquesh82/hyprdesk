@@ -489,7 +489,7 @@ démon, ses commandes et les binaires dédiés de `src/bin/` (`hyprdesk-lock`,
 KPerf, KStore, KNotes, KCalc, KDisk et KChat, la fenêtre de LYRA (un espace de
 travail à part). Dans `crates/`, l'index de fichiers (`hyprdesk-index`) et les
 bibliothèques qu'elles partagent, comme `hyprdesk-files` (objets fichiers, icônes,
-recherche), `hyprdesk-theme-client` (la palette pour les autres
+recherche), `kthemes` (la palette pour les autres
 applications), `hyprdesk-auth` (PAM, fprintd), `hyprdesk-i18n`
 (traductions) et `hyprdesk-compositeur` (ce qui distingue Hyprland de
 Kinesis). Le [guide de développement](docs/ADVANCED.md#development) et

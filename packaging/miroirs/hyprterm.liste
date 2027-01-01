@@ -15,7 +15,7 @@ membre  crates/hyprterm-vt
 membre  crates/hyprterm-pty
 membre  crates/hyprterm-view
 membre  crates/hyprterm-plugin
-membre  crates/hyprdesk-theme-client
+membre  crates/kthemes
 membre  crates/hyprdesk-i18n
 # Trousseau de la session (MLG-447).
 membre  crates/hyprdesk-keyring

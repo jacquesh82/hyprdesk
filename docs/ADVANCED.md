@@ -47,7 +47,7 @@ over to the dedicated binary when it sits next to `hyprdesk`, and otherwise
 run the same code themselves. The code is a library (`src/lib.rs`) with five
 programs (`src/main.rs`, `src/bin/`). PAM and fprintd live in the
 `hyprdesk-auth` crate, the translation catalog in `hyprdesk-i18n`, the
-palette reader for other apps in `hyprdesk-theme-client`, and what tells
+palette reader for other apps in `kthemes`, and what tells
 Hyprland from Kinesis in `hyprdesk-compositeur` (`crates/`); none of them
 depends on iced or Lua.
 
@@ -781,7 +781,7 @@ bash scripts/package.sh             # .deb, .rpm and Arch packages (nfpm), built
 
 - The repository is a Cargo workspace: the `hyprdesk` package (library and
   five binaries) and the `crates/hyprdesk-auth`, `crates/hyprdesk-i18n` and
-  `crates/hyprdesk-theme-client` crates. `release` strips symbols; `dist` adds full LTO and a single
+  `crates/kthemes` crates. `release` strips symbols; `dist` adds full LTO and a single
   codegen unit for packages.
 
 - `Cargo.lock` pins `winit-core` to `0.31.0-beta.2`, because beta.4 breaks

@@ -26,6 +26,10 @@ and this project adheres to
   Hyprland the desktop's command stays `hyprdesk`. Settings folders do not move.
   Installing again in full mode replaces a login screen that still starts an
   earlier program (MLG-871).
+- **The theme library is now KThemes** — `hyprdesk-theme-client`, which lets
+  other applications follow the theme, becomes the `kthemes` crate. Only the
+  name changes: an application that uses it replaces the old name in its
+  `Cargo.toml` and in its code.
 - **The infinite plane is now a single plane** — on Kinesis, this universe used
   to be a grid of workspaces that could grow. Each screen now has one plane
   without edges: every window floats, the view moves over it like a camera and

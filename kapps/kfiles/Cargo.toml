@@ -16,7 +16,7 @@ path = "src/main.rs"
 # Hyprland ou Kinesis : la session, son hyprctl, le bureau qui tourne.
 hyprdesk-compositeur = { path = "../../crates/hyprdesk-compositeur" }
 chrono = "0.4"
-hyprdesk-theme-client = { path = "../../crates/hyprdesk-theme-client" }
+kthemes = { path = "../../crates/kthemes" }
 # Disques, formatage et partitions, communs avec HyprDisk (MLG-787).
 hyprdesk-partitions = { path = "../../crates/hyprdesk-partitions" }
 # Règles des objets fichiers communes avec le bureau hyprdesk (MLG-509).

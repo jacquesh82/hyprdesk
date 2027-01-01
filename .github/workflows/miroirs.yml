@@ -25,7 +25,7 @@ on:
       - 'kapps/kdisk/**'
       - 'crates/hyprdesk-partitions/**'
       - 'crates/hyprdesk-preview/**'
-      - 'crates/hyprdesk-theme-client/**'
+      - 'crates/kthemes/**'
       - 'crates/hyprdesk-i18n/**'
       - 'crates/hyprdesk-compositeur/**'
       - 'assets/fonts/mindlog/**'

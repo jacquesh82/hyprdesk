@@ -18,7 +18,7 @@ use crate::{
     layout::{Block, Edge, Layout},
     model::Mode,
 };
-use hyprdesk_theme_client::desktop::Preferences;
+use kthemes::desktop::Preferences;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

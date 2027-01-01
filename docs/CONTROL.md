@@ -212,6 +212,6 @@ une crate cliente (§6).
   (`…/$HYPRLAND_INSTANCE_SIGNATURE/.socket2.sock`).
 - **Réponses en texte traduit**, et `status` sans format machine.
 - **Pas de crate cliente** pour ce socket. Celle du thème
-  (`hyprdesk-theme-client`) ne couvre que la palette.
+  (`kthemes`) ne couvre que la palette.
 
 Ces points sont repris dans la feuille de route du [SDK](SDK.md#9-pas-encore-disponible).

@@ -455,7 +455,7 @@ daemon, its command line, and the dedicated binaries in `src/bin/`
 the stand-alone applications: KFiles, KTerm, KPerf, KStore, KNotes, KCalc,
 KDisk, and KChat, LYRA's window (a workspace of its own). Under `crates/` live
 the file index (`hyprdesk-index`) and the libraries they share, such as `hyprdesk-files`
-(file objects, icons, search), `hyprdesk-theme-client` (the palette for other
+(file objects, icons, search), `kthemes` (the palette for other
 apps), `hyprdesk-auth` (PAM, fprintd), `hyprdesk-i18n` (translations), and
 `hyprdesk-compositeur` (what tells Hyprland from Kinesis).
 The [development guide](docs/ADVANCED.md#development) and the

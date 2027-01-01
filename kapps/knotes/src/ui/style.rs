@@ -1,8 +1,8 @@
 //! Couleurs de HyprNote : la palette publiée par `hyprdesk-theme-engine`
-//! (lue par `hyprdesk-theme-client`), sinon un thème sombre par défaut.
+//! (lue par `kthemes`), sinon un thème sombre par défaut.
 
-use hyprdesk_theme_client::Palette;
 use iced::widget::{button, container, text_input};
+use kthemes::Palette;
 
 use crate::ui::editeur as text_editor;
 use iced::{Background, Border, Color, Theme};
