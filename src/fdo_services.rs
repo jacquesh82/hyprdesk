@@ -27,9 +27,7 @@ pub enum Holder {
 pub fn holder_from(pid: Option<u32>, comm: Option<String>) -> Holder {
     match (pid, comm) {
         (None, _) => Holder::Free,
-        (Some(_), Some(c))
-            if c == "hyprdesk" || c.starts_with("hyprdesk-") || c.starts_with("kinesis-") =>
-        {
+        (Some(_), Some(c)) if hyprdesk_compositeur::bureau::est_du_bureau(&c) => {
             Holder::Hyprdesk(c)
         }
         (Some(p), c) => Holder::Other(c.unwrap_or_else(|| format!("pid {p}"))),
@@ -101,7 +99,9 @@ pub fn render(list: &[Service]) -> String {
             Verdict::Off | Verdict::Outside => "·",
         };
         let state = match (&s.holder, v) {
-            (Holder::Hyprdesk(by), _) if by == "hyprdesk" => "hyprdesk".to_string(),
+            (Holder::Hyprdesk(by), _) if hyprdesk_compositeur::bureau::est_le_bureau(by) => {
+                "hyprdesk".to_string()
+            }
             (Holder::Hyprdesk(by), _) => crate::tr!("hyprdesk ({by})", by = by.clone()).to_string(),
             // L'agent polkit : une commande le rend, sans LYRA (MLG-703).
             (Holder::Other(by), Verdict::Foreign)

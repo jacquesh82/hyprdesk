@@ -24,6 +24,7 @@ pub mod guest;
 pub mod icons;
 pub mod layout;
 pub mod modules;
+pub mod perf;
 pub mod radio;
 pub mod radio_play;
 pub mod tasks;
@@ -61,6 +62,9 @@ pub fn page_label(id: &str) -> &'static str {
     }
     if id == "playlist" {
         return "Playlist";
+    }
+    if id == perf::ID {
+        return "Performances";
     }
     PAGES
         .iter()

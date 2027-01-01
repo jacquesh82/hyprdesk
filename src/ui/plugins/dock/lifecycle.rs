@@ -462,6 +462,7 @@ mod tests {
             focused: true,
             scale: 1.0,
             reserved: (0.0, 44.0, 0.0, 98.0),
+            universe: None,
             x: -900.0,
             y: 0.0,
         });

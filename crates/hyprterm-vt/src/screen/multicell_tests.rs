@@ -159,7 +159,7 @@ fn as_ansi(s: &Screen, add_history: bool) -> String {
         w.prev = CellStyle::default();
         let mut t = String::new();
         let cells = s.range_row(y).unwrap();
-        w.line(cells, s.columns(), &s.store, &neighbours, true, &mut t);
+        w.line(&cells, s.columns(), &s.store, &neighbours, true, &mut t);
         if !t.is_empty() {
             out += "\x1b[m";
             out += &t;
@@ -1876,7 +1876,7 @@ fn random_operations() {
                         continue;
                     }
                     assert!((c.x as usize) < x_limit(c) && c.y < c.scale);
-                    assert!(char_columns(cells, x).contains(&x));
+                    assert!(char_columns(&cells, x).contains(&x));
                 }
             }
             s.text_blocks(rnd(8) as usize);
@@ -1906,6 +1906,23 @@ fn text_cache_is_collected() {
     s.toggle_screen_buffer(true, true);
     assert!(contains(&s, "cd"));
     assert_eq!(text(&s, first_row(&s), 0), "ab");
+}
+
+#[test]
+fn styles_are_collected() {
+    use crate::cell::color;
+    let mut s = screen(10, 3, 5);
+    let fg = |s: &Screen, y: i64| s.store.styles.get(s.range_row(y).unwrap()[0].style).fg;
+    for i in 0..40_000u32 {
+        s.cursor.style.fg = color::rgb((i >> 16) as u8, (i >> 8) as u8, i as u8);
+        feed(&mut s, "x\r\n");
+    }
+    assert!(s.store.styles.len() < 20_000, "{}", s.store.styles.len());
+    // Écran et historique gardent leurs couleurs.
+    for y in -5..2i64 {
+        let i = (39_998 + y) as u32;
+        assert_eq!(fg(&s, y), color::rgb(0, (i >> 8) as u8, i as u8), "{y}");
+    }
 }
 
 // }}}

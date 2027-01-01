@@ -1,5 +1,5 @@
 //! Graphiques d'occupation d'un dossier (MLG-468), anneaux et carte : ceux de
-//! HyprDisk (`crates/hyprdesk-disk`), aux couleurs du thème de hyprdesk.
+//! HyprDisk (`kapps/kdisk`), aux couleurs du thème de hyprdesk.
 
 use iced::{Color, Element};
 

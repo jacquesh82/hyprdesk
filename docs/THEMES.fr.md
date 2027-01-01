@@ -99,7 +99,7 @@ gabarits et les cibles.
 révision qui ne bouge que si les couleurs changent. Les applications lancées
 depuis hyprdesk reçoivent aussi `HYPRDESK_BG`, `HYPRDESK_FG`,
 `HYPRDESK_ACCENT` et les autres variables `HYPRDESK_*`. Une application Rust
-suit le thème à chaud avec la crate `hyprdesk-theme-client`, qui ne dépend
+suit le thème à chaud avec la crate `kthemes`, qui ne dépend
 ni du démon ni d'iced.
 [Intégrer une application au thème](THEME-CLIENT.md) indique le bon
 canal pour chaque sorte d'application.

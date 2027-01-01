@@ -97,9 +97,10 @@
 #                            l'assistant ; non : une copie déjà là reste)
 #   --no-apps                aucune application : le bureau seul
 #   --lyra | --no-lyra       installer LYRA, l'assistante IA, ou non (sans l'un ni
-#                            l'autre : gardée si déjà là ; compilée depuis
+#                            l'autre : gardée si déjà là). KChat, sa fenêtre, est compilé
+#                            depuis kapps/kchat ; son serveur d'outils depuis
 #                            mindlog.hyprland_tools, à la release de
-#                            scripts/versions.sh ; dépôt, tag ou branche, dossier :
+#                            scripts/versions.sh (dépôt, tag ou branche, dossier :
 #                            HYPRDESK_LYRA_REPO, _REF, _SRC)
 #   --mymfa | --no-mymfa     installer myMFA, le trousseau (mots de passe, codes 2FA),
 #                            ou non (sans l'un ni l'autre : gardé si déjà là ; dépôt
@@ -240,7 +241,7 @@ if { [[ "$ARGC" == 0 ]] || [[ "$ARGC" == 1 && "$NO_GUI" == 1 ]]; } \
     else
         gui_probe() { [[ "$(timeout 10 "$1" install-wizard --probe 2>/dev/null)" == "install-wizard 1" ]]; }
         # Un binaire en place, ou celui que la compilation du dépôt a laissé.
-        for GUI_CAND in "$(command -v hyprdesk 2>/dev/null || true)" "$HOME/.local/bin/hyprdesk" /usr/bin/hyprdesk /usr/lib/kinesis_desktop/hyprdesk target/release/hyprdesk; do
+        for GUI_CAND in "$(command -v hyprdesk 2>/dev/null || true)" "$HOME/.local/bin/hyprdesk" /usr/bin/hyprdesk /usr/lib/kinesis_desktop/{kinesis_desktop,hyprdesk} target/release/kinesis_desktop; do
             [[ -n "$GUI_CAND" && -x "$GUI_CAND" ]] || continue
             if gui_probe "$GUI_CAND"; then
                 GUI_BIN="$GUI_CAND"
@@ -269,7 +270,7 @@ if { [[ "$ARGC" == 0 ]] || [[ "$ARGC" == 1 && "$NO_GUI" == 1 ]]; } \
             # shellcheck disable=SC2016 # développé par le bash appelé
             if [[ "$(bash -c 'HYPRDESK_ROOT=$PWD; source scripts/deps.sh; source scripts/install-plan.sh
                     plan_compositeur_resolve; echo "$COMPOSITEUR"' 2>/dev/null)" == kinesis ]]; then
-                nom=kinesis_desktop dedans=usr/lib/kinesis_desktop/hyprdesk
+                nom=kinesis_desktop dedans=usr/lib/kinesis_desktop/kinesis_desktop
                 [[ "$pm" != apt-get ]] || nom=kinesis-desktop
             fi
             url="$(release_pkg_url "$rel" "$pm" "$nom" || true)"
@@ -413,7 +414,8 @@ if [[ "$PLAN_ONLY" == 1 ]]; then
     exit 0
 fi
 
-# LYRA : sources, et place à prévoir pour la compiler si elle manque.
+# LYRA : KChat (kapps/kchat, dans ce dépôt) et les sources de son serveur
+# d'outils ; place à prévoir pour compiler si elle manque.
 LYRA_REPO="${HYPRDESK_LYRA_REPO:-https://github.com/jacquesh82/mindlog.hyprland_tools}"
 # LYRA_REF : la release publiée avec cette version de hyprdesk (scripts/versions.sh).
 LYRA_SRC="${HYPRDESK_LYRA_SRC:-${XDG_DATA_HOME:-$HOME/.local/share}/hyprdesk/src/mindlog.hyprland_tools}"
@@ -433,6 +435,18 @@ lyra_serveur() {
     chat="$(lyra_bin)"
     [[ -n "$chat" && -x "$(dirname "$chat")/hyprpanel" ]] && echo "$(dirname "$chat")/hyprpanel"
     return 0
+}
+# Ce que KChat installé a pour sources : l'arbre git de kapps/kchat. Vide avec
+# des changements non commités, ou sans git : on recompile.
+KCHAT_REPERE="${XDG_STATE_HOME:-$HOME/.local/state}/hyprdesk/kchat-sources"
+kchat_sources() {
+    [[ -z "$(git status --porcelain -- kapps/kchat 2>/dev/null)" ]] || return 0
+    git rev-parse -q --verify HEAD:kapps/kchat 2>/dev/null || true
+}
+kchat_a_jour() {
+    local s
+    s="$(kchat_sources)"
+    [[ -n "$(lyra_bin)" && -n "$s" && "$(cat "$KCHAT_REPERE" 2>/dev/null)" == "$s" ]]
 }
 if [[ "$LYRA" == 1 ]] && [[ -z "$(lyra_bin)" ]]; then
     export HYPRDESK_DISK_MIN=8
@@ -507,7 +521,7 @@ if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
     # Symboles à part, binaires allégés comme avant : la pile d'un gel reste
     # lisible (MLG-739). Jamais bloquant.
     SYMBOLS="${XDG_STATE_HOME:-$HOME/.local/state}/hyprdesk/symboles"
-    SYMBOLS_OF=("${HYPRDESK_BINARIES[@]}")
+    SYMBOLS_OF=("${HYPRDESK_COMPANIONS[@]}" kinesis_desktop)
     for a in "${APPS[@]}"; do SYMBOLS_OF+=("$(hyprdesk_app "$a" 2)"); done
     hyprdesk_symbols_split "${CARGO_TARGET_DIR:-target}/release" "$SYMBOLS" "${SYMBOLS_OF[@]}" \
         || hd_warn "$(t "symboles de débogage non gardés (binutils absent ?)" "debug symbols not kept (binutils missing?)")"
@@ -878,12 +892,26 @@ done
 # -- LYRA --------------------------------------------------------------------------------
 if [[ "$LYRA" == 1 ]]; then
     plan_step lyra \
-        "Le tiroir IA du dock, « Demander à LYRA », SmartUI. Compilée depuis GitHub : 3 à 8 min la première fois." \
-        "The dock's AI drawer, “Ask LYRA”, SmartUI. Built from GitHub: 3 to 8 min the first time."
+        "Le tiroir IA du dock, « Demander à LYRA », SmartUI. Compilée ici : 3 à 8 min la première fois." \
+        "The dock's AI drawer, “Ask LYRA”, SmartUI. Built here: 3 to 8 min the first time."
     HD_HINT="$(t "LYRA n'a pas pu s'installer : relancez, ou installez sans elle (--no-lyra) ; Kinesis marche sans, seules les fonctions IA restent coupées" \
                  "LYRA could not be installed: run again, or install without her (--no-lyra); Kinesis works without, only the AI features stay off")"
-    if [[ -n "$(lyra_bin)" ]]; then
-        hd_ok "$(t "déjà installée :" "already installed:") $(lyra_bin)"
+    # KChat, la fenêtre de LYRA : kapps/kchat, son propre espace de travail.
+    if kchat_a_jour; then
+        hd_ok "$(t "KChat déjà installé :" "KChat already installed:") $(lyra_bin)"
+    elif [[ -n "$(lyra_bin)" ]] && ! command -v cargo >/dev/null 2>&1; then
+        hd_note "$(t "KChat gardé tel quel : cargo est absent, sa nouvelle version ne peut pas être compilée" "KChat kept as is: cargo is missing, its new version cannot be built")"
+    else
+        hd_run "$(t "compilation de KChat" "building KChat")" \
+            cargo build --release --locked --manifest-path kapps/kchat/Cargo.toml --target-dir kapps/kchat/target
+        install -Dm755 kapps/kchat/target/release/hyprpanel-chat "$BIN_DIR/hyprpanel-chat"
+        mkdir -p "$(dirname "$KCHAT_REPERE")"
+        kchat_sources > "$KCHAT_REPERE"
+        hd_ok "$(t "KChat installé :" "KChat installed:") $BIN_DIR/hyprpanel-chat"
+    fi
+    # Son serveur d'outils (hyprpanel), dans mindlog.hyprland_tools.
+    if [[ -n "$(lyra_serveur)" ]]; then
+        hd_ok "$(t "serveur d'outils déjà installé :" "tool server already installed:") $(lyra_serveur)"
     else
         mkdir -p "$(dirname "$LYRA_SRC")"
         if [[ -n "${HYPRDESK_LYRA_SRC:-}" ]]; then
@@ -901,10 +929,10 @@ if [[ "$LYRA" == 1 ]]; then
         fi
         # Le commit obtenu est celui épinglé par versions.sh, sinon rien n'est compilé.
         [[ -n "${HYPRDESK_LYRA_SRC:-}" ]] || hyprdesk_check_commit "$LYRA_SRC" "$LYRA_COMMIT" LYRA
-        hd_run "$(t "compilation de LYRA" "building LYRA")" \
-            cargo build --release --locked --manifest-path "$LYRA_SRC/Cargo.toml" -p hyprpanel-chat -p hyprpanel-server
-        install -m755 "$LYRA_SRC/target/release/hyprpanel-chat" "$LYRA_SRC/target/release/hyprpanel" "$BIN_DIR/"
-        hd_ok "$(t "installée :" "installed:") $BIN_DIR/hyprpanel-chat"
+        hd_run "$(t "compilation du serveur d'outils" "building the tool server")" \
+            cargo build --release --locked --manifest-path "$LYRA_SRC/Cargo.toml" -p hyprpanel-server
+        install -Dm755 "$LYRA_SRC/target/release/hyprpanel" "$BIN_DIR/hyprpanel"
+        hd_ok "$(t "serveur d'outils installé :" "tool server installed:") $BIN_DIR/hyprpanel"
     fi
     # Configuration (jamais écrasée) et service d'intégration (hyprpanel).
     HP="$(lyra_serveur)"
@@ -1385,7 +1413,19 @@ if ((KINESIS)); then
     if hyprdesk_session_kinesis; then
         # Le superviseur reste, le bureau repart avec les programmes neufs ;
         # Kinesis, lui, garde les fenêtres jusqu'à la prochaine connexion.
-        hd_run "$(t "redémarrage du bureau" "restarting the desktop")" "$BIN" restart \
+        # `restart` rend la main avant que le bureau réponde : l'attendre, sinon
+        # le bilan le dit en panne.
+        # shellcheck disable=SC2329,SC2317
+        relancer_kinesis() {
+            "$BIN" restart || return 1
+            sleep 1
+            for _ in $(seq 1 20); do
+                "$BIN" status >/dev/null 2>&1 && return 0
+                sleep 0.5
+            done
+            return 1
+        }
+        hd_run "$(t "redémarrage du bureau" "restarting the desktop")" relancer_kinesis \
             || hd_warn "$(t "le bureau reprendra la nouvelle version à la prochaine connexion" "the desktop takes the new version at next login")"
     fi
 elif [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
@@ -1483,7 +1523,7 @@ fi
 
 # L'unit des versions d'avant s'en va en dernier, la ligne en place : une
 # installation interrompue laisse toujours de quoi démarrer.
-if ((!UNIT)) && [[ -f "$HYPR_CONF" ]] && grep -v '^[[:space:]]*--' "$HYPR_CONF" | grep -F -- "$START_CMD" >/dev/null; then
+if ((!KINESIS && !UNIT)) && [[ -f "$HYPR_CONF" ]] && grep -v '^[[:space:]]*--' "$HYPR_CONF" | grep -F -- "$START_CMD" >/dev/null; then
     if ((SYSTEMD_USER)); then
         systemctl --user disable hyprdesk.service >/dev/null 2>&1 || true
     fi
@@ -1569,6 +1609,7 @@ else
 fi
 DM="$(hyprdesk_dm)"
 GREETER_NEW=0
+GREETER_REMPLACE=0
 GREETER_RESTORED=0
 GREETER_WHY=""
 if hyprdesk_greeter_ours && [[ "$MODE" == hyprland && "$MODE_FROM" == explicit && "$GREETER_KEEP" != 1 ]]; then
@@ -1586,6 +1627,11 @@ if hyprdesk_greeter_ours && [[ "$MODE" == hyprland && "$MODE_FROM" == explicit &
         hd_warn "$(t "l'écran de Kinesis reste en place (voir le journal) ; à la main : sudo $BUREAU greeter setup restore" \
                      "the Kinesis login screen stays (see the log); by hand: sudo $BUREAU greeter setup restore")"
     fi
+elif ((KINESIS)) && [[ "$MODE" == full && "$GREETER_KEEP" != 1 ]] && hyprdesk_greeter_perime; then
+    # greetd est déjà là : sa configuration seule est refaite.
+    hd_info "$(t "l'écran en place lance un programme d'avant : remplacé par KGreeter" "the current screen starts an earlier program: replaced with KGreeter")"
+    GREETER=yes
+    GREETER_REMPLACE=1
 elif hyprdesk_greeter_ours; then
     hd_ok "$(t "déjà l'écran de Kinesis (greetd)" "already the Kinesis login screen (greetd)")"
     GREETER=no
@@ -1616,17 +1662,18 @@ if [[ "$GREETER" == yes ]]; then
     if [[ "${FROM_SOURCE:-0}" == 1 ]] && ((!KINESIS)); then
         hd_sudo_ready "$(t "installer l'écran de connexion" "install the login screen")" \
             && hd_run "$(t "binaire root de l'écran de connexion" "login screen root binary") (/usr/local/bin/hyprdesk)" \
-                hyprdesk_root_install_build target/release/hyprdesk \
+                hyprdesk_root_install_build "${CARGO_TARGET_DIR:-target}/release/kinesis_desktop" \
             && ROOT_BIN=/usr/local/bin/hyprdesk
     else
         ROOT_BIN="$(hyprdesk_root_bin || true)"
     fi
     [[ -n "$ROOT_BIN" ]] || hd_warn "$(t "aucun binaire hyprdesk appartenant à root : rien n'est lancé en root" "no root-owned hyprdesk binary: nothing is run as root")"
     if [[ -n "$ROOT_BIN" ]] && hd_sudo_ready "$(t "installer l'écran de connexion" "install the login screen")" \
-        && { [[ "$HYPRDESK_GREETER" == ready ]] \
+        && { [[ "$HYPRDESK_GREETER" == ready ]] || ((GREETER_REMPLACE)) \
             || hd_run "$(t "paquet greetd" "greetd package")" hyprdesk_greeter_root "$ROOT_BIN" packages; } \
         && hd_run "$(t "configuration de greetd" "greetd configuration")" hyprdesk_greeter_root "$ROOT_BIN" install "$PROFILE" \
-        && hd_run "$(t "bascule vers greetd" "switch to greetd")" hyprdesk_greeter_root "$ROOT_BIN" enable; then
+        && { ((GREETER_REMPLACE)) \
+            || hd_run "$(t "bascule vers greetd" "switch to greetd")" hyprdesk_greeter_root "$ROOT_BIN" enable; }; then
         GREETER_NEW=1
         hd_ok "$(t "activé : il s'affichera au prochain démarrage" "enabled: shown at next boot")"
         hd_note "$(t "retour en arrière : sudo $BUREAU greeter setup restore" "undo: sudo $BUREAU greeter setup restore")"

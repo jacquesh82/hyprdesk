@@ -97,7 +97,7 @@ impl Selection {
     /// Fin de la sélection : dans du texte agrandi, glisser d'une rangée à
     /// l'autre des mêmes caractères reste sur la même ligne de texte.
     fn cursor_in_tall_text(&self, screen: &Screen) -> Point {
-        let cell = |p: Point| screen.absolute_line(p.y)?.get(p.x);
+        let cell = |p: Point| screen.absolute_line(p.y)?.get(p.x).copied();
         match (cell(self.anchor), cell(self.cursor)) {
             (Some(a), Some(c))
                 if a.scale > 1
@@ -133,8 +133,8 @@ impl Selection {
         if start < end
             && let Some(cells) = screen.absolute_line(y)
         {
-            start = char_columns(cells, start).start;
-            end = end.max(char_columns(cells, end - 1).end);
+            start = char_columns(&cells, start).start;
+            end = end.max(char_columns(&cells, end - 1).end);
         }
         Some((start, end))
     }
@@ -167,7 +167,7 @@ impl Selection {
             let end = end.min(cells.len());
             let mut s = String::new();
             if start < end {
-                line::text_in_range(cells, &screen.store.text, start, end, true, false, &mut s);
+                line::text_in_range(&cells, &screen.store.text, start, end, true, false, &mut s);
             }
             let wraps =
                 self.mode != Mode::Rect && end == screen.columns() && screen.absolute_line_wraps(y);
@@ -201,10 +201,10 @@ impl Selection {
             for x in start..end.min(cols) {
                 let mut row = y;
                 selected[(row - top) as usize][x] = true;
-                let mut c = cells.get(x);
+                let mut c = cells.get(x).copied();
                 while let Some(cell) = c {
                     let above = screen.absolute_line(row - 1);
-                    if !continues_from_above(cell, above, x) {
+                    if !continues_from_above(&cell, above.as_deref(), x) {
                         break;
                     }
                     row -= 1;
@@ -213,7 +213,7 @@ impl Selection {
                         top = row;
                     }
                     selected[(row - top) as usize][x] = true;
-                    c = above.and_then(|a| a.get(x));
+                    c = above.and_then(|a| a.get(x).copied());
                 }
             }
         }
@@ -223,10 +223,9 @@ impl Selection {
             let y = top + selected.len() as i64 - 1;
             let above = screen.absolute_line(y - 1);
             let own_text = screen.absolute_line(y).is_some_and(|cells| {
-                cells
-                    .iter()
-                    .enumerate()
-                    .any(|(x, c)| row[x] && c.has_text() && !continues_from_above(c, above, x))
+                cells.iter().enumerate().any(|(x, c)| {
+                    row[x] && c.has_text() && !continues_from_above(c, above.as_deref(), x)
+                })
             });
             if own_text {
                 break;
@@ -248,7 +247,13 @@ impl Selection {
                     .map_or(cols, |n| x + n);
                 if row[x] {
                     let range = x..end.min(cells.len());
-                    line::text_in_range_below(cells, above, &screen.store.text, range, &mut s);
+                    line::text_in_range_below(
+                        &cells,
+                        above.as_deref(),
+                        &screen.store.text,
+                        range,
+                        &mut s,
+                    );
                 }
                 x = end;
             }

@@ -45,7 +45,7 @@ struct Preview {
     dialogue: super::filechooser::Dialogue,
 }
 
-const SCENES: [&str; 271] = [
+const SCENES: [&str; 284] = [
     "desktop",
     "typography",
     "icons",
@@ -260,6 +260,17 @@ const SCENES: [&str; 271] = [
     "panorama-streamdeck-vide",
     "panorama-streamdeck-bande",
     "panorama-streamdeck-reglages",
+    "panorama-indicateurs",
+    "panorama-plateformes",
+    "panorama-lecture",
+    "panorama-musique",
+    "panorama-musique-lecture",
+    "panorama-raccourcis",
+    "panorama-raccourcis-lecture",
+    "panorama-catalogue",
+    "panorama-a-jour",
+    "panorama-paquets",
+    "panorama-maj",
     "panorama-config-style",
     "panorama-config-composition",
     "panorama-config-shortcuts",
@@ -384,6 +395,9 @@ const SCENES: [&str; 271] = [
     // Thème → Thèmes, section Icônes (MLG-519, MLG-520) : thème d'icônes,
     // import, pack SmartUI et son aperçu.
     "reglages-themes-icones",
+    // Carte des workspaces, à mi-chemin : en grille, et au bord du globe.
+    "carte-workspaces",
+    "carte-workspaces-globe",
 ];
 
 pub fn run(output: Option<PathBuf>) -> iced::Result {
@@ -527,6 +541,7 @@ impl Preview {
             base: String::new(),
             focused: true,
             reserved: (0.0, 44.0, 0.0, 0.0),
+            universe: None,
             x: 0.0,
             y: 0.0,
             scale: 1.0,
@@ -778,6 +793,7 @@ impl Preview {
                 windows: if id == 1 { 2 } else { 0 },
                 fullscreen: false,
                 layout: "master".into(),
+                local: None,
             })
             .collect();
         if let Ok(name) = std::env::var("HYPRDESK_PREVIEW_THEME") {
@@ -887,6 +903,48 @@ impl Preview {
         let s = &mut self.app.settings;
         s.panorama = Some(panorama);
         s.plugin_options = Some(plugin_options);
+    }
+
+    /// La carte des workspaces en chemin : du premier au cinquième d'une
+    /// grille, ou du dernier au premier d'un globe, par-dessus le bord.
+    fn show_space_map(&mut self, globe: bool) {
+        use crate::univers::{Shape, Space};
+        let (shape, from, to) = if globe {
+            (Shape::Globe, "6", "1")
+        } else {
+            (Shape::Grid, "1", "5")
+        };
+        let m = &mut self.app.monitors[0];
+        m.universe = Some(Space {
+            shape: Some(shape),
+            count: Some(6),
+        });
+        let (name, w, h) = (m.name.clone(), m.width as i32, m.height as i32);
+        let list: Vec<_> = (1..=6)
+            .map(|n| {
+                serde_json::json!({
+                    "id": n, "name": n.to_string(), "monitor": name, "localId": n
+                })
+            })
+            .collect();
+        self.app.workspaces = crate::hypr::parse_workspaces(&serde_json::json!(list));
+        let window = |workspace: &str, rect| crate::hypr::WindowGeo {
+            address: String::new(),
+            class: String::new(),
+            title: String::new(),
+            workspace: workspace.into(),
+            floating: false,
+            rect,
+            fullscreen: false,
+        };
+        self.app.window_geos = vec![
+            window("1", (16, 60, w / 2 - 24, h - 76)),
+            window("1", (w / 2 + 8, 60, w / 2 - 24, h / 2 - 46)),
+            window("1", (w / 2 + 8, h / 2 + 30, w / 2 - 24, h / 2 - 46)),
+            window("3", (16, 60, w - 32, h - 76)),
+            window("5", (w / 4, h / 4, w / 2, h / 2)),
+        ];
+        self.app.space_map_pose(&name, from, to, 0.5);
     }
 
     fn next_capture(&self) -> Task<PreviewMsg> {
@@ -2159,6 +2217,7 @@ impl Preview {
         if SCENES[self.scene] != "osd" {
             self.app.osd = None;
         }
+        self.app.space_map = None;
         if SCENES[self.scene] == "animations-effets" {
             self.app.subtabs.insert("animations", "effets");
         }
@@ -4297,6 +4356,7 @@ impl Preview {
                         windows: 1,
                         fullscreen: false,
                         layout: String::new(),
+                        local: None,
                     })
                     .collect();
                 if let Some((_, entries)) =
@@ -4356,6 +4416,13 @@ impl Preview {
             // cochés. Ancré au module, comme son clic.
             if SCENES[self.scene] == "bar-menu-desktop" {
                 let monitor = self.app.bar_surfaces[&self.bar].monitor.clone();
+                // Comme sur Kinesis : l'écran a son univers.
+                for m in &mut self.app.monitors {
+                    m.universe = Some(crate::univers::Space {
+                        shape: Some(crate::univers::Shape::Globe),
+                        count: Some(6),
+                    });
+                }
                 let entries = super::plugins::bar::menus::desktop_entries(&self.app, &monitor);
                 let _ = self.app.open_popover(
                     self.bar,
@@ -4735,6 +4802,7 @@ impl Preview {
                         windows: 0,
                         fullscreen: false,
                         layout: String::new(),
+                        local: None,
                     }));
                 for i in 0..10 {
                     let id = format!("preview-module-{i}");
@@ -4865,6 +4933,7 @@ impl Preview {
                     windows: 1,
                     fullscreen: false,
                     layout: String::new(),
+                    local: None,
                 })
                 .collect();
             let mut m = if SCENES[self.scene] == "menu-espace" {
@@ -4999,7 +5068,7 @@ impl Preview {
             });
             self.app.sizes.insert(self.desktop, self.size);
             let page = match SCENES[self.scene] {
-                "panorama-system" => 1,
+                "panorama-system" | "panorama-indicateurs" => 1,
                 "panorama-clock" => 2,
                 "panorama-video" => 3,
                 _ => 0,
@@ -5104,6 +5173,57 @@ impl Preview {
             for shortcut in &self.app.cfg.general.panorama.design.shortcuts.clone() {
                 let icon = self.app.builtin_icon(&shortcut.icon);
                 self.app.named_icons.insert(shortcut.icon.clone(), icon);
+            }
+            // Page Système et choix de ses indicateurs ; profil Vidéo, sans rien
+            // de lancé puis pendant une lecture.
+            panorama::perf::demo(&mut self.app);
+            self.app.panorama.perf.editing = SCENES[self.scene] == "panorama-indicateurs";
+            if matches!(
+                SCENES[self.scene],
+                "panorama-plateformes" | "panorama-lecture"
+            ) {
+                let c = &mut Arc::make_mut(&mut self.app.cfg).general.panorama;
+                c.layout = Layout::Dashboard;
+                c.design.shortcut_profile = "video".into();
+                self.app.volume = Some((0.42, false));
+                if SCENES[self.scene] == "panorama-lecture" {
+                    self.app.panorama.video = Some(panorama::preview_video("Netflix"));
+                }
+            }
+            // Les autres volets du sélecteur : Musique (rien, puis un lecteur
+            // du bureau), Raccourcis (touches, média logé, catalogue des
+            // modules), Système (à jour, paquets en attente, mise à jour).
+            let volet = match SCENES[self.scene] {
+                "panorama-musique" | "panorama-musique-lecture" => Some("audio"),
+                "panorama-raccourcis" | "panorama-raccourcis-lecture" | "panorama-catalogue" => {
+                    Some("system")
+                }
+                "panorama-a-jour" | "panorama-paquets" | "panorama-maj" => Some("power"),
+                _ => None,
+            };
+            self.app.panorama.modules_edit = SCENES[self.scene] == "panorama-catalogue";
+            if let Some(profile) = volet {
+                let scene = SCENES[self.scene];
+                let c = &mut Arc::make_mut(&mut self.app.cfg).general.panorama;
+                c.layout = Layout::Dashboard;
+                c.design.shortcut_profile = profile.into();
+                c.radios = crate::panorama::radio::default_radios();
+                if scene == "panorama-raccourcis-lecture" {
+                    c.design.tiles = ["clock", "calendar"]
+                        .iter()
+                        .zip([0.0, 0.5])
+                        .map(|(w, x)| crate::panorama::design::Tile::new(w, x, 0.0, 0.5, 1.0))
+                        .collect();
+                }
+                self.app.volume = Some((0.42, false));
+                let p = &mut self.app.panorama;
+                p.music_tab = "playlist";
+                p.radio = None;
+                p.radio_results = None;
+                if !scene.ends_with("-lecture") {
+                    p.media = None;
+                }
+                p.updates = (profile == "power").then(|| panorama::demo_updates(scene));
             }
             // Webradio : profil Musique, onglet Webradio, une radio qui se
             // connecte et une recherche par genre (Panorama et Réglages).
@@ -5326,6 +5446,13 @@ impl Preview {
                     p.panorama_modules.hue_loaded = true;
                 }
             }
+        }
+        if let Some(globe) = match SCENES[self.scene] {
+            "carte-workspaces" => Some(false),
+            "carte-workspaces-globe" => Some(true),
+            _ => None,
+        } {
+            self.show_space_map(globe);
         }
         // Touche de volume : la carte d'affichage à l'écran.
         if SCENES[self.scene] == "osd" {
@@ -6352,6 +6479,13 @@ impl Preview {
                 )
                 .center(Length::Fill)
                 .into(),
+            );
+        }
+        if self.app.space_map.is_some() {
+            layers.push(
+                container(self.app.view_space_map())
+                    .center(Length::Fill)
+                    .into(),
             );
         }
         if self.app.osd.is_some() {

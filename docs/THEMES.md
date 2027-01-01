@@ -95,6 +95,6 @@ After every theme change the engine publishes the resolved palette to
 that only moves when the colours do. Apps started from hyprdesk also get
 `HYPRDESK_BG`, `HYPRDESK_FG`, `HYPRDESK_ACCENT`, and the other `HYPRDESK_*`
 variables. A Rust app can follow the theme live with the
-`hyprdesk-theme-client` crate, which needs neither the daemon nor iced.
+`kthemes` crate, which needs neither the daemon nor iced.
 [Integrating an app with the theme](THEME-CLIENT.md) (French) picks the
 right channel for each kind of app.

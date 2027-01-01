@@ -7,7 +7,7 @@
 
 use crate::i18n::text;
 use crate::ui::tokens::Shown as _;
-use iced::widget::{Space, button, column, container, mouse_area, row, slider, toggler};
+use iced::widget::{Space, button, column, container, mouse_area, row};
 use iced::window::Id;
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Size, Task, Vector};
 use iced_layershell::reexport::{
@@ -125,6 +125,7 @@ mod tests {
             base: String::new(),
             focused: true,
             reserved: (0.0, 44.0, 0.0, 0.0),
+            universe: None,
         }];
         app.bar_surfaces.insert(
             bar,
@@ -3359,24 +3360,30 @@ impl App {
     ) -> Element<'_, Msg> {
         let v = self.light.level(t).unwrap_or(0.0);
         row![
-            slider(0.0..=1.0f32, v, move |x| Msg::LightSet(t, x))
+            wonderful_iced::slider(0.0..=1.0, v)
+                .on_change(move |x| Msg::LightSet(t, x))
                 .on_release(Msg::LightApply(t))
-                .step(0.01f32)
-                .style(move |theme, status| crate::ui::design::bar_slider_alpha(
-                    theme, status, alpha
-                ))
-                .width(Length::Fill),
-            text(format!("{:.0} %", v * 100.0))
-                .size(crate::ui::tokens::ts(12.0))
-                .font(self.ui_font(iced::font::Weight::Medium))
-                .width(40)
-                .align_x(Alignment::End),
+                .step(0.01)
+                .style(crate::ui::design::bar_spring_slider(alpha)),
+            self.pop_percent(v, None),
         ]
         .spacing(10)
         .align_y(Alignment::Center)
         .padding([6, 10])
         .height(32)
         .into()
+    }
+
+    /// Valeur d'un curseur des menus, calée à droite : les chiffres roulent.
+    pub(in crate::ui) fn pop_percent(&self, v: f32, c: Option<Color>) -> Element<'_, Msg> {
+        let percent = f64::from(v) * 100.0;
+        let mut n = wonderful_iced::number(percent, format!("{percent:.0} %"))
+            .size(crate::ui::tokens::ts(12.0))
+            .font(self.ui_font(iced::font::Weight::Medium));
+        if let Some(c) = c {
+            n = n.color(c);
+        }
+        container(n).width(40).align_x(Alignment::End).into()
     }
 
     /// Curseur de volume et interrupteur « Muet » d'un périphérique.
@@ -3403,18 +3410,11 @@ impl App {
                 // Trait de la valeur en Medium (HIG ICO-12).
                 self.icon_named_weighted(icon, crate::ui::tokens::glyph(16.0), fg, font.weight)
                     .unwrap_or_else(|| Space::new().into()),
-                slider(0.0..=1.5f32, v.min(1.5), set)
-                    .step(0.01f32)
-                    .style(move |theme, status| crate::ui::design::bar_slider_alpha(
-                        theme, status, alpha
-                    ))
-                    .width(Length::Fill),
-                text(format!("{:.0} %", v * 100.0))
-                    .font(self.font)
-                    .size(crate::ui::tokens::ts(12.0))
-                    .font(font)
-                    .width(40)
-                    .align_x(Alignment::End),
+                wonderful_iced::slider(0.0..=1.5, v.min(1.5))
+                    .on_change(set)
+                    .step(0.01)
+                    .style(crate::ui::design::bar_spring_slider(alpha)),
+                self.pop_percent(v, None),
             ]
             .spacing(10)
             .align_y(Alignment::Center)
@@ -3426,16 +3426,18 @@ impl App {
                     .size(crate::ui::tokens::ts(13.0))
                     .font(self.ui_font(iced::font::Weight::Normal))
                     .width(Length::Fill),
-                toggler(muted)
+                wonderful_iced::switch(muted)
+                    .height(18.0)
                     .on_toggle(move |_| mute.clone())
-                    .style(move |theme, status| {
-                        let mut style = toggler::default(theme, status);
-                        style.background = style.background.scale_alpha(alpha);
-                        style.foreground = style.foreground.scale_alpha(alpha);
-                        style.background_border_color.a *= alpha;
-                        style.foreground_border_color.a *= alpha;
-                        style.text_color = style.text_color.map(|c| c.scale_alpha(alpha));
-                        style
+                    .style(move |theme| {
+                        let s = wonderful_iced::switch::Style::from_theme(theme);
+                        wonderful_iced::switch::Style {
+                            track_off: s.track_off.scale_alpha(alpha),
+                            track_on: s.track_on.scale_alpha(alpha),
+                            knob_off: s.knob_off.scale_alpha(alpha),
+                            knob_on: s.knob_on.scale_alpha(alpha),
+                            focus: s.focus.scale_alpha(alpha),
+                        }
                     })
             ]
             .align_y(Alignment::Center)

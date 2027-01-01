@@ -4,7 +4,7 @@
 # (greeter setup restore, en root, activé avant que greetd soit coupé) :
 # s'il ne peut pas l'être, rien d'autre n'est touché, pour ne jamais laisser
 # la machine sans écran de connexion. Puis les copies root de
-# /usr/local/bin : hyprdesk-greeter, et hyprdesk sauf si hyprdesk est
+# /usr/local/bin : kgreeter, et hyprdesk sauf si hyprdesk est
 # installé pour l'utilisateur (il s'en sert pour ses gestes root). Les
 # fichiers de /etc/greetd restent (greetd coupé, ils ne servent plus).
 # --dry-run : dit ce qui serait fait.
@@ -16,7 +16,7 @@ comp_parse "$0" "$@"
 for a in "${COMP_REST[@]}"; do comp_unknown "$a"; done
 ROOT_DIR=/usr/local/bin
 
-comp_banner "hyprdesk-greeter" "Retrait de l'écran de connexion." "Removing the login screen."
+comp_banner "KGreeter" "Retrait de l'écran de connexion." "Removing the login screen."
 hd_step "🖥" "Gestionnaire de connexion" "Display manager"
 dm="$(hyprdesk_dm)"
 if hyprdesk_greeter_ours; then
@@ -37,10 +37,11 @@ fi
 
 hd_step "🗑" "Copies root" "Root copies"
 rm_root() {
-    [[ -e "$1" ]] || return 0
+    [[ -e "$1" || -L "$1" ]] || return 0
     comp_root_act "$(hyprdesk_t "retiré :" "removed:") $1" rm -f -- "$1" \
         || hd_warn "$(hyprdesk_t "$1 non retiré : sudo rm $1" "$1 not removed: sudo rm $1")"
 }
+rm_root "$ROOT_DIR/kgreeter"
 rm_root "$ROOT_DIR/hyprdesk-greeter"
 if [[ -x "$HOME/.local/bin/hyprdesk" ]]; then
     hd_note "$(hyprdesk_t "$ROOT_DIR/hyprdesk gardé : hyprdesk est installé et s'en sert (scripts/uninstall.sh le retire)" "$ROOT_DIR/hyprdesk kept: hyprdesk is installed and uses it (scripts/uninstall.sh removes it)")"

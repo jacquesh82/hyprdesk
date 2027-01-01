@@ -137,6 +137,8 @@ pub enum OMsg {
 #[derive(Clone, Debug)]
 pub struct WsCard {
     pub name: String,
+    /// Ce qu'on montre de lui.
+    pub label: String,
     pub monitor: String,
     pub active: bool,
     pub id: i64,
@@ -275,12 +277,20 @@ impl App {
         Task::none()
     }
 
+    /// L'écran de la vue et le nombre de ses workspaces, s'il compte les siens.
+    fn overview_space(&self) -> Option<(String, u32)> {
+        let screen = &self.overview.as_ref()?.monitor;
+        let space = self.space_on(screen)?;
+        Some((screen.clone(), space.count()))
+    }
+
     /// Cartes de l'écran : les workspaces de tous les écrans, dans l'ordre.
     pub(super) fn overview_cards(&self) -> Vec<WsCard> {
         self.workspaces
             .iter()
             .map(|w| WsCard {
                 name: w.name.clone(),
+                label: w.label(),
                 monitor: w.monitor.clone(),
                 active: self
                     .monitors
@@ -586,6 +596,22 @@ impl App {
                         crate::hypr::notify(0, 8000, &msg);
                         Task::none()
                     }
+                }
+            }
+            // Un écran qui compte ses workspaces en a un de plus.
+            OMsg::NewWorkspace if self.overview_space().is_some() => {
+                match self
+                    .overview_space()
+                    .filter(|(_, n)| *n < crate::univers::MAX)
+                {
+                    Some((screen, n)) => self.set_space(
+                        screen,
+                        crate::univers::Space {
+                            shape: None,
+                            count: Some(n + 1),
+                        },
+                    ),
+                    None => Task::none(),
                 }
             }
             OMsg::NewWorkspace => match next_workspace(&self.workspaces) {
@@ -945,7 +971,10 @@ impl App {
         };
         let accent_soft = color(th.accent, alpha * 0.88);
         // À la limite, le bouton se désactive et dit pourquoi (HIG PAT-10).
-        let can_add = next_workspace(&self.workspaces).is_some();
+        let can_add = match self.overview_space() {
+            Some((_, n)) => n < crate::univers::MAX,
+            None => next_workspace(&self.workspaces).is_some(),
+        };
         let (add_fg, add_off) = if can_add {
             (on_accent, None)
         } else {
@@ -1230,7 +1259,7 @@ impl App {
         } else {
             mouse_area(
                 row![
-                    text(card.name.clone())
+                    text(card.label.clone())
                         .font(self.font)
                         .size(crate::ui::tokens::ts(15.0))
                         .color(if active { accent } else { fg }),
@@ -1472,6 +1501,7 @@ mod tests {
             windows: 0,
             fullscreen: false,
             layout: String::new(),
+            local: None,
         };
         assert_eq!(next_workspace(&[]), Some(1));
         assert_eq!(next_workspace(&[ws(-98), ws(2)]), Some(3));
@@ -1564,6 +1594,7 @@ mod tests {
             focused: true,
             scale: 1.0,
             reserved: (0.0, 0.0, 0.0, 0.0),
+            universe: None,
             x: 0.0,
             y: 0.0,
         }];
@@ -1586,6 +1617,7 @@ mod tests {
                 windows: 1,
                 fullscreen: false,
                 layout: String::new(),
+                local: None,
             })
             .collect();
         // Une seule fenêtre dans l'espace 1 : sa miniature couvre le centre
@@ -1648,6 +1680,7 @@ mod tests {
             focused: true,
             scale: 1.0,
             reserved: (0.0, 0.0, 0.0, 0.0),
+            universe: None,
             x: 0.0,
             y: 0.0,
         }];
@@ -1669,6 +1702,7 @@ mod tests {
                 windows: 1,
                 fullscreen: false,
                 layout: String::new(),
+                local: None,
             })
             .collect();
         let bas = |app: &App| {
@@ -1697,6 +1731,7 @@ mod tests {
             ids.iter()
                 .map(|&id| WsCard {
                     name: id.to_string(),
+                    label: String::new(),
                     monitor: "A".into(),
                     active: false,
                     id,
@@ -1738,6 +1773,7 @@ mod tests {
             windows: 1,
             fullscreen: false,
             layout: String::new(),
+            local: None,
         };
         app.workspaces = (1..=4).map(ws).collect();
         app.overview.as_mut().unwrap().selected = 2;
@@ -1767,6 +1803,7 @@ mod tests {
             focused: true,
             scale: 1.0,
             reserved: (0.0, 0.0, 0.0, 0.0),
+            universe: None,
             x: 0.0,
             y: 0.0,
         }];
@@ -1789,6 +1826,7 @@ mod tests {
                 windows: 1,
                 fullscreen: false,
                 layout: String::new(),
+                local: None,
             })
             .collect();
         app.ws_geos = vec![crate::hypr::WindowGeo {

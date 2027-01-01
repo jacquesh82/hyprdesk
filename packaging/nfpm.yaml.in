@@ -28,10 +28,14 @@ contents:
     dst: /usr/bin/hyprdesk-lock
     file_info:
       mode: 0755
-  - src: "@STAGE@/usr/bin/hyprdesk-greeter"
-    dst: /usr/bin/hyprdesk-greeter
+  - src: "@STAGE@/usr/bin/kgreeter"
+    dst: /usr/bin/kgreeter
     file_info:
       mode: 0755
+  # Son nom jusqu'à la 0.5.2.
+  - src: kgreeter
+    dst: /usr/bin/hyprdesk-greeter
+    type: symlink
   - src: "@STAGE@/usr/bin/hyprdesk-polkit"
     dst: /usr/bin/hyprdesk-polkit
     file_info:

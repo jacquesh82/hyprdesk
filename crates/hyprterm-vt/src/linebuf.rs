@@ -224,7 +224,7 @@ impl LineBuf {
         for y in 0..self.ynum {
             let mut s = String::new();
             let neighbours = |dy: i64| match usize::try_from(y as i64 + dy) {
-                Ok(y) if y < self.ynum => Neighbour::Row(self.line(y)),
+                Ok(y) if y < self.ynum => Neighbour::Row(self.line(y).into()),
                 _ => Neighbour::Absent,
             };
             w.line(self.line(y), self.xnum, store, &neighbours, true, &mut s);

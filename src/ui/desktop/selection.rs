@@ -268,6 +268,7 @@ pub(in crate::ui) mod tests {
             base: String::new(),
             focused: true,
             reserved: (0.0, 0.0, 0.0, 0.0),
+            universe: None,
             x: 0.0,
             y: 0.0,
             scale: 1.0,

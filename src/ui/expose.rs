@@ -828,7 +828,7 @@ impl App {
             bottom: (surface.height - s.y - s.h).max(0.0),
         };
         for (name, band) in &titles {
-            let label = crate::tr!("Espace {ws}", ws = name);
+            let label = crate::tr!("Espace {ws}", ws = self.ws_label(name));
             layers = layers.push(
                 container(
                     container(text(label).font(self.font).size(ts(13.0)).color(dim))
@@ -868,7 +868,7 @@ impl App {
                 card_bg
             };
             let mut label = column![
-                text(name.clone())
+                text(self.ws_label(name))
                     .font(self.title_font())
                     .size(ts(17.0))
                     .color(fg)

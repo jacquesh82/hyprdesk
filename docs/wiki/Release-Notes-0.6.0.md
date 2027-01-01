@@ -6,7 +6,7 @@
 hyprdesk now comes in two desktops: on Hyprland, as before, and on Kinesis, our
 own compositor. Settings open in a window of their own, KDisk joins the
 applications, the Panorama answers the finger, and KFiles manages partitions
-and pauses its copies. Three security fixes concern imported themes, automatic
+and pauses its copies. Four security fixes concern imported themes, automatic
 updates and D-Bus: updating is recommended.
 
 ## Security
@@ -27,6 +27,8 @@ updates and D-Bus: updating is recommended.
   tells you about the new version instead of installing it.
 - **A program can no longer cut the desktop off from D-Bus with one message**,
   or make it use up to 3 GiB of memory (RUSTSEC-2026-0740, RUSTSEC-2026-0741).
+- **A call arriving at the wrong moment can no longer block** the desktop's
+  portal.
 
 ## The desktop on Kinesis
 
@@ -41,6 +43,10 @@ updates and D-Bus: updating is recommended.
 - **Settings also hold the compositor**: windows, effects, rules, keyboard,
   screens, shortcuts and startup programs apply at once, without any Lua file.
   A screen layout that nobody confirms is undone.
+- **Each screen has its own layout, workspaces and universe**: a row, a grid, a
+  globe, or an infinite plane where every window floats and the view moves like
+  a camera. Three fingers lead it, and the mouse turns the globe.
+- **A map of the workspaces** appears for a moment when you change.
 - Not there yet: the night light.
 
 ## One set of names
@@ -49,6 +55,11 @@ HyprFiles, HyprTerm, HyprPerf, HyprStore, HyprNote, HyprCalc and HyprDisk are
 now **KFiles, KTerm, KPerf, KStore, KNotes, KCalc and KDisk**. The commands
 (`hyprfiles`, `hyprterm`…), the packages and your settings do not change, and
 the launcher still finds the old names.
+
+The desktop's own program is now `kinesis_desktop`, and the login screen
+**KGreeter** (`kgreeter`). The earlier names still work, and on Hyprland the
+command stays `hyprdesk`. LYRA's window joins the applications as **KChat**;
+its command is still `hyprpanel-chat`.
 
 ## Settings
 
@@ -103,6 +114,8 @@ trash in two clicks. In the terminal: `hyprdisk --print` and `--json`.
 - **It stays below the windows**, and windows no longer open on its screen:
   they go to the main one.
 - **A Quick Look module** previews the files selected in KFiles.
+- **The System page** shows what you choose, and its curves cost less: they
+  stop when nobody can see the screen.
 - The layout picker that opened with a swipe is gone: the layout is set in
   Settings → Panorama.
 
@@ -114,10 +127,12 @@ trash in two clicks. In the terminal: `hyprdisk --print` and `--json`.
   at a glance. `Ctrl` + click on a path works inside programs that take the
   mouse, such as Claude Code, vim or htop. A graphics card that stops
   answering after a suspend no longer freezes every window.
+- **KTerm** also splits when you drag a tab onto its terminal, has a menu on
+  each pane's handle, saves the layout of a window, and uses much less memory.
 - **LYRA**: the text of the conversation can be selected and copied, from one
   message to the next.
 - **The bar** shows the desktop mode and the window layout of its screen, and
-  changes them from a menu.
+  changes them from a menu. Its figures roll to their new value.
 
 ## Fixed
 

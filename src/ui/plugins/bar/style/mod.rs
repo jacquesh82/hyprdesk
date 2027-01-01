@@ -146,7 +146,11 @@ pub(in crate::ui) fn ink(style: BarStyle, pal: &BarPalette) -> Color {
 /// fenêtre demandant l'attention.
 pub(in crate::ui) struct WsRow {
     pub name: String,
-    pub id: i64,
+    /// Ce qu'on montre : le nom donné, sinon le numéro sur l'écran.
+    pub label: String,
+    /// Numéro et nom, pour la bulle.
+    pub title: String,
+    pub number: i64,
     pub windows: u32,
     pub urgent: bool,
 }
@@ -180,7 +184,9 @@ pub(in crate::ui) fn ws_ctx(app: &App, bar: &BarSurface) -> WsCtx {
         .filter(|w| !folded || w.name == current)
         .map(|w| WsRow {
             name: w.name.clone(),
-            id: w.id,
+            label: w.label(),
+            title: w.title(),
+            number: w.number(),
             windows: w.windows,
             urgent: app.bar_urgent(&monitor, &w.name),
         })

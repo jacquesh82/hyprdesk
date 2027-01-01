@@ -661,7 +661,15 @@ impl App {
             label: crate::i18n::tr("Tous les workspaces").to_string(),
         })
         .chain(names.into_iter().map(|n| Pick {
-            label: crate::tr!("Workspace {ws}", ws = n),
+            // Sur un second écran, le numéro seul ne dit pas lequel.
+            label: match self.workspaces.iter().find(|w| w.name == n) {
+                Some(w) if w.local.is_some() => crate::tr!(
+                    "Écran {mon} · workspace {ws}",
+                    mon = w.monitor,
+                    ws = w.label()
+                ),
+                _ => crate::tr!("Workspace {ws}", ws = n),
+            },
             value: Some(n),
         }))
         .collect();

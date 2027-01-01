@@ -86,7 +86,7 @@ out. Kinesis's own installer (`session/install.sh`) also installs
 
 The package puts its binaries in `/usr/bin`, a
 build of the repository in `~/.local/bin`: `hyprdesk` (the daemon and its
-commands), `hyprdesk-lock`, `hyprdesk-greeter`, `hyprdesk-polkit`,
+commands), `hyprdesk-lock`, `kgreeter`, `hyprdesk-polkit`,
 `hyprdesk-theme-engine`, `hyprdesk-portal` (the freedesktop portals),
 `hyprdesk-index` (the file index behind `:f`, MLG-465),
 `hyprdesk-screensaver`, and `hyprdesk-helper` (administrator steps). Each
@@ -94,6 +94,9 @@ application adds its binary and a link: `hyprfiles`, `hyprterm`, `hyprperf`,
 `hyprstore`, `hyprnote`, `hyprcalc`, `hyprdisk`. `install.sh`, `update.sh`, and
 `uninstall.sh` handle them all the same way, and the install report checks
 each one.
+
+On Kinesis, everything is in `/usr/lib/kinesis_desktop` and the desktop's
+program is called `kinesis_desktop` (`hyprdesk` stays there as a link).
 
 ## One application, built from source
 
@@ -132,7 +135,7 @@ or `sudo`):
 | Component | Folder | Runs without the daemon | What the script sets up |
 | --- | --- | --- | --- |
 | Lock screen, `hyprdesk-lock` | [`packaging/lock/`](../packaging/lock/) | yes: default colors and wallpaper (the daemon's `lock.json` is absent) | the binary, `/etc/pam.d/hyprdesk-lock` (never overwritten); prints the `hl.bind` and `hypridle` lines; PKGBUILD |
-| Login screen, `hyprdesk-greeter` | [`packaging/greeter/`](../packaging/greeter/) | yes: greetd starts it before any session, and it opens any session | root copies in `/usr/local/bin` of `hyprdesk-greeter` and of `hyprdesk`, used only as the `greeter setup` tool (the daemon is never started); greetd, `/etc/greetd`, PAM, the switch at next boot (`--no-enable` skips it) |
+| Login screen, `kgreeter` | [`packaging/greeter/`](../packaging/greeter/) | yes: greetd starts it before any session, and it opens any session | root copies in `/usr/local/bin` of `kgreeter` and of `hyprdesk`, used only as the `greeter setup` tool (the daemon is never started); greetd, `/etc/greetd`, PAM, the switch at next boot (`--no-enable` skips it) |
 | Polkit agent, `hyprdesk-polkit` | [`packaging/polkit/`](../packaging/polkit/) | yes, with its own user service or a line of `hyprland.lua` (the daemon supervises it otherwise) | the binary, `hyprdesk-polkit.service`, enabled and started; it steps aside when hyprdesk is installed; PKGBUILD |
 | Theme engine, `hyprdesk-theme-engine` | [`packaging/theme-engine/`](../packaging/theme-engine/) | yes: a command line, no Lua, no iced | the binary only; PKGBUILD |
 | Portal, `hyprdesk-portal` | [`packaging/portal/`](../packaging/portal/) | yes (MLG-462): it draws its own cards, file dialog and Quick Look included, at the default theme; only Wallpaper needs the desktop | the binary, its D-Bus activation, `hyprdesk.portal` (without Wallpaper), the preferences of the session's desktop (`~/.config/xdg-desktop-portal/<desktop>-portals.conf`, only when missing), then the portal restarted when no request is pending; PKGBUILD |

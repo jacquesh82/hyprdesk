@@ -362,6 +362,7 @@ pub fn session_profile(config_path: &Path) -> Profile {
         monitors,
         gnome_keyring: status().gnome_keyring,
         text_scale: (cfg.general.text_scale != 1.0).then_some(cfg.general.text_scale),
+        reduced_motion: cfg.general.reduced_motion,
         ..Default::default()
     }
 }

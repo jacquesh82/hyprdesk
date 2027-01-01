@@ -648,6 +648,63 @@ pub struct Snapshot {
     pub step: String,
     pub phase: String,
     pub current: Option<String>,
+    /// Derniers paquets mis à jour, par jour (« 30/12 »), le plus récent
+    /// d'abord ; vide sans journal lisible (autre que pacman).
+    pub recent: Vec<(String, Vec<String>)>,
+}
+
+/// Paquets gardés de l'historique, et fin du journal lue pour les trouver.
+const RECENT: usize = 60;
+const LOG_TAIL: u64 = 512 * 1024;
+
+/// Mises à jour du journal de pacman, par jour, les plus récentes d'abord :
+/// « [2026-12-30T09:31:39+0100] [ALPM] upgraded mesa (1-1 -> 1-2) ».
+fn parse_recent(log: &str, limit: usize) -> Vec<(String, Vec<String>)> {
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    let found = log.lines().rev().filter_map(|l| {
+        let (stamp, rest) = l.strip_prefix('[')?.split_once(']')?;
+        let (name, versions) = rest.strip_prefix(" [ALPM] upgraded ")?.split_once(" (")?;
+        let mut date = stamp.split('T').next()?.split('-').skip(1);
+        let (month, day) = (date.next()?, date.next()?);
+        Some((
+            format!("{day}/{month}"),
+            format!("{name} {}", versions.trim_end_matches(')')),
+        ))
+    });
+    for (day, package) in found.take(limit) {
+        match out.last_mut() {
+            Some((d, list)) if *d == day => list.push(package),
+            _ => out.push((day, vec![package])),
+        }
+    }
+    out
+}
+
+/// Derniers paquets mis à jour ; le journal n'est relu que s'il a changé.
+fn recent() -> Vec<(String, Vec<String>)> {
+    use std::io::{Read, Seek, SeekFrom};
+    type Kept = (std::time::SystemTime, Vec<(String, Vec<String>)>);
+    static KEPT: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
+    let read = || -> std::io::Result<Vec<(String, Vec<String>)>> {
+        let mut f = std::fs::File::open("/var/log/pacman.log")?;
+        let meta = f.metadata()?;
+        let at = meta.modified()?;
+        let mut kept = KEPT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((t, list)) = kept.as_ref()
+            && *t == at
+        {
+            return Ok(list.clone());
+        }
+        f.seek(SeekFrom::Start(meta.len().saturating_sub(LOG_TAIL)))?;
+        let mut raw = Vec::new();
+        f.read_to_end(&mut raw)?;
+        let list = parse_recent(&String::from_utf8_lossy(&raw), RECENT);
+        *kept = Some((at, list.clone()));
+        Ok(list)
+    };
+    read().unwrap_or_default()
 }
 
 /// Lit l'état écrit par `render_state` et `write_progress`.
@@ -699,6 +756,7 @@ pub fn snapshot() -> Option<Snapshot> {
     }) {
         s.state = st;
     }
+    s.recent = recent();
     Some(s)
 }
 
@@ -814,6 +872,37 @@ pub fn send_problem(text: &str, show: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn derniers_paquets_par_jour() {
+        let log = "\
+[2026-12-28T10:00:00+0100] [ALPM] upgraded git (2.56.0-1 -> 2.56.1-1)
+[2026-12-30T09:31:38+0100] [PACMAN] Running 'pacman -Syu'
+[2026-12-30T09:31:39+0100] [ALPM] upgraded mesa (1:26.3.1-1 -> 1:26.3.2-1)
+[2026-12-30T09:31:39+0100] [ALPM] installed memtest86+-efi (9.10-1)
+[2026-12-30T09:31:40+0100] [ALPM] upgraded curl (8.22.0-1 -> 8.22.1-1)
+ligne coupée
+";
+        let all = parse_recent(log, 10);
+        assert_eq!(
+            all,
+            vec![
+                (
+                    "30/12".to_string(),
+                    vec![
+                        "curl 8.22.0-1 -> 8.22.1-1".to_string(),
+                        "mesa 1:26.3.1-1 -> 1:26.3.2-1".to_string()
+                    ]
+                ),
+                (
+                    "28/12".to_string(),
+                    vec!["git 2.56.0-1 -> 2.56.1-1".to_string()]
+                ),
+            ]
+        );
+        assert_eq!(parse_recent(log, 1).len(), 1);
+        assert!(parse_recent("", 10).is_empty());
+    }
 
     #[test]
     fn etat_relu() {

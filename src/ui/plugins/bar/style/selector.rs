@@ -79,7 +79,7 @@ pub(super) fn miniatures<'a>(
                 );
             }
             // Le nom de l'espace au-dessus, la minimap en dessous.
-            let head = text(w.name.clone())
+            let head = text(w.label.clone())
                 .font(app.font)
                 .size(crate::ui::tokens::ts(10.0))
                 .color(if active { accent } else { dim });
@@ -246,11 +246,7 @@ pub(super) fn icones<'a>(
                 }),
                 press,
             );
-            let label = if w.name == w.id.to_string() {
-                w.name.clone()
-            } else {
-                format!("{} · {}", w.id, w.name)
-            };
+            let label = w.title.clone();
             with_urgent(app, bar, w, alpha, bar_tooltip(app, bar, chip, label))
         })
         .collect();
@@ -314,7 +310,7 @@ pub(super) fn compact<'a>(
                 })
                 .into()
             } else {
-                iced::widget::text(w.id.to_string())
+                iced::widget::text(w.number.to_string())
                     .size(crate::ui::tokens::ts_label(size))
                     .font(app.ui_font(iced::font::Weight::Semibold))
                     .color(if active {
@@ -360,11 +356,7 @@ pub(super) fn compact<'a>(
                     }),
                 press,
             );
-            let label = if w.name == w.id.to_string() {
-                w.name.clone()
-            } else {
-                format!("{} · {}", w.id, w.name)
-            };
+            let label = w.title.clone();
             with_urgent(app, bar, w, alpha, bar_tooltip(app, bar, chip, label))
         })
         .collect();

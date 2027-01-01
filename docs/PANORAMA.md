@@ -45,8 +45,10 @@ ajoute ou retire un module) :
 | Coup d'œil | `quicklook` | Aperçu des fichiers choisis dans KFiles ou sur le bureau |
 | StreamDeck | `streamdeck` | Pavé de touches carrées : un appui lance la commande de la touche |
 
-Un média en cours (vidéo, radio, musique) se loge sous le sélecteur de
-profils, à la place des touches. Le pont Hue s'appaire dans Réglages →
+Les modules se partagent la largeur de la bande ; trop nombreux, elle défile.
+Un média en cours se loge sous le sélecteur de profils, au-dessus des touches :
+vidéo et radio en 16:9, musique d'un lecteur du bureau sur une ligne (sauf si le
+module Musique est déjà dans la bande). Le pont Hue s'appaire dans Réglages →
 Plugins → Modules (bouton du pont, puis « Appairer ») ; sa clé reste dans
 `$XDG_STATE_HOME/hyprdesk/hue.json` (0600). Options des modules :
 `plugin_options.panorama`, clés `hue.hidden` (pièces masquées),
@@ -195,6 +197,41 @@ l'écran voisin. Un appui à côté de la vidéo, ou sur la croix, rend la
 composition. Fermer la vidéo, ouvrir une autre source ou changer de profil la
 rend aussi.
 
+## Profil Vidéo
+
+- **À gauche**, les commandes : reculer, lire, avancer ; le volume, sur une
+  barre à tirer ; suivant et côte à côte ; l'interrupteur qui ramène ici les
+  vidéos du navigateur en PiP ou en plein écran. Si la place manque, la grille
+  des touches les remplace.
+- **Au milieu**, tant que rien ne joue, les plateformes en grandes tuiles.
+- **À droite**, l'envoi depuis le téléphone. Le code à scanner ne s'affiche
+  qu'après un appui et s'efface au bout de trois minutes : qui le scanne pilote
+  le lecteur. Pendant une lecture, la colonne montre ce qui joue, **Mode
+  Cinéma**, **Fermer** et les autres plateformes.
+
+## Profil Musique
+
+- **À gauche**, précédent, lecture et suivant ; le volume, sur une barre à
+  tirer ; micro et côte à côte.
+- **Au milieu**, les services en grandes tuiles tant que rien ne joue. Un
+  lecteur du bureau (MPRIS) y montre sa pochette, le titre et l'avancée, qui se
+  tire au doigt ; une webradio, son niveau sonore.
+- **À droite**, les webradios : genres, favoris, résultats. Pendant une lecture,
+  deux onglets : les services (Playlist) et les webradios.
+
+## Profil Système
+
+- **À gauche**, verrouiller, éteindre les écrans, mettre en veille, mettre à
+  jour, redémarrer, éteindre. Redémarrer et éteindre demandent un second appui.
+- **Au milieu**, l'état des mises à jour, le nombre de paquets, l'avancée, et de
+  quoi chercher ou lancer la mise à jour.
+- **À droite**, les paquets en attente par source, celui qui s'installe en
+  évidence. Quand le système est à jour, les derniers paquets mis à jour par
+  pacman, par jour.
+
+Code : `src/ui/plugins/panorama/surface/` (`music.rs`, `power.rs`,
+`dashboard.rs` pour les touches), `src/updates.rs`.
+
 ## Styles des widgets
 
 - Horloge : `digital`, `flip`, `analog`, avec secondes et date indépendantes.
@@ -202,6 +239,13 @@ rend aussi.
   `uptime`, `cpu_temp`, `gpu_temp`. Les températures viennent de hwmon ; un
   capteur absent affiche **—**. Aucun chiffre n'est inventé. Les courbes
   conservent 15 à 600 relevés d'une seconde lorsque Panorama est affiché.
+- Page Système (`perf`) : un bloc par sujet — processeur, carte graphique,
+  réseau, mémoire, stockage — et les blocs montrés se partagent tout l'écran.
+  Le bouton aux curseurs ouvre le choix de ce qui s'affiche ; le même choix est
+  dans Réglages → Panorama → Style. Un appui sur un bloc (sauf Réseau) ouvre
+  le gestionnaire des tâches, trié sur cette mesure. La valeur d'une courbe se
+  lit sous la souris. Les disques branchés s'affichent d'eux-mêmes ; `-disk:/dossier`
+  en retire un. Une ancienne page Système non retouchée devient celle-ci.
 - Média : `standard`, `vinyl`, `compact`. Le lecteur et la pochette viennent de
   MPRIS ; les boutons pilotent le lecteur en cours.
 - Calendrier : mois courant, date du jour mise en évidence.
@@ -237,6 +281,7 @@ hd.config({ panorama = {
     date = true,
     system_style = "graphs",
     metrics = "cpu,ram,cpu_temp,gpu_temp",
+    indicators = "cpu,cpu_hist,cpu_temp,gpu,gpu_hist,ram,top,uptime,kperf",
     history_seconds = 120,
     media_style = "vinyl",
     shortcut_columns = 4,

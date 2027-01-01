@@ -12,7 +12,7 @@ Spécification complète du moteur : [THEME-ENGINE.md](THEME-ENGINE.md).
 
 | L'application est… | Canal |
 |---|---|
-| en Rust (iced ou autre) | crate `hyprdesk-theme-client` (§3) |
+| en Rust (iced ou autre) | crate `kthemes` (§3) |
 | écrite dans n'importe quel langage, avec une boucle d'événements | lecture et suivi de `palette.json` (§2) |
 | un script, un TUI, un prompt de shell | `hyprdesk-theme-engine palette --format env\|css\|json\|hex` (§4), ou les variables `HYPRDESK_*` au lancement (§5) |
 | une application GTK 3/4 ou Qt | rien à coder : elle suit déjà (§6) |
@@ -67,17 +67,21 @@ Règles à respecter :
   apparaît (le dossier se surveille de la même façon).
 - Ne jamais écrire dans ce dossier, ni dans `active.json`.
 
-## 3. Rust : la crate `hyprdesk-theme-client`
+## 3. Rust : la crate `kthemes`
+
+KThemes s'appelait `hyprdesk-theme-client` : seul le nom change, pas l'API.
+Une application qui suit `main` remplace ce nom dans son `Cargo.toml`, et
+`hyprdesk_theme_client` par `kthemes` dans son code.
 
 ```toml
 [dependencies]
-hyprdesk-theme-client = { git = "https://github.com/jacquesh82/hyprdesk", package = "hyprdesk-theme-client" }
+kthemes = { git = "https://github.com/jacquesh82/hyprdesk" }
 ```
 (Édition 2024, Rust ≥ 1.99. Dépendances : serde, serde_json, notify. Elle ne
 lie ni le démon, ni iced.)
 
 ```rust
-use hyprdesk_theme_client::{ThemeClient, Palette};
+use kthemes::{ThemeClient, Palette};
 
 let client = ThemeClient::new();               // emplacement XDG par défaut
 match client.palette() {                       // Result<Palette, Error>
@@ -192,8 +196,8 @@ dans les Réglages, ne pas y déclarer de cible.
 
 ## 9. Préférences du bureau et SmartUI
 
-Le démon Hyprdesk publie `desktop.json` à côté de `palette.json`. Le schéma 1 indique le thème d’icônes, l’activation de SmartUI, la police et l’échelle choisies, la langue, la commande du terminal sous forme d’arguments, le socket de l’index `:f` et le profil de fenêtres (`window_profile` : `hyprland`, `windows` ou `macos`), et le mouvement réduit choisi par l’utilisateur (`reduced_motion`). Les préférences sont lues via `hyprdesk_theme_client::desktop::Preferences`. La commande `hyprdesk desktop-context` affiche ces préférences et l’option `--publish` publie le fichier à partir de la configuration courante.
+Le démon Hyprdesk publie `desktop.json` à côté de `palette.json`. Le schéma 1 indique le thème d’icônes, l’activation de SmartUI, la police et l’échelle choisies, la langue, la commande du terminal sous forme d’arguments, le socket de l’index `:f` et le profil de fenêtres (`window_profile` : `hyprland`, `windows` ou `macos`), et le mouvement réduit choisi par l’utilisateur (`reduced_motion`). Les préférences sont lues via `kthemes::desktop::Preferences`. La commande `hyprdesk desktop-context` affiche ces préférences et l’option `--publish` publie le fichier à partir de la configuration courante.
 
-Un pack peut aussi demander le mouvement réduit (`design.motion.reduced` dans `palette.json`). `hyprdesk_theme_client::motion::reduced()` réunit les deux, et `motion::follow_reduced(…)` donne la valeur en place puis chaque changement : une application qui anime n’a rien d’autre à lire.
+Un pack peut aussi demander le mouvement réduit (`design.motion.reduced` dans `palette.json`). `kthemes::motion::reduced()` réunit les deux, et `motion::follow_reduced(…)` donne la valeur en place puis chaque changement : une application qui anime n’a rien d’autre à lire.
 
 Scout surveille les remplacements de `desktop.json` et les icônes validées dans `$XDG_DATA_HOME/icons/hyprdesk-smartui/scalable/apps`. Les noms d’icônes partagent la même normalisation que le bureau Hyprdesk. La lecture de SmartUI réutilise les icônes existantes. Scout suit aussi `design.typography` et les slots de couleurs publiés par le moteur de thème.

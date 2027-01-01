@@ -13,6 +13,7 @@ use crate::multicell::{
     MulticellCommand, Part, TextBlock, char_columns, columns_are_complete, continues_horizontally,
     continues_vertically, nuke_in_line, x_limit,
 };
+use std::borrow::Cow;
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -31,10 +32,10 @@ fn grapheme_width(g: &str) -> usize {
 }
 
 /// Ligne `y` : de la grille, ou de l'historique si elle est négative.
-fn row<'a>(lb: &'a LineBuf, history: Option<&'a HistoryBuf>, y: i64) -> Option<&'a [Cell]> {
+fn row<'a>(lb: &'a LineBuf, history: Option<&'a HistoryBuf>, y: i64) -> Option<Cow<'a, [Cell]>> {
     if y >= 0 {
         let y = y as usize;
-        (y < lb.ynum()).then(|| lb.line(y))
+        (y < lb.ynum()).then(|| Cow::Borrowed(lb.line(y)))
     } else {
         let lnum = (-y - 1) as usize;
         history.filter(|h| lnum < h.count()).map(|h| h.line(lnum))
@@ -51,8 +52,8 @@ fn char_rows(lb: &LineBuf, history: Option<&HistoryBuf>, x: usize, y: usize) -> 
     }
     let continues = |r: i64, ry: usize| {
         row(lb, history, r)
-            .and_then(|cells| cells.get(x))
-            .is_some_and(|o| continues_vertically(o, &c, ry))
+            .and_then(|cells| cells.get(x).copied())
+            .is_some_and(|o| continues_vertically(&o, &c, ry))
     };
     for ry in (0..c.y as usize).rev() {
         if !continues(start - 1, ry) {
@@ -96,7 +97,7 @@ impl Screen {
     // Effacement des blocs {{{
 
     /// Cellules de la ligne `y`, dans l'historique si elle est négative.
-    pub(super) fn range_row(&self, y: i64) -> Option<&[Cell]> {
+    pub(super) fn range_row(&self, y: i64) -> Option<Cow<'_, [Cell]>> {
         let history = (!self.on_alt).then_some(&self.history);
         row(self.linebuf(), history, y)
     }
@@ -155,8 +156,8 @@ impl Screen {
                 && c.y > 0
                 && self
                     .range_row(upper)
-                    .and_then(|above| above.get(x))
-                    .is_some_and(|a| continues_vertically(a, &c, c.y as usize - 1))
+                    .and_then(|above| above.get(x).copied())
+                    .is_some_and(|a| continues_vertically(&a, &c, c.y as usize - 1))
             {
                 self.nuke_multicell_char_at(y, x, false);
             }
@@ -556,7 +557,7 @@ impl Screen {
         if width > self.columns || height > self.margin_bottom - self.margin_top + 1 {
             return;
         }
-        self.collect_text_cache();
+        self.collect_caches();
         let chars: Vec<u32> = text
             .chars()
             .take(MAX_NUM_CODEPOINTS_PER_CELL)
@@ -615,16 +616,26 @@ impl Screen {
 
     // }}}
 
-    /// Ménage du cache de texte, s'il a assez grossi depuis le dernier.
-    pub(super) fn collect_text_cache(&mut self) {
-        if !self.store.text.should_gc() {
-            return;
+    /// Ménage des textes et des styles, s'ils ont assez grossi depuis le
+    /// dernier. Aucun index ne doit être en main : ils changent.
+    pub(super) fn collect_caches(&mut self) {
+        if self.store.text.should_gc() {
+            // L'écran d'abord : ses textes gardent les petits index.
+            let rows = [self.main.cells_mut(), self.alt.cells_mut()]
+                .into_iter()
+                .chain(self.history.full_rows_mut());
+            self.store.text.collect(rows);
         }
-        // L'écran d'abord : ses textes gardent les petits index.
-        let rows = [self.main.cells_mut(), self.alt.cells_mut()]
-            .into_iter()
-            .chain(self.history.rows_mut());
-        self.store.text.collect(rows);
+        if self.store.styles.should_gc() {
+            let styles = &mut self.store.styles;
+            let mut renumber = styles.start_gc();
+            let mut renumber = |i| renumber(styles, i);
+            for c in self.main.cells_mut().iter_mut().chain(self.alt.cells_mut()) {
+                c.style = renumber(c.style);
+            }
+            self.history.map_styles(renumber);
+            self.store.styles.end_gc();
+        }
     }
 
     /// Réglages du caractère agrandi dont (`x`, `y`) est une cellule de la
@@ -634,11 +645,11 @@ impl Screen {
         let scrolled_by = self.clamped_scroll(scrolled_by);
         let cells = self.range_row(y as i64 - scrolled_by)?;
         let c = *cells.get(x).filter(|c| c.is_sized_text())?;
-        let columns = char_columns(cells, x);
+        let columns = char_columns(&cells, x);
         let continues = |y: usize, ry: usize| {
             self.range_row(y as i64 - scrolled_by)
-                .and_then(|cells| cells.get(x))
-                .is_some_and(|o| continues_vertically(o, &c, ry))
+                .and_then(|cells| cells.get(x).copied())
+                .is_some_and(|o| continues_vertically(&o, &c, ry))
         };
         let (mut top, mut end) = (y, y + 1);
         for ry in (0..c.y as usize).rev() {
@@ -655,8 +666,7 @@ impl Screen {
         }
         let first = self
             .range_row(top as i64 - scrolled_by)
-            .and_then(|cells| cells.get(columns.start))
-            .copied()
+            .and_then(|cells| cells.get(columns.start).copied())
             .unwrap_or(c);
         let mut lc = Vec::new();
         line::cell_text(&c, &self.store.text, &mut lc);
@@ -697,8 +707,8 @@ impl Screen {
                     x += 1;
                     continue;
                 }
-                let columns = char_columns(cells, x);
-                if !crate::multicell::continues_from_above(&cells[x], above, x) {
+                let columns = char_columns(&cells, x);
+                if !crate::multicell::continues_from_above(&cells[x], above.as_deref(), x) {
                     blocks.extend(self.text_block_at(scrolled_by, y, x));
                 }
                 x = columns.end;

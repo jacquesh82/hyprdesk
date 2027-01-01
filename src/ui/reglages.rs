@@ -810,6 +810,7 @@ mod tests {
             base: String::new(),
             focused,
             reserved: (0.0, 40.0, 0.0, 0.0),
+            universe: None,
             x: 0.0,
             y: 0.0,
             scale: 1.0,

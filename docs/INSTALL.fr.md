@@ -86,7 +86,7 @@ Les paquets arrivent dans `dist/`. `--conteneur` compile dans Debian 13
 
 Le paquet pose ses binaires dans `/usr/bin`, une
 compilation du dépôt dans `~/.local/bin` : `hyprdesk` (le démon et ses
-commandes), `hyprdesk-lock`, `hyprdesk-greeter`, `hyprdesk-polkit`,
+commandes), `hyprdesk-lock`, `kgreeter`, `hyprdesk-polkit`,
 `hyprdesk-theme-engine`, `hyprdesk-portal` (les portails freedesktop),
 `hyprdesk-index` (l'index de fichiers de `:f`, MLG-465),
 `hyprdesk-screensaver` et `hyprdesk-helper` (gestes d'administration). Chaque
@@ -94,6 +94,9 @@ application ajoute son binaire et un lien : `hyprfiles`, `hyprterm`,
 `hyprperf`, `hyprstore`, `hyprnote`, `hyprcalc`, `hyprdisk`. `install.sh`, `update.sh` et
 `uninstall.sh` les traitent tous de la même façon, et le bilan d'installation
 vérifie chacun.
+
+Sur Kinesis, tout est dans `/usr/lib/kinesis_desktop` et le programme du bureau
+s'appelle `kinesis_desktop` (`hyprdesk` y reste un lien).
 
 ## Une application seule, compilée
 
@@ -133,7 +136,7 @@ table ci-dessous (proposées comme le fait l'installation ; gestes root par
 | Composant | Dossier | Sans le démon | Ce que pose le script |
 | --- | --- | --- | --- |
 | Verrouillage, `hyprdesk-lock` | [`packaging/lock/`](../packaging/lock/) | oui : couleurs et fond par défaut (le `lock.json` du démon est absent) | le binaire, `/etc/pam.d/hyprdesk-lock` (jamais écrasé) ; affiche les lignes `hl.bind` et `hypridle` ; PKGBUILD |
-| Écran de connexion, `hyprdesk-greeter` | [`packaging/greeter/`](../packaging/greeter/) | oui : greetd le lance avant toute session, et il ouvre n'importe quelle session | copies root dans `/usr/local/bin` de `hyprdesk-greeter` et de `hyprdesk`, qui ne sert que d'outil `greeter setup` (le démon n'est jamais lancé) ; greetd, `/etc/greetd`, PAM, la bascule au prochain démarrage (`--no-enable` la saute) |
+| Écran de connexion, `kgreeter` | [`packaging/greeter/`](../packaging/greeter/) | oui : greetd le lance avant toute session, et il ouvre n'importe quelle session | copies root dans `/usr/local/bin` de `kgreeter` et de `hyprdesk`, qui ne sert que d'outil `greeter setup` (le démon n'est jamais lancé) ; greetd, `/etc/greetd`, PAM, la bascule au prochain démarrage (`--no-enable` la saute) |
 | Agent polkit, `hyprdesk-polkit` | [`packaging/polkit/`](../packaging/polkit/) | oui, avec son propre service utilisateur ou une ligne de `hyprland.lua` (sinon le démon le supervise) | le binaire, `hyprdesk-polkit.service`, activé et démarré ; il s'efface quand hyprdesk est installé ; PKGBUILD |
 | Moteur de thème, `hyprdesk-theme-engine` | [`packaging/theme-engine/`](../packaging/theme-engine/) | oui : une ligne de commande, sans Lua ni iced | le binaire seul ; PKGBUILD |
 | Portail, `hyprdesk-portal` | [`packaging/portal/`](../packaging/portal/) | oui (MLG-462) : il dessine lui-même ses cartes, dialogue de fichiers et Coup d'œil compris, au thème par défaut ; seul Wallpaper demande le bureau | le binaire, son activation D-Bus, `hyprdesk.portal` (sans Wallpaper), les préférences du bureau de la session (`~/.config/xdg-desktop-portal/<bureau>-portals.conf`, seulement s'il manque), puis le portail relancé sans demande en cours ; PKGBUILD |

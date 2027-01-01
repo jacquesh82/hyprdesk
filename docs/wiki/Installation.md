@@ -95,7 +95,7 @@ to `~/.local/bin`):
 | --- | --- |
 | `hyprdesk` | The daemon that draws the desktop, and every command |
 | `hyprdesk-lock` | The lock screen |
-| `hyprdesk-greeter` | The login screen (greetd) |
+| `kgreeter` | The login screen (greetd) |
 | `hyprdesk-polkit` | The polkit agent |
 | `hyprdesk-theme-engine` | The theme engine |
 | `hyprdesk-portal` | The freedesktop portal backend |

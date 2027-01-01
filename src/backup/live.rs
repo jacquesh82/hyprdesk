@@ -549,19 +549,21 @@ pub fn service_exe(current: &Path, home: &Path, exists: impl Fn(&Path) -> bool) 
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    if name == "hyprdesk" && exists(current) {
+    if hyprdesk_compositeur::bureau::est_le_bureau(&name) && exists(current) {
         return current.to_path_buf();
     }
     let installed = home.join(".local/bin/hyprdesk");
     if exists(&installed) {
         return installed;
     }
-    let sibling = current.with_file_name("hyprdesk");
-    if exists(&sibling) {
-        sibling
-    } else {
-        current.to_path_buf()
-    }
+    [
+        hyprdesk_compositeur::bureau::PROGRAMME,
+        hyprdesk_compositeur::bureau::PROGRAMME_HYPRLAND,
+    ]
+    .map(|n| current.with_file_name(n))
+    .into_iter()
+    .find(|p| exists(p))
+    .unwrap_or_else(|| current.to_path_buf())
 }
 
 // ---------------------------------------------------------------------------

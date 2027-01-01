@@ -387,6 +387,34 @@ fn parse_tiling(t: &Table, tiling: &mut crate::tiling::Tiling) -> mlua::Result<(
             tiling.workspaces.insert(ws, name);
         }
     }
+    if let Some(map) = t.get::<Option<Table>>("screen_workspaces")? {
+        const S: &str = "hd.config.screen_workspaces";
+        tiling.screens.clear();
+        for pair in map.pairs::<String, Table>() {
+            let (screen, v) = pair?;
+            check_keys(&v, &["universe", "count"], S)?;
+            let shape = match opt_string(&v, "universe", S)? {
+                None => None,
+                Some(s) => Some(crate::univers::Shape::parse(&s).ok_or_else(|| {
+                    err(crate::tr!(
+                        "{C} : univers « {name} » inconnu (row, grid, pan, globe)",
+                        C = S,
+                        name = s
+                    ))
+                })?),
+            };
+            let count = v.get::<Option<u32>>("count")?;
+            if count.is_some_and(|n| !(1..=crate::univers::MAX).contains(&n)) {
+                return Err(err(crate::tr!(
+                    "{C} : de 1 à {max} workspaces par écran",
+                    C = S,
+                    max = crate::univers::MAX
+                )));
+            }
+            let space = crate::univers::Space { shape, count };
+            tiling.screens.insert(screen, space);
+        }
+    }
     for section in crate::tiling::SECTIONS {
         let Some(opts) = t.get::<Option<Table>>(*section)? else {
             continue;
@@ -862,6 +890,7 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
             "worker_threads",
             "layout",
             "layout_workspaces",
+            "screen_workspaces",
             "dwindle",
             "master",
             "scrolling",

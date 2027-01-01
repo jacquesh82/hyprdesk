@@ -164,6 +164,7 @@ impl App {
             login_monitor: st.login_monitor.clone(),
             gnome_keyring: st.status.gnome_keyring,
             text_scale: (self.cfg.general.text_scale != 1.0).then_some(self.cfg.general.text_scale),
+            reduced_motion: self.cfg.general.reduced_motion,
         }
     }
 

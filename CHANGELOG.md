@@ -12,6 +12,38 @@ and this project adheres to
 
 ### Added
 
+- **A map of the workspaces when you change** — in the middle of the screen, all
+  the workspaces of that screen appear where they stand in its universe (in a
+  row, in a grid, on the plane or around the globe), with their windows, and a
+  frame travels from the one you leave to the one you reach. On the globe it
+  goes over the edge when that is shorter. The map fades on its own and lets
+  clicks and keys through; with reduced motion the frame does not travel.
+- **KTerm: a menu on a pane's handle** — right-click the ⠿ handle of a pane to
+  split or maximize it, move it to a new tab or another window, tint it or
+  close it, as on a tab (MLG-866).
+- **KTerm: each terminal of a tab has its own tint** — right-click inside a
+  terminal to tint that one only; the tab's line then shows every colour it
+  holds. Right-clicking the tab still tints all its terminals at once.
+- **KTerm saves the layout of a window** — ≡ → **Save the layout…** keeps its
+  tabs, the panes of each with their place and size, and for every terminal its
+  folder, profile, tint and the program it was opened with. **Open a layout…**
+  brings it back in a window of its own, or as tabs in the current one with
+  Shift+Enter; `hyprterm --layout NAME` does the same from a script or at
+  startup. Commands typed in a shell are not run again.
+- **Choose what the Panorama's System page shows** — processor, graphics card,
+  network, memory, disks, programs using the most memory, time since startup:
+  each reading has its switch, on the page itself or in Settings → Panorama →
+  Style. The blocks you keep share the whole screen.
+- **Each screen has its own layout, workspaces and universe** (on Kinesis) — a
+  screen counts its workspaces from 1, so `ALT + 3` opens the third one of the
+  screen you are on and leaves the others alone. Its universe says how they are
+  laid out: in a row, in a grid, on an endless plane, or on a globe you can walk
+  around, which the overview shows as a ball. The bar's **desktop** menu sets all
+  of it for its screen, and so do **Settings → Layouts** and
+  `hyprdesk layout | universe | workspaces`. `SUPER + ALT` drives it from the
+  keyboard: arrows for the next workspace, with `SHIFT` to take the window along,
+  `Space` for the layout, `U` for the universe, `A` for the overview. Rules that
+  sent an application to a workspace keep working and now name the screen too.
 - **Pause, resume and stop in KFiles** — copies, moves and archives have these
   buttons next to the path and in Operations, also when they run as
   administrator. KFiles shows the speed, the time left and when it will be done.
@@ -228,6 +260,68 @@ and this project adheres to
 
 ### Changed
 
+- **The desktop's program is called `kinesis_desktop`, and the login screen
+  KGreeter** — `hyprdesk` and `hyprdesk-greeter` become `kinesis_desktop` and
+  `kgreeter`, which joins the applications in `kapps/`. The earlier names still
+  work: shortcuts, scripts and a login screen already set up need no change. On
+  Hyprland the desktop's command stays `hyprdesk`. Settings folders do not move.
+  Installing again in full mode replaces a login screen that still starts an
+  earlier program (MLG-871).
+- **The theme library is now KThemes** — `hyprdesk-theme-client`, which lets
+  other applications follow the theme, becomes the `kthemes` crate. Only the
+  name changes: an application that uses it replaces the old name in its
+  `Cargo.toml` and in its code.
+- **The infinite plane is now a single plane** — on Kinesis, this universe used
+  to be a grid of workspaces that could grow. Each screen now has one plane
+  without edges: every window floats, the view moves over it like a camera and
+  follows the keyboard to the nearest window, a window held at the edge of the
+  screen takes the view along, and resizing a window pushes the ones stuck to
+  it. The workspace numbers become places on the plane, so the bar and the
+  Panorama keep working, and switching from the grid and back moves nothing
+  (MLG-849).
+- **The touchpad leads the infinite plane** — on Kinesis, three fingers move the
+  view in every direction and it glides on when they leave. Pinching with three
+  fingers, or with two outside a window, zooms the plane around the pointer and
+  stops at 100%. A gesture set in Settings comes first (MLG-852).
+- **The mouse turns the globe** — on Kinesis, once zoomed out, drag the background
+  or an empty screen with the left button, or anything with the right or middle
+  one, to turn the ball; in a row or a grid, the view follows the hand. A plain
+  click still goes where it lands (MLG-867).
+- **The infinite plane is bare** — no screen is drawn on it any more, near or far:
+  only a dot for each place you marked (MLG-860). A window that leaves it for a
+  tiled screen takes that screen's layout instead of staying floating (MLG-864).
+- **The bar's desktop menu asks for the universe first** — on Kinesis, the
+  layout comes after it, and only where it does something: on the infinite plane
+  every window floats, so the menu no longer offers a layout there, and the
+  bar's button says **Infinite plane** instead of a layout that is not in use.
+- **The bar's figures roll** — the volume, the brightness, the clock and the
+  counts on the modules roll to their new value instead of jumping, and a new
+  count grows out of its corner. In the sound and brightness menus and the
+  desktop's control center, the sliders and the **Mute** switch move on a spring
+  (MLG-868).
+- **The login screen moves gently** — the form, then the power buttons, fade in;
+  each question comes in when it is asked; the clock rolls at the minute; a ring
+  turns while the password is checked, and an error shakes its message. Nothing
+  moves with reduced motion, once the screen is installed again from Settings →
+  Login screen (MLG-869).
+- **KApps: the stand-alone applications together, with KChat** — KFiles, KTerm,
+  KPerf, KStore, KNotes, KCalc and KDisk now live in `kapps/`, each under its
+  own name. LYRA's window joins them as **KChat** (it was `hyprpanel-chat`, in
+  mindlog.hyprland_tools) and is updated with the desktop. Commands, packages,
+  settings and the `hyprpanel-chat` command do not change.
+- **The Panorama's Music, Shortcuts and System profiles use the whole strip** —
+  Music has the big playback keys and the volume bar of the Video profile, its
+  services as large tiles, and a full view of what is playing, with a progress
+  bar to drag. In Shortcuts, keys fill their block, modules share the width, and
+  playing media no longer replaces the keys. System has six large keys, a card
+  that says where updates stand, and the packages in columns; when everything is
+  up to date, it lists the latest updates (pacman).
+- **The Panorama's Video and System pages use the whole strip** — while nothing
+  plays, platforms are large tiles in the middle. Playback keys are bigger, the
+  volume is a bar to drag, and the right column shows what is playing. The code
+  for the phone appears only after a tap and goes away after three minutes. The
+  System page has one block per subject instead of eight small graphs; a page
+  you had changed yourself stays as it is.
 - **Installer: the Kinesis name, a clearer mode, missing dependencies up front**
   — the assistants, the steps, the final report, `update.sh` and `uninstall.sh`
   now say Kinesis; commands, packages and sessions keep their names. The install
@@ -278,6 +372,38 @@ and this project adheres to
 
 ### Fixed
 
+- **KTerm: drag a tab onto the terminal to split it** — a tab dropped on the
+  terminal of its own window always went to a new window; only another window
+  could be split that way. The tab shown before now comes back while you drag,
+  and dropping near an edge of one of its panes splits it on that side, with
+  the same preview. In the middle of a pane, or outside KTerm, the tab still
+  gets its own window (MLG-865).
+- **LYRA starts Claude Code again with a Corsair XENEON EDGE plugged in** — the
+  screen's serial number ends with a NUL byte, which ended up in the context
+  given to LYRA and stopped Claude Code from starting ("nul byte found in
+  provided data").
+- **KTerm uses much less memory** — about 55 MB less when it opens, and 90 MB
+  less after a lot of output (measured with an NVIDIA card: 170 MB instead of
+  225, 185 instead of 275). It no longer loads OpenGL next to Vulkan, its
+  scrollback takes up to ten times less room, and closing a tab or clearing the
+  scrollback gives the memory back to the system. A program that animates
+  colours no longer makes it grow without end. The other windows of the desktop
+  that draw with Vulkan also skip OpenGL (MLG-848).
+- **The Panorama's curves cost less** — they were redrawn 30 times a second for
+  figures that change once a second, even with the session locked. They now
+  glide at 10 images a second, and stop when nobody can see the screen.
+- **Closing Settings gives the whole screen back** — on Kinesis, changing the
+  layout or the universe of a screen while the Settings or assistant drawer was
+  open left its room reserved after it closed: windows stopped short of the
+  right side. Closing the drawer without changing anything could also lose the
+  layout and the universe of the screen.
+- **The Panorama's System page tells the truth from the start** — its curves
+  began at zero, and the programs using the most memory showed names such as
+  `session-30` or `python3`. The desktop now counts as one line, and services
+  have a readable name. The load no longer overflows its column.
+- **Installing with Kinesis ends without a false alarm** — the installer checked
+  the desktop before it had finished restarting and said it was not working. It
+  now waits for it, and no longer prints a `START_CMD: unbound variable` error.
 - **KFiles moves a folder to another disk** — it only knew how to move files
   there, and a folder stopped with an error. The folder is now copied, compared
   with the original, then removed from the first disk. If something in it cannot
@@ -405,6 +531,11 @@ and this project adheres to
 
 ### Security
 
+- **A call arriving at the wrong moment can no longer block the desktop's
+  portals** — while a service added or removed an object, reading its properties
+  could leave both waiting forever: screen captures, shortcuts or file choosers
+  asked by applications then got no answer until a restart. zbus 5.19.3 fixes it
+  (RUSTSEC-2026-0752, MLG-854).
 - **A program can no longer cut the desktop off from D-Bus with one message** —
   any local program allowed to write to a desktop service could end its
   connection, or make it use up to 3 GiB of memory. zbus 5.19.2 and zvariant

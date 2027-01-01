@@ -195,6 +195,20 @@ pub fn get_weighted(name: &str, weight: iced::font::Weight) -> Option<svg::Handl
         "hyprdesk-plan-free" => {
             r#"<path d="M12 12c-2-2.8-3.6-4.2-5.4-4.2a4.2 4.2 0 0 0 0 8.4C8.4 16.2 10 14.8 12 12s3.6-4.2 5.4-4.2a4.2 4.2 0 0 1 0 8.4c-1.8 0-3.4-1.4-5.4-4.2Z"/>"#
         }
+        // Univers : trois côte à côte, quatre en carré, un plan qui continue
+        // de tous côtés, une boule et ses méridiens.
+        "hyprdesk-univers-row" => {
+            r#"<rect x="2" y="8" width="5.4" height="8" rx="1.5"/><rect x="9.3" y="8" width="5.4" height="8" rx="1.5"/><rect x="16.6" y="8" width="5.4" height="8" rx="1.5"/>"#
+        }
+        "hyprdesk-univers-grid" => {
+            r#"<rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="13" y="4" width="8" height="7" rx="1.5"/><rect x="3" y="13" width="8" height="7" rx="1.5"/><rect x="13" y="13" width="8" height="7" rx="1.5"/>"#
+        }
+        "hyprdesk-univers-pan" => {
+            r#"<path d="M12 2.5v19M2.5 12h19M9.5 5 12 2.5 14.5 5M9.5 19l2.5 2.5 2.5-2.5M5 9.5 2.5 12 5 14.5M19 9.5l2.5 2.5-2.5 2.5"/>"#
+        }
+        "hyprdesk-univers-globe" => {
+            r#"<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.6 3.9 5.6 3.9 9s-1.3 6.4-3.9 9c-2.6-2.6-3.9-5.6-3.9-9S9.4 5.6 12 3Z"/>"#
+        }
         "user-desktop" | "computer" => {
             r#"<rect x="3" y="4" width="18" height="13" rx="3"/><path d="M8 21h8M12 17v4"/>"#
         }
@@ -315,6 +329,8 @@ pub fn get_weighted(name: &str, weight: iced::font::Weight) -> Option<svg::Handl
         "workspace-switcher" => {
             r#"<rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><path d="M14 17h6m-3-3v6"/>"#
         }
+        // KPerf : le tracé d'une mesure.
+        "hyprdesk-activity" => r#"<path d="M3 13h4l3-8 4 14 3-6h4"/>"#,
         // Panorama côte à côte : le média à gauche, la zone d'accueil (+) à droite.
         "hyprdesk-split" => {
             r#"<rect x="2" y="4" width="20" height="16" rx="3"/><path d="M12 4v16M5.5 9.5 9 12l-3.5 2.5ZM17 9.5v5M14.5 12h5"/>"#
@@ -428,6 +444,8 @@ pub fn get_weighted(name: &str, weight: iced::font::Weight) -> Option<svg::Handl
         "software-update-available" | "system-software-update" => {
             r#"<path d="M12 3v11m-4-4 4 4 4-4M4 15v3a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-3"/>"#
         }
+        // Relire, chercher à nouveau : une flèche qui fait le tour.
+        "view-refresh" => r#"<path d="M20 11.5A8 8 0 1 0 17.5 18M20.5 5v6.5H14"/>"#,
         // À jour : une coche au-dessus du plateau.
         "software-update-none" => {
             r#"<path d="m7 8 3.5 3.5L17 5M4 15v3a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-3"/>"#

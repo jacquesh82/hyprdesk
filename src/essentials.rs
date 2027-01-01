@@ -174,6 +174,38 @@ pub const CATALOGUE: &[Essential] = &[
         "Molette : workspace suivant / précédent",
         true,
     ),
+    // L'espace de l'écran, sur SUPER + ALT : ses workspaces, son rangement, son
+    // univers (Kinesis : chaque écran compte les siens).
+    e(
+        "space-go",
+        Group::Workspaces,
+        "Workspace voisin dans l'univers",
+        true,
+    ),
+    e(
+        "space-carry",
+        Group::Workspaces,
+        "Emporter la fenêtre au workspace voisin",
+        false,
+    ),
+    e(
+        "space-atlas",
+        Group::Workspaces,
+        "Voir tous les workspaces de l'écran",
+        true,
+    ),
+    e(
+        "space-layout",
+        Group::Screens,
+        "Disposition suivante / précédente de l'écran",
+        true,
+    ),
+    e(
+        "space-universe",
+        Group::Screens,
+        "Univers suivant / précédent de l'écran",
+        true,
+    ),
     e(
         "mon-focus",
         Group::Screens,
@@ -333,6 +365,8 @@ struct Ctx {
     focus: [Option<(u32, String)>; 4],
     /// Style du plein bureau : ses touches d'ancrage, de fermeture…
     look: Style,
+    /// Chaque écran compte ses workspaces (`Compositeur::univers`).
+    univers: bool,
 }
 
 const DIRS: [(&str, &str); 4] = [
@@ -355,6 +389,7 @@ impl Ctx {
             ws_move: "SUPER + ALT".into(),
             focus: [None, None, None, None],
             look,
+            univers: true,
         })
     }
 
@@ -402,6 +437,7 @@ impl Ctx {
             ws_move: modmask_name(ws_move as u64),
             focus,
             look,
+            univers: crate::compositeur::actuel().univers(),
         }
     }
 
@@ -672,6 +708,13 @@ impl Ctx {
                 }
                 v
             }
+            "space-go" | "space-carry" | "space-atlas" | "space-layout" | "space-universe" => {
+                if self.univers {
+                    space_wants(id)
+                } else {
+                    Vec::new()
+                }
+            }
             // Écran découpé en zones (MLG-172) : message du layout des zones,
             // sans effet ailleurs.
             "zone-move" => dir_wants(
@@ -758,6 +801,61 @@ impl Ctx {
             })
             .collect(),
             _ => Vec::new(),
+        }
+    }
+}
+
+/// Raccourcis de l'espace d'un écran : SUPER + ALT, et SHIFT pour l'autre sens
+/// ou pour emporter la fenêtre.
+fn space_wants(id: &str) -> Vec<Want> {
+    let steps = |key: &str, command: &str| {
+        [("suivant", "", "next"), ("précédent", "SHIFT + ", "prev")]
+            .into_iter()
+            .map(|(detail, shift, arg)| {
+                want(
+                    detail,
+                    format!("SUPER + ALT + {shift}{key}"),
+                    &format!("hl.dsp.exec_cmd(\"hyprdesk {command} {arg}\")"),
+                    &[&format!("exec_cmd(&hyprdesk&{command}&{arg}")],
+                )
+            })
+            .collect()
+    };
+    match id {
+        "space-layout" => steps("Space", "layout"),
+        "space-universe" => steps("U", "universe"),
+        "space-atlas" => vec![want(
+            "",
+            "SUPER + ALT + A".into(),
+            "kinesis.dsp.atlas()",
+            &["atlas("],
+        )],
+        _ => {
+            let carry = id == "space-carry";
+            let shift = if carry { "SHIFT + " } else { "" };
+            let with = if carry { ", with_window = true" } else { "" };
+            DIRS.iter()
+                .map(|(d, fr)| {
+                    // Un Kinesis plus ancien que ce bureau n'a pas ce pas : la
+                    // touche n'y fait rien, et les autres se posent.
+                    let step = format!("workspace.beside({{ direction = \"{d}\"{with} }})");
+                    let mut w = want(
+                        fr,
+                        format!("SUPER + ALT + {shift}{d}"),
+                        &format!(
+                            "function() if kinesis.dsp.workspace.beside then \
+                             hl.dispatch(kinesis.dsp.{step}) end end"
+                        ),
+                        &[],
+                    );
+                    let mut call = format!("workspace.beside(&direction=\"{d}\"");
+                    if carry {
+                        call += "&with_window=true";
+                    }
+                    w.calls = vec![call];
+                    w
+                })
+                .collect()
         }
     }
 }

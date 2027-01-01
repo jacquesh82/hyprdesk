@@ -77,7 +77,7 @@ if [ "$CONTENEUR" = 1 ]; then
 fi
 # Ce que cargo compile : tout, ou les seuls programmes des bureaux.
 CIBLES=()
-[ "$APPLICATIONS" = 1 ] || CIBLES=(-p hyprdesk -p hyprdesk-index -p hyprdesk-screensaver -p hyprdesk-helper)
+[ "$APPLICATIONS" = 1 ] || CIBLES=(-p hyprdesk -p kgreeter -p hyprdesk-index -p hyprdesk-screensaver -p hyprdesk-helper)
 if [ "$BUILD" = 1 ] && [ "$CONTENEUR" = 1 ]; then
     echo "== build release (Debian 13, glibc $GLIBC_MAX)"
     # shellcheck disable=SC2086 # plusieurs options possibles
@@ -114,13 +114,13 @@ elif [ "$BUILD" = 1 ]; then
         (cd "$KINESIS" && CARGO_TARGET_DIR="$cible" cargo build --release --locked -p kinesis -p hyprctl)
     fi
 fi
-BIN="${CARGO_TARGET_DIR:-target}/dist/hyprdesk"
+BIN="${CARGO_TARGET_DIR:-target}/dist/kinesis_desktop"
 [ -x "$BIN" ] || { echo "$BIN absent : lancer sans --no-build" >&2; exit 1; }
 
 # Un même paquet sert plusieurs distributions : pas de lien vers une
 # bibliothèque dont le numéro change de l'une à l'autre (libcrypt.so.1 sous
 # Debian, .so.2 sous Arch et Fedora) ; elle se charge à l'exécution.
-for b in "$(dirname "$BIN")"/hyprdesk* "$(dirname "$BIN")"/kinesis-*; do
+for b in "$(dirname "$BIN")"/{hyprdesk*,kinesis*,kgreeter}; do
     [[ -f "$b" && -x "$b" ]] || continue
     if grep -qE 'NEEDED.*libcrypt\.so' < <(objdump -p "$b" 2>/dev/null); then
         echo "$b : lié à libcrypt, le paquet ne démarrerait pas partout" >&2
@@ -130,7 +130,7 @@ done
 
 # Version minimale de la glibc : la plus haute version de symbole GLIBC_x.y
 # requise, tous programmes confondus.
-GLIBC="$(for b in "$(dirname "$BIN")"/hyprdesk* "$(dirname "$BIN")"/kinesis-*; do
+GLIBC="$(for b in "$(dirname "$BIN")"/{hyprdesk*,kinesis*,kgreeter}; do
         [[ -f "$b" && -x "$b" ]] || continue
         objdump -T "$b" 2>/dev/null || strings "$b"
     done | grep -o 'GLIBC_[0-9]\+\(\.[0-9]\+\)\+' | sed 's/GLIBC_//' | sort -uV | tail -1)"
@@ -150,11 +150,12 @@ strip --strip-unneeded "$STAGE/usr/bin/hyprdesk" 2>/dev/null || true
 # Binaires dédiés : écran de verrouillage, écran de connexion, agent polkit,
 # backend de portail (MLG-384), moteur de thème (MLG-230), démon d'index
 # (MLG-465).
-for b in hyprdesk-lock hyprdesk-greeter hyprdesk-polkit hyprdesk-portal hyprdesk-theme-engine hyprdesk-index hyprdesk-screensaver; do
+for b in hyprdesk-lock kgreeter hyprdesk-polkit hyprdesk-portal hyprdesk-theme-engine hyprdesk-index hyprdesk-screensaver; do
     [ -x "$(dirname "$BIN")/$b" ] || { echo "$(dirname "$BIN")/$b absent : lancer sans --no-build" >&2; exit 1; }
     install -m755 "$(dirname "$BIN")/$b" "$STAGE/usr/bin/$b"
     strip --strip-unneeded "$STAGE/usr/bin/$b" 2>/dev/null || true
 done
+ln -s kgreeter "$STAGE/usr/bin/hyprdesk-greeter" # son nom jusqu'à la 0.5.2
 # Helper root (MLG-507) : seul binaire lancé en root par hyprdesk, et sa
 # politique polkit, générée par lui (une action par famille de verbes).
 [ -x "$(dirname "$BIN")/hyprdesk-helper" ] || { echo "$(dirname "$BIN")/hyprdesk-helper absent : lancer sans --no-build" >&2; exit 1; }

@@ -1,5 +1,5 @@
-//! Assistant IA : intégration de LYRA (`hyprpanel-chat`, dépôt
-//! mindlog.hyprland_tools), l'assistante du bureau Linux qui fonctionne avec
+//! Assistant IA : intégration de LYRA (KChat, commande
+//! `hyprpanel-chat`, `kapps/kchat`), l'assistante du bureau Linux qui fonctionne avec
 //! un abonnement Zcode, Claude Code ou Codex.
 //!
 //! - Le fournisseur est le choix « Assistant IA » des applications par défaut
@@ -445,7 +445,7 @@ pub fn context(cfg: &Config, config_path: &std::path::Path) -> String {
               - `hyprstore --search <texte>`, `hyprstore --page mises-a-jour|installees|sources`, `hyprstore --app <source:identifiant>` : ouvre la fenêtre ; l'utilisateur installe lui-même\n",
         );
     }
-    // HyprPerf (crates/hyprdesk-perfmon) : LYRA peut lire la machine et
+    // HyprPerf (kapps/kperf) : LYRA peut lire la machine et
     // proposer des groupes depuis une conversation.
     if crate::companion::perfmon_installed() {
         o += crate::i18n::tr(
@@ -453,6 +453,9 @@ pub fn context(cfg: &Config, config_path: &std::path::Path) -> String {
         );
     }
     o += &panorama_context(cfg);
+    // Un numéro de série EDID peut finir par un octet nul : LYRA passe ce texte
+    // en argument à Claude Code, et un argument n'en admet aucun.
+    o.retain(|c| c != '\0');
     o
 }
 
@@ -495,7 +498,7 @@ fn panorama_context(cfg: &Config) -> String {
 `panorama.zones.<1x2|1x3|2x2|3x3>.panes <widget>,…` et `panorama.zones.<1x2|1x3>.first 1/2|1/3` ; \
 `hyprdesk panorama layout <…>`, `hyprdesk panorama toggle|show|hide`.\n\
 - Widgets : {widgets}, `playlist`, et `metric:<cpu|ram|gpu|vram|disk|load|uptime|cpu_temp|gpu_temp>[:gauges|cards]` \
-(une mesure par tuile, en graphique par défaut).\n\
+(une mesure par tuile, en graphique par défaut), `perf` (page Système : indicateurs dans `panorama.design.indicators`).\n\
 - Composition de la vue par défaut : `panorama.design.tiles` (JSON [{widget,x,y,w,h}], coordonnées 0 à 1) ; \
 apparence : `panorama.design.*` (préréglage, couleurs, police, opacités, horloge, mesures…).\n\
 - Pages du carrousel : `panorama.pages` (JSON [{name,tiles:[{widget,x,y,w,h}]}]) ; \
@@ -602,6 +605,10 @@ mod tests {
         assert!(md.contains("1 à 5"));
         assert!(md.contains("hyprdesk config set"));
         assert!(md.contains("config rollback") && md.contains("hyprdesk reveal"));
+        // Série EDID finie par un octet nul (Corsair XENEON EDGE).
+        cfg.general.panorama.screens = vec!["CRX XENEON EDGE 204226305656\0".into()];
+        let md = context(&cfg, std::path::Path::new("/cfg/hyprdesk.lua"));
+        assert!(md.contains("XENEON EDGE 204226305656") && !md.contains('\0'));
         // Assistant coupé : pas de commande LYRA (repli sur l'outil direct).
         cfg.general.disabled_plugins.insert("assistant".into());
         assert!(command(&cfg).is_none());

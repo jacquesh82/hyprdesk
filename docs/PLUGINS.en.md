@@ -689,7 +689,7 @@ each CLI key points to an existing package.
 | `layouts` | Layouts | default and per-workspace layout, Dwindle, Master, Scrolling options, custom layouts (`lua:<name>`), each layout's shortcuts | `tiling.rs` |
 | `apps` | Applications | default applications (browser, terminal, files, editor, images, video, audio, PDF, mail, AI), applied to the system (`xdg-mime`); only installed applications are offered (`TryExec` / `Exec` program present), recognized by the role's file type or by their freedesktop category (`WebBrowser`, `TextEditor`, `FileManager`, `Email`, `TerminalEmulator`); a choice that has gone missing is flagged “not installed” | `apps.rs` |
 | `terminal` | Terminal | KTerm's main options (behavior, starting profile, plugins), read and written through `hyprterm config`; button to its Preferences | `companion.rs` (`term_command`) → `kinesis-term` |
-| `assistant` | AI | tabs Assistant (LYRA, mindlog.hyprland_tools, with Claude Code, Codex or Zcode, and hyprdesk's context), Other AI services (providers, the provider of each feature, keys in the keyring) and SmartUI design (icons redrawn by AI, `hyprdesk-smartui` theme, automatic generation) | `assistant.rs`, `ai_services.rs`, `smartui.rs` |
+| `assistant` | AI | tabs Assistant (LYRA, in KChat, with Claude Code, Codex or Zcode, and hyprdesk's context), Other AI services (providers, the provider of each feature, keys in the keyring) and SmartUI design (icons redrawn by AI, `hyprdesk-smartui` theme, automatic generation) | `assistant.rs`, `ai_services.rs`, `smartui.rs` |
 | `share` | Sharing | export / import of a setup or of the theme alone (archive) | `share.rs` |
 | `remote` | Remote desktop | control of the desktop from the local network, by wayvnc (VNC, run by `hyprdesk start`, TLS or RSA-AES, account or VNC password, view only, screen, clients) or RustDesk (through the RemoteDesktop portal: approval card and Bar module; local network only, approval, permanent password, through `hyprdesk-helper remote`); one server at a time | `wayvnc.rs`, `rustdesk.rs` |
 | `plugins` | Plugins | state and activation of packages, Lua plugins: active, third-party, adding, removing | `widgets/plugins.rs` |
@@ -928,8 +928,8 @@ size, pinned applications, assistant and settings buttons.
 
 ## 7. AI assistant and LYRA
 
-The `assistant` package opens **LYRA** (`hyprpanel-chat`, repository
-mindlog.hyprland_tools). LYRA works with the subscription chosen for the `ai`
+The `assistant` package opens **LYRA** in **KChat** (the `hyprpanel-chat`
+command, source in `kapps/kchat`). LYRA works with the subscription chosen for the `ai`
 role (Claude Code, Codex, Zcode). hyprdesk provides its environment:
 
 - `hyprdesk context`: modes and shortcuts, packages, default applications,

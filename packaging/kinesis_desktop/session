@@ -15,4 +15,4 @@ if mkdir -p "$journaux"; then
         mv -f "$journaux/session.log" "$journaux/session-avant.log"
     exec >"$journaux/session.log" 2>&1
 fi
-exec "$dossier/kinesis" --session --exec "$dossier/hyprdesk start"
+exec "$dossier/kinesis" --session --exec "$dossier/kinesis_desktop start"

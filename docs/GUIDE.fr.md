@@ -74,7 +74,7 @@ hyprland|full` retient le mode pour doctor et Réglages.
 Le paquet installe ses binaires dans `/usr/bin` ; `--from-source` les
 compile dans `~/.local/bin`. À côté de `hyprdesk` (le démon et ses
 commandes), trois binaires dédiés s'occupent de l'authentification :
-`hyprdesk-lock` (verrouillage), `hyprdesk-greeter` (écran de connexion) et
+`hyprdesk-lock` (verrouillage), `kgreeter` (écran de connexion) et
 `hyprdesk-polkit` (agent polkit). Chacun ne contient que son propre code (ni
 démon, ni Lua, ni index de fichiers), et `hyprdesk lock`, `hyprdesk greeter`
 et `hyprdesk polkit-ui` leur passent la main. Un quatrième,
@@ -219,7 +219,7 @@ dans `~/.cargo` si la Rust du système est trop ancienne.
 
 ### Intégrations
 
-- **LYRA** est compilée depuis [mindlog.hyprland_tools](https://github.com/jacquesh82/mindlog.hyprland_tools). L'installateur compile la release publiée avec cette version de hyprdesk ([`scripts/versions.sh`](../scripts/versions.sh)). `HYPRDESK_LYRA_SRC` pointe vers une copie locale, `HYPRDESK_LYRA_REF` choisit un autre tag ou une branche (`main` suit le développement).
+- **LYRA** vit dans **KChat**, compilé depuis [`kapps/kchat`](../kapps/README.md). Son serveur d'outils (`hyprpanel`) vient de [mindlog.hyprland_tools](https://github.com/jacquesh82/mindlog.hyprland_tools) : l'installateur en compile la release publiée avec cette version de hyprdesk ([`scripts/versions.sh`](../scripts/versions.sh)). `HYPRDESK_LYRA_SRC` pointe vers une copie locale, `HYPRDESK_LYRA_REF` choisit un autre tag ou une branche (`main` suit le développement).
 - **myMFA** est un trousseau pour mots de passe et codes 2FA. `HYPRDESK_MYMFA_SRC` pointe vers une copie locale de [mindlog.mymfa.clients](https://github.com/lelabnet-creator/mindlog.mymfa.clients), `HYPRDESK_MYMFA_REF` choisit un autre tag ou une branche que la release du client Linux de `scripts/versions.sh`. Si l'installateur n'atteint pas le dépôt, il en note la raison au journal et continue.
 - **Hyprbars** ajoute les boutons réduire, agrandir et fermer en bureau complet. hyprdesk le compile lui-même, sans mot de passe, contre le Hyprland installé, et le recompile en arrière-plan à chaque mise à jour de Hyprland (il faut `git`, `make` et `g++`).
 
@@ -942,6 +942,18 @@ et workspaces**. Pour changer un raccourci de hyprdesk ou un essentiel
 réglable, cliquez sur **Capturer** puis appuyez sur la nouvelle
 combinaison ; **Par défaut** rend sa valeur d'origine.
 
+<a id="raccourcis-de-lécran"></a>Sur Kinesis, `SUPER` agit sur les fenêtres et
+`SUPER + ALT` sur l'écran où vous êtes :
+
+| Raccourci | Action |
+|---|---|
+| `ALT + 1` … `ALT + 0` | Workspace 1 à 10 de cet écran |
+| `SUPER + ALT + flèche` | Workspace voisin dans cette direction |
+| `SUPER + ALT + MAJ + flèche` | Le même, en emportant la fenêtre |
+| `SUPER + ALT + Espace` (avec `MAJ` : précédente) | Disposition suivante |
+| `SUPER + ALT + U` (avec `MAJ` : précédent) | Univers suivant |
+| `SUPER + ALT + A` | Voir tous les workspaces de l'écran |
+
 Au démarrage, hyprdesk range les lignes `hl.bind` de `hyprland.lua` dans
 `binds.lua`, à côté, que `hyprland.lua` charge par `require("binds")`. Les
 commentaires qui les annoncent et les locales dont elles se servent, comme
@@ -983,8 +995,22 @@ application : `hyprdesk binds generate --write`.
 - **Écrans et saisie.** Disposez les écrans, réglez clavier et pavé
   tactile. Un changement de disposition des écrans revient seul au bout de
   12 secondes si vous ne le gardez pas.
-- **Layouts et zones.** Choisissez un layout par workspace (Dwindle, Master,
-  Scrolling ou Monocle). **Réglages → Écrans → Zones** découpe un écran en
+- **Les écrans et leurs workspaces** (sur Kinesis). Chaque écran a une
+  disposition, de 1 à 10 workspaces comptés à partir de 1, et un univers :
+  **Aligné** (côte à côte), **Grille**, **Plan infini** (sans bords) ou **Globe**
+  (on en fait le tour). Le plan infini n'a pas de workspaces : toutes les
+  fenêtres flottent sur un seul plan, la vue s'y déplace comme une caméra, et
+  les numéros sont des lieux où revenir. Au pavé tactile, trois doigts mènent la
+  vue partout, et pincer à trois doigts (à deux hors d'une fenêtre) zoome le
+  plan ; un geste des Réglages passe avant. Tout se règle dans le menu **bureau**
+  de la barre (l'univers d'abord, puis la disposition, sauf sur le plan infini
+  qui n'en suit aucune), dans
+  **Réglages → Layouts**, ou par `hyprdesk layout next`, `hyprdesk universe globe`
+  et `hyprdesk workspaces 6`. Voir [les raccourcis](#raccourcis-de-lécran).
+  Quand vous changez de workspace, leur carte paraît un instant au centre de
+  l'écran : un cadre y va de celui que vous quittez à celui où vous arrivez.
+- **Layouts et zones.** Choisissez un layout par workspace, ou par écran sur
+  Kinesis (Dwindle, Master, Scrolling ou Monocle). **Réglages → Écrans → Zones** découpe un écran en
   1×2, 1×3, 2×2 ou 3×3. Chaque fenêtre reste dans sa zone, et maximiser ne
   couvre que cette zone. `SUPER + CTRL + SHIFT + flèche` envoie une fenêtre
   dans la zone voisine.

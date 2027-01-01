@@ -25,6 +25,7 @@ use iced::advanced::widget::{Tree, tree};
 use iced::advanced::{Clipboard, Renderer as _, Shell, Widget};
 use iced::font::{Style as FontStyle, Weight};
 use iced::{Color, Element, Event, Font, Length, Pixels, Point, Rectangle, Size, keyboard, mouse};
+use std::borrow::Cow;
 
 /// Taille d'une cellule en pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -405,14 +406,14 @@ impl<'a, Message> TerminalView<'a, Message> {
     }
 
     /// Cellules de la ligne visible `y`, en tenant compte du défilement.
-    fn row(&self, y: usize) -> Option<&'a [Cell]> {
+    fn row(&self, y: usize) -> Option<Cow<'a, [Cell]>> {
         let s = self.screen;
         let off = s.scrolled_by.min(s.history.count());
         if y < off {
             let lnum = off - 1 - y;
             (lnum < s.history.count()).then(|| s.history.line(lnum))
         } else if y - off < s.lines() {
-            Some(s.linebuf().line(y - off))
+            Some(Cow::Borrowed(s.linebuf().line(y - off)))
         } else {
             None
         }

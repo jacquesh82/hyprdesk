@@ -6,6 +6,7 @@
 # chaque release de hyprdesk.
 #
 #   LYRA   https://github.com/jacquesh82/mindlog.hyprland_tools/releases
+#          (son serveur d'outils, hyprpanel ; KChat est dans kapps/kchat)
 #   myMFA  https://github.com/lelabnet-creator/mindlog.mymfa.clients/releases
 #          (tags linux-v* : le client Linux, seul installé par hyprdesk)
 #
@@ -32,7 +33,7 @@ MYMFA_COMMIT="${HYPRDESK_MYMFA_COMMIT:-ad63ac8de409432a21053f2eae506c9ea700bc45}
 # deux se parlent par sa socket. HYPRDESK_KINESIS_SRC : un dossier à prendre
 # tel quel, HYPRDESK_KINESIS_REF : une branche ou un autre commit.
 KINESIS_REPO="${HYPRDESK_KINESIS_REPO:-https://github.com/lelabnet-creator/mindlog.kinesis}"
-KINESIS_COMMIT="${HYPRDESK_KINESIS_COMMIT:-b8198f63a22e14e62f39b786a684e3ded97ad7cd}"
+KINESIS_COMMIT="${HYPRDESK_KINESIS_COMMIT:-778d4c6de3d04e59245f98f9e9e25f9aae2cb5b3}"
 KINESIS_REF="${HYPRDESK_KINESIS_REF:-$KINESIS_COMMIT}"
 # La première release qui a le paquet kinesis_desktop.
 KINESIS_PAQUET_DEPUIS="${HYPRDESK_KINESIS_PAQUET_DEPUIS:-0.6.0}"

@@ -103,7 +103,7 @@ impl App {
                         fg,
                     )
                     .unwrap_or_else(|| Space::new().into()),
-                    workspace.name.clone(),
+                    workspace.label(),
                     Some(mode),
                     true,
                     true,

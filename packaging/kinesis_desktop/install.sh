@@ -28,9 +28,9 @@ done
 lib="$racine/usr/lib/kinesis_desktop"
 part="$racine/usr/share"
 nom=kinesis_desktop
-# Les programmes du bureau gardent leur nom : ils se cherchent côte à côte
+# Les compagnons gardent leur nom : ils se cherchent côte à côte
 # (src/companion.rs), et le dossier dit à qui ils sont.
-for b in hyprdesk hyprdesk-lock hyprdesk-greeter hyprdesk-polkit hyprdesk-portal \
+for b in kinesis_desktop hyprdesk-lock kgreeter hyprdesk-polkit hyprdesk-portal \
     hyprdesk-theme-engine hyprdesk-index hyprdesk-screensaver hyprdesk-helper; do
     [[ -x "$bureau/$b" ]] || { echo "$bureau/$b absent" >&2; exit 1; }
     install -Dm755 "$bureau/$b" "$lib/$b"
@@ -40,14 +40,17 @@ for b in kinesis hyprctl; do
     install -Dm755 "$kinesis/$b" "$lib/$b"
 done
 strip --strip-unneeded "$lib"/* 2>/dev/null || true
+# Leurs noms jusqu'à la 0.5.2 : raccourcis et greetd déjà réglés avec.
+ln -s "$nom" "$lib/hyprdesk"
+ln -s kgreeter "$lib/hyprdesk-greeter"
 install -Dm755 packaging/kinesis_desktop/session "$lib/session"
 mkdir -p "$racine/usr/bin"
-ln -s "../lib/$nom/hyprdesk" "$racine/usr/bin/$nom"
+ln -s "../lib/$nom/$nom" "$racine/usr/bin/$nom"
 # Kinesis se règle par sa commande, dans sa session ou hors d'elle.
 ln -s "../lib/$nom/kinesis" "$racine/usr/bin/kinesis"
 # Les Réglages : le bureau sous un second nom (src/ui/reglages.rs), avec son
 # entrée de menu. Une fenêtre comme une autre, même bureau arrêté (MLG-800).
-ln -s "../lib/$nom/hyprdesk" "$racine/usr/bin/kinesis-settings"
+ln -s "../lib/$nom/$nom" "$racine/usr/bin/kinesis-settings"
 
 mkdir -p "$part/polkit-1/actions"
 "$lib/hyprdesk-helper" policy --path "/usr/lib/$nom/hyprdesk-helper" \

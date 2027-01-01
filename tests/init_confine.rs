@@ -17,14 +17,18 @@ const COMMANDES: &[&str] = &[
 /// Fichiers qui peuvent les nommer, et pourquoi.
 const PERMIS: &[(&str, &str)] = &[
     ("crates/hyprdesk-hote/src/", "le système hôte"),
-    ("crates/hyprdesk-perfmon/src/", "les cgroups de systemd"),
+    ("kapps/kperf/src/", "les cgroups de systemd"),
     (
         "crates/hyprdesk-index/src/",
         "sa part de processeur, sinon repli",
     ),
     (
-        "crates/hyprdesk-scout/src/dbus.rs",
+        "kapps/kfiles/src/dbus.rs",
         "détache KFiles du service du bus, sinon lancement direct",
+    ),
+    (
+        "kapps/kchat/src/operations.rs",
+        "range les commandes que LYRA propose, n'en lance aucune",
     ),
     (
         "src/hyprcheck.rs",
@@ -87,6 +91,7 @@ fn l_init_reste_a_sa_place() {
     let mut fichiers = Vec::new();
     sources(&racine.join("src"), "rs", &mut fichiers);
     sources(&racine.join("crates"), "rs", &mut fichiers);
+    sources(&racine.join("kapps"), "rs", &mut fichiers);
     assert!(fichiers.len() > 100, "sources introuvables");
     let mut fautes = Vec::new();
     for f in fichiers {

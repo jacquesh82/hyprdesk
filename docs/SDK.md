@@ -13,7 +13,7 @@ publié, d'un socket, d'une ligne de commande). Aucun code compilé ne se
 charge dans le démon : le Lua y tourne dans un bac à sable borné, et un
 plugin qui échoue est signalé sans que le bureau s'arrête.
 
-Version décrite : hyprdesk **0.2.0**, `hyprdesk-theme-client` **0.1.0**.
+Version décrite : hyprdesk **0.2.0**, `kthemes` **0.1.0**.
 
 ## 1. Choisir sa surface
 
@@ -23,7 +23,7 @@ Version décrite : hyprdesk **0.2.0**, `hyprdesk-theme-client` **0.1.0**.
 | décrire mon bureau par du code (fonds, règles, barre, Panorama) | `hyprdesk.lua` (`hd.config`…) | [Référence de configuration](ADVANCED.md#configuration-reference), [Panorama](PANORAMA.md#configuration-lua) |
 | changer un réglage comme le ferait l'écran Réglages | `hyprdesk config` | §4 |
 | piloter le bureau depuis un script, un raccourci ou un agent | socket de commande, ou CLI | [Socket de commande](CONTROL.md), §5 |
-| prendre les couleurs du thème dans mon application | palette publiée, crate `hyprdesk-theme-client` | [Intégrer une application au thème](THEME-CLIENT.md), §6 |
+| prendre les couleurs du thème dans mon application | palette publiée, crate `kthemes` | [Intégrer une application au thème](THEME-CLIENT.md), §6 |
 | distribuer un thème, ou thémer un logiciel sans API | pack de thème (`theme.toml` et gabarits) | [Spécification du moteur de thème](THEME-ENGINE.md), §6 |
 | donner le contexte du bureau à un assistant IA | `hyprdesk context`, serveur MCP hyprpanel | §7 |
 
@@ -43,7 +43,7 @@ Version décrite : hyprdesk **0.2.0**, `hyprdesk-theme-client` **0.1.0**.
 | Surface | Niveau | Ce qui fait foi |
 |---|---|---|
 | `palette.json` | **versionné** (`schema: 1`) : un client refuse tout autre schéma | [THEME-CLIENT.md §2](THEME-CLIENT.md#2-le-fichier-palettejson-canal-canonique) |
-| `hyprdesk-theme-client` | **versionné** (semver de la crate) | `crates/hyprdesk-theme-client` |
+| `kthemes` | **versionné** (semver de la crate) | `crates/kthemes` |
 | packs de thème | **spécifié** : manifeste, DSL et filtres en liste fermée, limites de sécurité | [THEME-ENGINE.md](THEME-ENGINE.md) |
 | API Lua (`hd.*`, contrat d'un plugin) | **documenté**, non versionné : `hd.version` est la version de hyprdesk | `assets/hyprdesk.meta.lua` (écrit par `hyprdesk stubs`) |
 | clés de `hyprdesk config` | **documenté**, non versionné | `hyprdesk config list`, [ADVANCED.md](ADVANCED.md#configuration-reference) |
@@ -179,14 +179,14 @@ que **lire** cette palette.
 
 | L'application est… | Canal |
 |---|---|
-| en Rust | crate `hyprdesk-theme-client` : `ThemeClient::new().palette()`, `subscribe(…)` |
+| en Rust | crate `kthemes` : `ThemeClient::new().palette()`, `subscribe(…)` |
 | dans un autre langage, avec une boucle d'événements | suivre le **dossier** de `$XDG_STATE_HOME/hyprdesk/theme-engine/palette.json` et comparer `revision` |
 | un script, un TUI, un prompt | `hyprdesk-theme-engine palette --format env\|css\|json\|hex`, ou les variables `HYPRDESK_*` reçues au lancement |
 | GTK 3/4, libadwaita, Qt | rien à coder |
 | un logiciel tiers sans API | cible générique dans un pack (gabarit et rechargement borné) |
 
 ```rust
-use hyprdesk_theme_client::ThemeClient;
+use kthemes::ThemeClient;
 
 let client = ThemeClient::new();
 let accent = client.palette().ok().and_then(|p| p.slot("accent"));
