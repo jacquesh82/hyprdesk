@@ -71,6 +71,12 @@ and this project adheres to
 
 ### Fixed
 
+- **KTerm: drag a tab onto the terminal to split it** — a tab dropped on the
+  terminal of its own window always went to a new window; only another window
+  could be split that way. The tab shown before now comes back while you drag,
+  and dropping near an edge of one of its panes splits it on that side, with
+  the same preview. In the middle of a pane, or outside KTerm, the tab still
+  gets its own window (MLG-865).
 - **LYRA starts Claude Code again with a Corsair XENEON EDGE plugged in** — the
   screen's serial number ends with a NUL byte, which ended up in the context
   given to LYRA and stopped Claude Code from starting ("nul byte found in
@@ -151,6 +157,9 @@ and this project adheres to
 
 ### Added
 
+- **KTerm: a menu on a pane's handle** — right-click the ⠿ handle of a pane to
+  split or maximize it, move it to a new tab or another window, tint it or
+  close it, as on a tab (MLG-866).
 - **KTerm: each terminal of a tab has its own tint** — right-click inside a
   terminal to tint that one only; the tab's line then shows every colour it
   holds. Right-clicking the tab still tints all its terminals at once.

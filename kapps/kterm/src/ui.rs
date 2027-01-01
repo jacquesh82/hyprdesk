@@ -495,8 +495,12 @@ fn panes<'a>(
         .into()
 }
 
+/// Côté de la poignée d'un panneau, et sa marge (verticale, horizontale).
+pub const GRIP: f32 = 20.0;
+pub const GRIP_MARGIN: (f32, f32) = (6.0, 8.0);
+
 /// Poignée d'un panneau, en haut à droite : la tirer emmène le panneau
-/// ailleurs (MLG-496), comme un onglet.
+/// ailleurs (MLG-496), comme un onglet ; le clic droit ouvre son menu.
 fn grip<'a>(
     c: Chrome,
     id: window::Id,
@@ -510,8 +514,8 @@ fn grip<'a>(
             .font(iced::Font::with_name(crate::app::DEFAULT_FONT))
             .color(if active { c.accent } else { c.muted }),
     )
-    .center_x(20)
-    .center_y(20)
+    .center_x(GRIP)
+    .center_y(GRIP)
     .style(move |_| container::Style {
         background: Some(Color { a: 0.85, ..c.bar }.into()),
         border: Border {
@@ -523,6 +527,7 @@ fn grip<'a>(
     });
     let handle = mouse_area(dots)
         .on_press(Message::PaneGrip(id, tid))
+        .on_right_press(Message::PaneMenu(id, tid))
         .interaction(iced::mouse::Interaction::Grab);
     let tip = container(text(tr("Glisser pour déplacer ce panneau")).size(12))
         .padding(Padding::from([4, 8]))
@@ -539,7 +544,7 @@ fn grip<'a>(
     container(tooltip(handle, tip, tooltip::Position::Left))
         .width(Length::Fill)
         .align_x(Alignment::End)
-        .padding(Padding::from([6, 8]))
+        .padding(Padding::from([GRIP_MARGIN.0, GRIP_MARGIN.1]))
         .into()
 }
 
@@ -929,6 +934,44 @@ fn menu<'a>(app: &'a App, id: window::Id, win: &'a Win, m: &Menu) -> Element<'a,
                 key(CloseTab),
                 Message::CloseTabAt(id, i),
             ));
+            (*at, v)
+        }
+        Menu::Pane { term, at } => {
+            let mut v = vec![
+                entry("Partager à droite", Split(Axis::Vertical), id),
+                entry("Partager en bas", Split(Axis::Horizontal), id),
+                entry("Agrandir le panneau", Zoom, id),
+                Item::Sep,
+                Item::Entry(
+                    "Déplacer dans un nouvel onglet",
+                    None,
+                    Some(Message::MovePane(
+                        id,
+                        *term,
+                        Some((id, Drop::Tab(win.active + 1))),
+                    )),
+                ),
+                Item::Entry(
+                    "Détacher dans une nouvelle fenêtre",
+                    None,
+                    Some(Message::MovePane(id, *term, None)),
+                ),
+            ];
+            for (other, to) in app.windows.iter().filter(|(w, _)| **w != id) {
+                let title = tr!("Déplacer vers « {t} »", t = shorten(&app.title(*other)));
+                let end = Drop::Tab(to.tabs.len());
+                v.push(Item::Owned(
+                    title,
+                    Some(Message::MovePane(id, *term, Some((*other, end)))),
+                ));
+            }
+            v.push(Item::Sep);
+            v.push(Item::Tints(
+                Tinted::Term(*term),
+                app.terms.get(term).map(|t| t.tint),
+            ));
+            v.push(Item::Sep);
+            v.push(entry("Fermer le panneau", ClosePane, id));
             (*at, v)
         }
         Menu::App { at } => {

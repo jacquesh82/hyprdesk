@@ -147,6 +147,11 @@ pub enum Message {
     Release(window::Id),
     Context(window::Id, TermId, Context),
     TabMenu(window::Id, usize),
+    /// Clic droit sur la poignée d'un panneau.
+    PaneMenu(window::Id, TermId),
+    /// Menu d'une poignée : ce panneau part à cette place, sinon dans une
+    /// nouvelle fenêtre.
+    MovePane(window::Id, TermId, Option<(window::Id, Drop)>),
     AppMenu(window::Id),
     CloseMenu(window::Id),
     /// Choix dans un menu : le menu se ferme, puis le message passe.
@@ -357,6 +362,11 @@ pub enum Menu {
         index: usize,
         at: Point,
     },
+    /// Menu de la poignée d'un panneau.
+    Pane {
+        term: TermId,
+        at: Point,
+    },
     App {
         at: Point,
     },
@@ -386,6 +396,9 @@ pub struct TabDrag {
     /// Onglet de la barre visé en son milieu : relâché, l'onglet tiré s'y
     /// joint en panneau (MLG-611).
     pub onto: Option<usize>,
+    /// Un terminal de l'onglet affiché avant l'appui : il revient à l'écran
+    /// quand l'onglet tiré quitte la barre, pour être partagé.
+    pub before: Option<TermId>,
 }
 
 pub struct Win {
@@ -455,6 +468,28 @@ impl Win {
         Some(term)
     }
 
+    /// Ouvre le menu de la poignée du panneau `id`, dessous et aligné à
+    /// droite. Le panneau prend la main : les actions du menu portent sur
+    /// le panneau courant.
+    fn open_pane_menu(&mut self, id: TermId) {
+        let body = self.body();
+        let Some(t) = self.tab_mut() else {
+            return;
+        };
+        let Some(p) = t.pane_of(id) else {
+            return;
+        };
+        t.focus = p;
+        let Some(r) = dock::regions(&t.panes, body, PANE_SPACING).get(&p).copied() else {
+            return;
+        };
+        let at = Point::new(
+            r.x + r.width - crate::ui::MENU_WIDTH - crate::ui::GRIP_MARGIN.1,
+            BAR_HEIGHT + r.y + crate::ui::GRIP_MARGIN.0 + crate::ui::GRIP + 2.0,
+        );
+        self.menu = Some(Menu::Pane { term: id, at });
+    }
+
     /// Taille de la zone des panneaux.
     pub fn body(&self) -> Size {
         Size::new(self.size.width, (self.size.height - BAR_HEIGHT).max(1.0))
@@ -485,12 +520,20 @@ impl Win {
     /// côté `edge` ; l'onglet obtenu devient le courant, la main sur le
     /// panneau qui l'avait dans `i`.
     fn join(&mut self, i: usize, into: usize, edge: dock::Side) -> bool {
+        let Some(pane) = self.tabs.get(into).map(|t| t.focus) else {
+            return false;
+        };
+        self.join_at(i, into, pane, edge)
+    }
+
+    /// Comme [`Win::join`], sur le panneau `pane` de l'onglet `into`.
+    fn join_at(&mut self, i: usize, into: usize, pane: Pane, edge: dock::Side) -> bool {
         if i == into || i >= self.tabs.len() || into >= self.tabs.len() {
             return false;
         }
         let (host, tab) = (&self.tabs[into], &self.tabs[i]);
         let moved = tab.focused_term();
-        let Some(panes) = dock::graft(&host.panes, host.focus, edge, &tab.panes) else {
+        let Some(panes) = dock::graft(&host.panes, pane, edge, &tab.panes) else {
             return false;
         };
         self.tabs.remove(i);
@@ -507,6 +550,26 @@ impl Win {
         true
     }
 
+    /// L'onglet tiré quitte la barre : la fenêtre montre l'onglet qu'il peut
+    /// partager, celui affiché avant l'appui, sinon son voisin. Seul, il
+    /// reste affiché.
+    fn drag_out(&mut self) {
+        let Some(d) = &mut self.drag else {
+            return;
+        };
+        d.out = true;
+        d.onto = None;
+        let (index, before) = (d.index, d.before);
+        let host = before
+            .and_then(|id| self.tabs.iter().position(|t| t.pane_of(id).is_some()))
+            .filter(|k| *k != index)
+            .or_else(|| (index + 1 < self.tabs.len()).then_some(index + 1))
+            .or_else(|| index.checked_sub(1));
+        if let Some(k) = host {
+            self.select(k);
+        }
+    }
+
     /// L'onglet tiré passe sur l'onglet `i` (de `width` pixels), à `x` de son
     /// bord gauche : sa moitié centrale le vise pour une jonction ; au-delà,
     /// du côté opposé à celui d'où vient l'onglet tiré, celui-ci prend sa
@@ -516,6 +579,10 @@ impl Win {
         let Some(d) = &mut self.drag else {
             return;
         };
+        // Revenu dans la barre : il se montre de nouveau.
+        if d.out && d.index < n {
+            self.active = d.index;
+        }
         d.out = false;
         d.onto = None;
         if d.index == i || i >= n || d.index >= n {
@@ -1401,9 +1468,9 @@ impl App {
         self.under(at).map(|(w, _)| w)
     }
 
-    /// Fenêtre HyprTerm sous le curseur et zone visée dedans. Un onglet ne
-    /// vise que les autres fenêtres ; un panneau aussi la sienne, hors de
-    /// lui-même.
+    /// Fenêtre HyprTerm sous le curseur et zone visée dedans. Dans sa propre
+    /// fenêtre, un onglet ne vise que les bords des panneaux de l'onglet
+    /// affiché (au milieu, il se détache) ; un panneau, tout sauf lui-même.
     fn drop_target(
         &self,
         from: window::Id,
@@ -1411,10 +1478,11 @@ impl App {
         at: Option<(f32, f32)>,
     ) -> Option<(window::Id, Drop)> {
         let (to, local) = self.under(at)?;
-        if to == from && drag.pane.is_none() {
+        let win = self.windows.get(&to)?;
+        let own_tab = to == from && drag.pane.is_none();
+        if own_tab && win.active == drag.index {
             return None;
         }
-        let win = self.windows.get(&to)?;
         let regions = win
             .tab()
             .map(|t| dock::regions(&t.panes, win.body(), PANE_SPACING))
@@ -1426,6 +1494,9 @@ impl App {
             win.tabs.len(),
             &regions,
         )?;
+        if own_tab && !matches!(drop, Drop::Split(..)) {
+            return None;
+        }
         if to == from
             && let Some(own) = drag.pane.and_then(|id| win.tab()?.pane_of(id))
             && let Drop::Split(p, _) | Drop::Center(p) = drop
@@ -1438,8 +1509,18 @@ impl App {
 
     /// Range l'onglet `i` de `from` dans `to` : panneau greffé près d'un
     /// bord, sinon onglet. Ses terminaux continuent ; `from` vide se ferme.
+    /// Dans sa propre fenêtre, il partage l'onglet affiché.
     fn dock(&mut self, from: window::Id, i: usize, to: window::Id, drop: Drop) -> Task<Message> {
-        if from == to || !self.windows.contains_key(&to) {
+        if from == to {
+            if let Drop::Split(pane, edge) = drop
+                && let Some(win) = self.windows.get_mut(&to)
+            {
+                win.dropping = None;
+                win.join_at(i, win.active, pane, edge);
+            }
+            return Task::none();
+        }
+        if !self.windows.contains_key(&to) {
             return Task::none();
         }
         let Some(win) = self.windows.get_mut(&from) else {
@@ -1895,12 +1976,14 @@ impl App {
                 self.popup = None;
                 if let Some(win) = self.windows.get_mut(&w) {
                     win.menu = None;
+                    let before = win.tab().and_then(Tab::focused_term);
                     win.select(i);
                     win.drag = Some(TabDrag {
                         index: i,
                         out: false,
                         pane: None,
                         onto: None,
+                        before,
                     });
                 }
             }
@@ -1915,11 +1998,10 @@ impl App {
                 }
             }
             Message::BarExit(w) => {
-                if let Some(d) = self.windows.get_mut(&w).and_then(|w| w.drag.as_mut())
-                    && d.pane.is_none()
+                if let Some(win) = self.windows.get_mut(&w)
+                    && win.drag.is_some_and(|d| d.pane.is_none())
                 {
-                    d.out = true;
-                    d.onto = None;
+                    win.drag_out();
                     return Task::perform(hypr::scene(), |s| Message::Scene(s.map(Box::new)));
                 }
             }
@@ -1995,6 +2077,7 @@ impl App {
                             out: true,
                             pane: Some(id),
                             onto: None,
+                            before: None,
                         });
                         return Task::perform(hypr::scene(), |s| Message::Scene(s.map(Box::new)));
                     }
@@ -2066,6 +2149,13 @@ impl App {
                     });
                 }
             }
+            Message::PaneMenu(w, id) => {
+                self.popup = None;
+                if let Some(win) = self.windows.get_mut(&w) {
+                    win.open_pane_menu(id);
+                }
+            }
+            Message::MovePane(w, id, to) => return self.move_pane(w, id, to),
             Message::AppMenu(w) => {
                 if let Some(win) = self.windows.get_mut(&w) {
                     let x = (win.size.width - crate::ui::MENU_WIDTH - 4.0).max(0.0);
@@ -3117,6 +3207,7 @@ mod join_tests {
             out: false,
             pane: None,
             onto: None,
+            before: None,
         });
         let d = |w: &Win| w.drag.unwrap();
         // Côté proche de l'onglet 1 : rien.
@@ -3138,6 +3229,81 @@ mod join_tests {
         assert_eq!(d(&w).index, 1);
         w.drag_over(0, 10.0, 200.0);
         assert_eq!(d(&w).index, 0);
+    }
+
+    /// Onglet tiré sur le terminal de sa fenêtre : l'onglet affiché avant
+    /// l'appui revient à l'écran et se partage du côté visé.
+    #[test]
+    fn glisser_sur_le_terminal_partage() {
+        let drag = |index, before| {
+            Some(TabDrag {
+                index,
+                out: false,
+                pane: None,
+                onto: None,
+                before,
+            })
+        };
+        // L'onglet 3 est pris alors que le premier était affiché.
+        let mut w = win(&[1, 2, 3]);
+        w.select(2);
+        w.drag = drag(2, Some(1));
+        w.drag_out();
+        assert!(w.drag.unwrap().out);
+        assert_eq!(w.active, 0);
+        // Revenu sur son onglet : c'est lui qu'on voit.
+        w.drag_over(2, 100.0, 200.0);
+        assert!(!w.drag.unwrap().out);
+        assert_eq!(w.active, 2);
+        // Relâché à gauche du terminal 1 : les deux côte à côte, lui devant.
+        w.drag_out();
+        let pane = w.tabs[0].focus;
+        assert!(w.join_at(2, w.active, pane, Side::Left));
+        assert_eq!((w.tabs.len(), w.active), (2, 0));
+        let t = &w.tabs[0];
+        assert_eq!(t.focused_term(), Some(3));
+        let order: Vec<_> = t
+            .ordered(w.body())
+            .into_iter()
+            .map(|p| *t.panes.get(p).unwrap())
+            .collect();
+        assert_eq!(order, vec![3, 1]);
+
+        // Déjà affiché à l'appui : son voisin de droite, sinon de gauche.
+        let mut w = win(&[1, 2, 3]);
+        w.select(1);
+        w.drag = drag(1, Some(2));
+        w.drag_out();
+        assert_eq!(w.active, 2);
+        w.drag = drag(2, Some(3));
+        w.drag_out();
+        assert_eq!(w.active, 1);
+        // Seul : rien d'autre à montrer.
+        let mut w = win(&[1]);
+        w.drag = drag(0, Some(1));
+        w.drag_out();
+        assert_eq!(w.active, 0);
+    }
+
+    /// Clic droit sur une poignée (MLG-866) : le menu porte sur ce
+    /// panneau, qui prend la main, et s'ouvre sous elle.
+    #[test]
+    fn menu_d_une_poignee() {
+        let mut w = win(&[1]);
+        let t = w.tab_mut().unwrap();
+        let first = t.focus;
+        t.panes.split(Axis::Vertical, first, 2).unwrap();
+        w.open_pane_menu(2);
+        assert_eq!(w.tab().unwrap().focused_term(), Some(2));
+        let Some(Menu::Pane { term: 2, at }) = w.menu else {
+            panic!("{:?}", w.menu);
+        };
+        assert!(at.x > 450.0 && at.x + crate::ui::MENU_WIDTH < 900.0);
+        assert!(at.y > BAR_HEIGHT && at.y < BAR_HEIGHT + 40.0);
+        // Un terminal d'un autre onglet : rien.
+        w.menu = None;
+        w.open_pane_menu(7);
+        assert!(w.menu.is_none());
     }
 
     /// Menu d'onglet : l'onglet cliqué bouge, l'onglet courant reste le
