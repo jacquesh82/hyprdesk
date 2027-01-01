@@ -183,10 +183,12 @@ hyprdesk_root_owned() {
 # (/usr/bin), sinon la copie root de l'écran de connexion (/usr/local/bin).
 # Rien : code 1 (compilation : hyprdesk_root_install_build d'abord).
 hyprdesk_root_bin() {
-    local f nom=hyprdesk
-    local -a ou=(/usr/bin /usr/local/bin)
-    [[ "$(hyprdesk_compositeur)" == kinesis ]] && ou=(/usr/lib/kinesis_desktop) nom=kinesis_desktop
-    for f in "${ou[@]/%//$nom}"; do
+    local f
+    local -a ou=(/usr/bin/hyprdesk /usr/local/bin/hyprdesk)
+    # Le second : une installation d'avant MLG-871.
+    [[ "$(hyprdesk_compositeur)" == kinesis ]] \
+        && ou=(/usr/lib/kinesis_desktop/kinesis_desktop /usr/lib/kinesis_desktop/hyprdesk)
+    for f in "${ou[@]}"; do
         hyprdesk_root_owned "$f" && { echo "$f"; return 0; }
     done
     return 1
@@ -489,7 +491,9 @@ hyprdesk_reglages_remove() {
 hyprdesk_bins_missing() {
     local dir="$1" b
     for b in "${HYPRDESK_BINARIES[@]}"; do
-        [[ -x "$dir/$b" ]] || echo "$b"
+        [[ -x "$dir/$b" ]] && continue
+        # Un paquet d'avant MLG-871 : KGreeter y a son ancien nom.
+        [[ "$b" == kgreeter && -x "$dir/hyprdesk-greeter" ]] || echo "$b"
     done
     return 0
 }
@@ -736,6 +740,23 @@ hyprdesk_dm() {
 hyprdesk_greeter_ours() {
     [[ "$(hyprdesk_dm)" == greetd ]] \
         && grep -qsE '^[[:space:]]*command[[:space:]]*=.*hyprdesk' "${HYPRDESK_RACINE:-}/etc/greetd/config.toml"
+}
+
+# hyprdesk_greeter_chez_kinesis [programme] : vrai si l'écran de connexion en
+# place lance un programme (celui-là) du dossier de Kinesis. Il est nommé par la
+# commande de greetd, ou par la configuration du compositeur qui le porte.
+hyprdesk_greeter_chez_kinesis() {
+    local d="${HYPRDESK_RACINE:-}/etc/greetd" p="/usr/lib/kinesis_desktop/${1:-}"
+    hyprdesk_greeter_ours || return 1
+    grep -qF "$p" < <(grep -hE '^[[:space:]]*command[[:space:]]*=' "$d/config.toml" 2>/dev/null
+        grep -hvE '^[[:space:]]*--' "$d/hyprdesk-hyprland.lua" 2>/dev/null)
+}
+# Vrai si cet écran n'est pas KGreeter alors que Kinesis l'apporte : celui du
+# paquet hyprdesk, ou le programme d'avant MLG-871.
+hyprdesk_greeter_perime() {
+    hyprdesk_greeter_ours \
+        && [[ -x "${HYPRDESK_RACINE:-}/usr/lib/kinesis_desktop/kgreeter" ]] \
+        && ! hyprdesk_greeter_chez_kinesis kgreeter
 }
 
 # Consoles qui ouvrent une session toutes seules et lancent Hyprland : elles

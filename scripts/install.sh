@@ -241,7 +241,7 @@ if { [[ "$ARGC" == 0 ]] || [[ "$ARGC" == 1 && "$NO_GUI" == 1 ]]; } \
     else
         gui_probe() { [[ "$(timeout 10 "$1" install-wizard --probe 2>/dev/null)" == "install-wizard 1" ]]; }
         # Un binaire en place, ou celui que la compilation du dépôt a laissé.
-        for GUI_CAND in "$(command -v hyprdesk 2>/dev/null || true)" "$HOME/.local/bin/hyprdesk" /usr/bin/hyprdesk /usr/lib/kinesis_desktop/kinesis_desktop target/release/kinesis_desktop; do
+        for GUI_CAND in "$(command -v hyprdesk 2>/dev/null || true)" "$HOME/.local/bin/hyprdesk" /usr/bin/hyprdesk /usr/lib/kinesis_desktop/{kinesis_desktop,hyprdesk} target/release/kinesis_desktop; do
             [[ -n "$GUI_CAND" && -x "$GUI_CAND" ]] || continue
             if gui_probe "$GUI_CAND"; then
                 GUI_BIN="$GUI_CAND"
@@ -270,7 +270,7 @@ if { [[ "$ARGC" == 0 ]] || [[ "$ARGC" == 1 && "$NO_GUI" == 1 ]]; } \
             # shellcheck disable=SC2016 # développé par le bash appelé
             if [[ "$(bash -c 'HYPRDESK_ROOT=$PWD; source scripts/deps.sh; source scripts/install-plan.sh
                     plan_compositeur_resolve; echo "$COMPOSITEUR"' 2>/dev/null)" == kinesis ]]; then
-                nom=kinesis_desktop dedans=usr/lib/kinesis_desktop/hyprdesk
+                nom=kinesis_desktop dedans=usr/lib/kinesis_desktop/kinesis_desktop
                 [[ "$pm" != apt-get ]] || nom=kinesis-desktop
             fi
             url="$(release_pkg_url "$rel" "$pm" "$nom" || true)"
@@ -1609,6 +1609,7 @@ else
 fi
 DM="$(hyprdesk_dm)"
 GREETER_NEW=0
+GREETER_REMPLACE=0
 GREETER_RESTORED=0
 GREETER_WHY=""
 if hyprdesk_greeter_ours && [[ "$MODE" == hyprland && "$MODE_FROM" == explicit && "$GREETER_KEEP" != 1 ]]; then
@@ -1626,6 +1627,11 @@ if hyprdesk_greeter_ours && [[ "$MODE" == hyprland && "$MODE_FROM" == explicit &
         hd_warn "$(t "l'écran de Kinesis reste en place (voir le journal) ; à la main : sudo $BUREAU greeter setup restore" \
                      "the Kinesis login screen stays (see the log); by hand: sudo $BUREAU greeter setup restore")"
     fi
+elif ((KINESIS)) && [[ "$MODE" == full && "$GREETER_KEEP" != 1 ]] && hyprdesk_greeter_perime; then
+    # greetd est déjà là : sa configuration seule est refaite.
+    hd_info "$(t "l'écran en place lance un programme d'avant : remplacé par KGreeter" "the current screen starts an earlier program: replaced with KGreeter")"
+    GREETER=yes
+    GREETER_REMPLACE=1
 elif hyprdesk_greeter_ours; then
     hd_ok "$(t "déjà l'écran de Kinesis (greetd)" "already the Kinesis login screen (greetd)")"
     GREETER=no
@@ -1663,10 +1669,11 @@ if [[ "$GREETER" == yes ]]; then
     fi
     [[ -n "$ROOT_BIN" ]] || hd_warn "$(t "aucun binaire hyprdesk appartenant à root : rien n'est lancé en root" "no root-owned hyprdesk binary: nothing is run as root")"
     if [[ -n "$ROOT_BIN" ]] && hd_sudo_ready "$(t "installer l'écran de connexion" "install the login screen")" \
-        && { [[ "$HYPRDESK_GREETER" == ready ]] \
+        && { [[ "$HYPRDESK_GREETER" == ready ]] || ((GREETER_REMPLACE)) \
             || hd_run "$(t "paquet greetd" "greetd package")" hyprdesk_greeter_root "$ROOT_BIN" packages; } \
         && hd_run "$(t "configuration de greetd" "greetd configuration")" hyprdesk_greeter_root "$ROOT_BIN" install "$PROFILE" \
-        && hd_run "$(t "bascule vers greetd" "switch to greetd")" hyprdesk_greeter_root "$ROOT_BIN" enable; then
+        && { ((GREETER_REMPLACE)) \
+            || hd_run "$(t "bascule vers greetd" "switch to greetd")" hyprdesk_greeter_root "$ROOT_BIN" enable; }; then
         GREETER_NEW=1
         hd_ok "$(t "activé : il s'affichera au prochain démarrage" "enabled: shown at next boot")"
         hd_note "$(t "retour en arrière : sudo $BUREAU greeter setup restore" "undo: sudo $BUREAU greeter setup restore")"

@@ -123,6 +123,7 @@ if [[ "$COMPOSITEUR" == kinesis ]]; then
     KINESIS=1
     AUTRE="$LA_HYPRLAND"
     BIN="$KINESIS_DOSSIER/kinesis_desktop"
+    [[ -x "$BIN" ]] || BIN="$KINESIS_DOSSIER/hyprdesk" # avant MLG-871
     if [[ "$RESTORE" == 1 ]]; then
         hd_die_line "$(t "--restore : sans objet avec Kinesis, qui ne touche pas à la configuration de Hyprland" "--restore: not applicable with Kinesis, which leaves the Hyprland configuration alone")"
         exit 2
@@ -137,7 +138,7 @@ fi
 # L'écran de connexion est-il celui de ce bureau-ci ?
 greeter_ici() {
     hyprdesk_greeter_ours || return 1
-    if grep -qsE "^[[:space:]]*command[[:space:]]*=.*$KINESIS_DOSSIER/" "${HYPRDESK_RACINE:-}/etc/greetd/config.toml"; then
+    if hyprdesk_greeter_chez_kinesis; then
         ((KINESIS))
     else
         ((!KINESIS || !AUTRE))

@@ -59,6 +59,28 @@ conf tuigreet
 attendu greetd non
 conf "$notre"
 attendu greetd oui
+# ecran <oui|non : il vient de Kinesis> <oui|non : à remplacer par KGreeter>
+ecran() {
+    local k=non p=non
+    hyprdesk_greeter_chez_kinesis && k=oui
+    hyprdesk_greeter_perime && p=oui
+    [[ "$k" == "$1" && "$p" == "$2" ]] && return 0
+    printf 'KO %s : écran chez Kinesis « %s », à remplacer « %s » ; attendu « %s », « %s »\n' "${HYPRDESK_RACINE##*/}" "$k" "$p" "$1" "$2" >&2
+    fails=$((fails + 1))
+}
+porte() { printf -- '-- /usr/lib/kinesis_desktop/kgreeter\nhl.exec_cmd("sh -c %s")\n' "'$1; fin'" > "$HYPRDESK_RACINE/etc/greetd/hyprdesk-hyprland.lua"; }
+porte "/usr/bin/hyprdesk greeter"
+ecran non non # Kinesis absent
+mkdir -p "$HYPRDESK_RACINE/usr/lib/kinesis_desktop"
+install -m755 /dev/null "$HYPRDESK_RACINE/usr/lib/kinesis_desktop/kgreeter"
+ecran non oui
+porte /usr/lib/kinesis_desktop/hyprdesk-greeter
+ecran oui oui
+porte /usr/lib/kinesis_desktop/kgreeter
+ecran oui non
+conf tuigreet
+ecran non non
+conf "$notre"
 
 comptes
 unites="$HYPRDESK_RACINE/etc/systemd/system"
