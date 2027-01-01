@@ -17,6 +17,19 @@ and this project adheres to
   goes over the edge when that is shorter. The map fades on its own and lets
   clicks and keys through; with reduced motion the frame does not travel.
 
+- **Five layouts that keep what you arranged** — on Kinesis, going from one
+  layout to another and back loses nothing: sizes, order and places return, for
+  each workspace. Tiles never go below the smallest size of their window, and
+  resize together. `ALT + CTRL + L` goes to the next layout of the screen
+  (MLG-873 to MLG-879).
+- **Islands on the free plane** — on Kinesis, windows that go together can be
+  named, moved and laid out as one: `ALT + I` makes an island of the active
+  window and those stuck to it, `ALT + SHIFT + I` undoes it, `ALT + CTRL + I`
+  changes its layout, and `ALT + CTRL + SHIFT` with the left button drags it
+  (MLG-881).
+- **A map of the free plane** — on Kinesis, `ALT + N` shows it in a corner; a
+  click leads the view there. It stays off until you ask (MLG-882).
+
 ### Changed
 
 - **The desktop's program is called `kinesis_desktop`, and the login screen
