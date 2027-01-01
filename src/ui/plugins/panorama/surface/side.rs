@@ -1535,6 +1535,14 @@ mod tests {
 
         app.panorama.split.as_mut().unwrap().modules = vec!["system".into()];
         assert!(app.panorama_graphs_shown());
+        assert_eq!(app.panorama_pace(), Some(super::super::CURVE_FRAME));
+        app.locked = true;
+        assert_eq!(app.panorama_pace(), None, "verrouillé : rien ne se voit");
+        app.locked = false;
+        let halo = iced::window::Id::unique();
+        app.panorama.halo.insert(halo, "DP-1".into());
+        assert_eq!(app.panorama_pace(), Some(super::super::VOICE_FRAME));
+        app.panorama.halo.clear();
         assert!(app.panorama_sys_wanted(), "relevés, sinon courbe figée");
         app.panorama.split.as_mut().unwrap().picking = true;
         assert!(!app.panorama_graphs_shown(), "choix ouvert");
