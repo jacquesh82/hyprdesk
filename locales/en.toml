@@ -6714,6 +6714,8 @@
 "Détacher dans une nouvelle fenêtre" = "Detach into a new window"
 "Teinte" = "Tint"
 "Aucune teinte" = "No tint"
+"Teinte de ce terminal" = "Tint of this terminal"
+"Teinte de tous ses terminaux" = "Tint of all its terminals"
 "Orange" = "Orange"
 "Jaune" = "Yellow"
 "Turquoise" = "Teal"
