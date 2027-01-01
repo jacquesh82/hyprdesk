@@ -558,7 +558,7 @@ impl App {
             };
         }
         match &c.body {
-            Body::Image(h) | Body::Audio(Some(h)) => picture(h),
+            Body::Image(h) | Body::Audio(Some(h)) | Body::Modèle(_, h) => picture(h),
             Body::Frames(f) if !f.is_empty() => picture(&f[0].0),
             Body::Pages(p) if !p.is_empty() => {
                 if tile {

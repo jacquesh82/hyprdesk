@@ -63,6 +63,7 @@ pub(super) fn quicklook(scene: &str) -> Option<PathBuf> {
         "coup-doeil-onde" => sample("flac"),
         "coup-doeil-page" | "coup-doeil-page-source" => sample("html"),
         "coup-doeil-document" => sample("fodt"),
+        "coup-doeil-modele" => sample("glb"),
         _ => None,
     }
 }
@@ -252,6 +253,7 @@ fn sample(ext: &str) -> Option<PathBuf> {
             std::fs::write(&out, super::SAMPLE_HTML).ok()?;
         }
         "fodt" => std::fs::write(&out, super::SAMPLE_FODT).ok()?,
+        "glb" => std::fs::write(&out, super::sample_glb()).ok()?,
         // Un son sans pochette (MLG-437) : sa forme d'onde ; une amplitude
         // qui ondule, pour qu'elle se lise.
         "flac" => {

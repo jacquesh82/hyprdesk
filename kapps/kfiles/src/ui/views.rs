@@ -808,7 +808,9 @@ impl<'a> Ui<'a> {
     pub(super) fn inspector_art(self, tab: &'a Tab, entry: &Entry, edge: f32) -> El<'a> {
         let image = match &tab.preview {
             Some((path, Ok(preview))) if *path == entry.path => match preview {
-                Preview::Image { handle, .. } | Preview::Document { handle, .. } => Some(handle),
+                Preview::Image { handle, .. }
+                | Preview::Document { handle, .. }
+                | Preview::Model { image: handle, .. } => Some(handle),
                 Preview::Animation { frames, .. } => Some(frames.current()),
                 Preview::Web {
                     image: Some((handle, _)),

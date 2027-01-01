@@ -7,7 +7,13 @@ license = "GPL-3.0-or-later"
 description = "Aperçus de hyprdesk (Coup d'œil) sans interface : type d'un fichier, texte coloré, vignettes, PDF, Office, HTML, sons et vidéos, occupation d'un dossier, cache ; partagés par le démon, le portail et KFiles"
 publish = false
 
+[features]
+# Le widget iced qui montre un modèle 3D et le fait tourner (`visionneuse`) :
+# sans lui, la crate n'a rien d'iced.
+visionneuse = ["dep:iced_core"]
+
 [dependencies]
+iced_core = { version = "0.14", optional = true }
 hyprdesk-i18n = { path = "../hyprdesk-i18n" }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "ico", "bmp", "gif"] }
 libc = "0.2"

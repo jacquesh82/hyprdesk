@@ -113,7 +113,7 @@ hyprterm-view = { path = "crates/hyprterm-view" }
 hyprterm-vt = { path = "crates/hyprterm-vt" }
 # Aperçus du Coup d'œil sans interface (MLG-462), partagés avec le portail
 # et HyprFiles.
-hyprdesk-preview = { path = "crates/hyprdesk-preview" }
+hyprdesk-preview = { path = "crates/hyprdesk-preview", features = ["visionneuse"] }
 # Règles des objets fichiers communes avec HyprFiles (MLG-509, MLG-511).
 hyprdesk-files = { path = "crates/hyprdesk-files" }
 # Presse-papiers de fichiers et portail de transfert (Flatpak), communs avec

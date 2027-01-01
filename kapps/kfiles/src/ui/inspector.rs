@@ -357,6 +357,11 @@ impl<'a> Ui<'a> {
                 note,
                 ..
             }) => self.noted(note, self.picture(handle, *dimensions, zoom, turns)),
+            Ok(Preview::Model { model, image }) => {
+                hyprdesk_preview::visionneuse::visionneuse(model.clone())
+                    .attente(image.clone())
+                    .into()
+            }
             // Une page web rendue : toute sa largeur, sa hauteur défile.
             Ok(Preview::Web {
                 image: Some((handle, _)),

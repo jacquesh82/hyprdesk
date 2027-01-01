@@ -227,6 +227,8 @@ pub enum Body {
     Pages(Arc<Vec<image::Handle>>),
     /// Un son : sa pochette s'il en a une, ses titre, artiste et album.
     Audio(Option<image::Handle>),
+    /// Un modèle 3D, qu'on tourne à la souris, et son image fixe.
+    Modèle(Arc<hyprdesk_preview::modele::Modèle>, image::Handle),
     /// La fiche seule.
     Facts,
     /// Le chemin n'existe plus.
@@ -421,6 +423,7 @@ impl Body {
             C::Dossier(st) => Body::Dir(st),
             C::Pages(v) => Body::Pages(Arc::new(v.into_iter().map(handle).collect())),
             C::Son(p) => Body::Audio(p.map(handle)),
+            C::Modèle(m, p) => Body::Modèle(m, handle(p)),
             C::Fiche => Body::Facts,
             C::Absent => Body::Missing,
         }
@@ -1854,6 +1857,10 @@ impl QuickLook {
                 }
                 container(col).center(Length::Fill).into()
             }
+            Body::Modèle(m, image) => hyprdesk_preview::visionneuse::visionneuse(m.clone())
+                .attente(image.clone())
+                .opacité(a)
+                .into(),
             Body::Facts => sheet(look, c, None, fg, dim, a),
             Body::Missing => sheet(
                 look,
@@ -2030,6 +2037,9 @@ pub(super) fn facts_line(c: &Content) -> String {
         if let Some((w, h)) = m.size {
             parts.push(format!("{w} × {h}"));
         }
+    }
+    if let Body::Modèle(m, _) = &c.body {
+        parts.push(crate::tr!("{n} triangles", n = m.triangles.len()));
     }
     if let Some(s) = c.size {
         parts.push(super::context::human_size(s));

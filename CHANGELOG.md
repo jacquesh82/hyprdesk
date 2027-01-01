@@ -16,6 +16,11 @@ and this project adheres to
   frame travels from the one you leave to the one you reach. On the globe it
   goes over the edge when that is shorter. The map fades on its own and lets
   clicks and keys through; with reduced motion the frame does not travel.
+- **3D models in Quick Look** — Space on a `.glb` file shows the model, on the
+  desktop, in the file dialog and in KFiles. Drag to turn it, scroll or pinch to
+  zoom, drag with the right or middle button (or two fingers) to move it,
+  double-click to go back to the first view. It needs no tool and no graphics
+  card. The model is shown at rest: its animations do not play.
 
 ### Changed
 
