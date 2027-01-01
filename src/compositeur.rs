@@ -23,8 +23,12 @@ mod tests {
     ];
 
     /// Fichiers dispensés, chacun avec sa raison.
-    const DISPENSES: [(&str, &str); 3] = [
+    const DISPENSES: [(&str, &str); 4] = [
         ("crates/hyprdesk-compositeur/", "la frontière elle-même"),
+        (
+            "kapps/kchat/",
+            "espace de travail à part, qui dit à LYRA si Hyprland tourne",
+        ),
         (
             "src/share.rs",
             "dossier « hypr » d'une archive, pas la session",
@@ -52,7 +56,7 @@ mod tests {
     fn la_frontiere_tient() {
         let racine = Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut fichiers = Vec::new();
-        for d in ["src", "crates"] {
+        for d in ["src", "crates", "kapps"] {
             sources(&racine.join(d), &mut fichiers);
         }
         assert!(fichiers.len() > 300, "sources introuvables");

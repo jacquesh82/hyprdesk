@@ -3,7 +3,7 @@
 //! disque).
 //!
 //! Le relevé vit dans la bibliothèque de HyprPerf
-//! (`crates/hyprdesk-perfmon`, module `processus`) : le Panorama et la
+//! (`kapps/kperf`, module `processus`) : le Panorama et la
 //! fenêtre HyprPerf lisent le même code. Le volet du Panorama reste la
 //! liste rapide ; « Ouvrir HyprPerf » ouvre le gestionnaire complet.
 

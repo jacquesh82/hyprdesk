@@ -6,6 +6,7 @@
 # chaque release de hyprdesk.
 #
 #   LYRA   https://github.com/jacquesh82/mindlog.hyprland_tools/releases
+#          (son serveur d'outils, hyprpanel ; KChat est dans kapps/kchat)
 #   myMFA  https://github.com/lelabnet-creator/mindlog.mymfa.clients/releases
 #          (tags linux-v* : le client Linux, seul installé par hyprdesk)
 #

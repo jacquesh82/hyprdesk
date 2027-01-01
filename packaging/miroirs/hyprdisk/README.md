@@ -27,7 +27,7 @@ desktop for Hyprland, and takes its colors when hyprdesk is there. It also runs
 on its own, in any Linux Wayland or X11 session.
 
 > **This repository is a mirror.** KDisk is developed in the hyprdesk
-> repository (`crates/hyprdesk-disk`), which is the source of truth, and synced here
+> repository (`kapps/kdisk`), which is the source of truth, and synced here
 > by `scripts/miroir.sh`; the synced commit is in [`HYPRDESK_SYNC`](HYPRDESK_SYNC).
 > Please open issues and pull requests on
 > [hyprdesk](https://github.com/jacquesh82/hyprdesk/issues).

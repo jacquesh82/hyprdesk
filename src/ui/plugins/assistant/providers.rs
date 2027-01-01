@@ -341,7 +341,7 @@ impl App {
                         dim
                     ),
                     if lyra_ok {
-                        small(format!("✓ {}", crate::i18n::tr("LYRA installée (hyprpanel-chat)")), fg)
+                        small(format!("✓ {}", crate::i18n::tr("KChat installé (la fenêtre de LYRA)")), fg)
                     } else {
                         small(
                             format!(

@@ -210,7 +210,7 @@ The installer can install missing build dependencies and use rustup in
 
 ### Integrations
 
-- **LYRA** is built from [mindlog.hyprland_tools](https://github.com/jacquesh82/mindlog.hyprland_tools). The installer builds the release that ships with this version of hyprdesk ([`scripts/versions.sh`](../scripts/versions.sh)). Set `HYPRDESK_LYRA_SRC` to use a local checkout or `HYPRDESK_LYRA_REF` to select another tag or branch (`main` follows development).
+- **LYRA** lives in **KChat**, built from [`kapps/kchat`](../kapps/README.md). Her tool server (`hyprpanel`) comes from [mindlog.hyprland_tools](https://github.com/jacquesh82/mindlog.hyprland_tools): the installer builds the release that ships with this version of hyprdesk ([`scripts/versions.sh`](../scripts/versions.sh)). Set `HYPRDESK_LYRA_SRC` to use a local checkout or `HYPRDESK_LYRA_REF` to select another tag or branch (`main` follows development).
 - **myMFA** provides a keyring for passwords and 2FA codes. Set `HYPRDESK_MYMFA_SRC` to use a local checkout of [mindlog.mymfa.clients](https://github.com/lelabnet-creator/mindlog.mymfa.clients) or `HYPRDESK_MYMFA_REF` to select another tag or branch than the Linux client release in `scripts/versions.sh`. If the installer cannot access the repository, it logs the reason and continues.
 - **Hyprbars** adds minimize, maximize, and close buttons in full desktop mode. hyprdesk builds it itself, without a password, against the installed Hyprland, and rebuilds it in the background after each Hyprland update (it needs `git`, `make` and `g++`).
 

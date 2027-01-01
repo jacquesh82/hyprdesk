@@ -451,10 +451,10 @@ cargo run --locked -- preview
 The repository is a Cargo workspace. The `hyprdesk` package holds the
 daemon, its command line, and the dedicated binaries in `src/bin/`
 (`hyprdesk-lock`, `hyprdesk-greeter`, `hyprdesk-polkit`,
-`hyprdesk-theme-engine`). Under `crates/` live the applications
-(`hyprdesk-scout` for KFiles, `hyprdesk-term`, `hyprdesk-perfmon`,
-`hyprdesk-store`, `hyprdesk-note`, `hyprdesk-calc`, `hyprdesk-disk`), the file index
-(`hyprdesk-index`), and the libraries they share, such as `hyprdesk-files`
+`hyprdesk-theme-engine`). Under [`kapps/`](kapps/README.md) live
+the stand-alone applications: KFiles, KTerm, KPerf, KStore, KNotes, KCalc,
+KDisk, and KChat, LYRA's window (a workspace of its own). Under `crates/` live
+the file index (`hyprdesk-index`) and the libraries they share, such as `hyprdesk-files`
 (file objects, icons, search), `hyprdesk-theme-client` (the palette for other
 apps), `hyprdesk-auth` (PAM, fprintd), `hyprdesk-i18n` (translations), and
 `hyprdesk-compositeur` (what tells Hyprland from Kinesis).
@@ -477,7 +477,7 @@ Copyright © 2026 Jacques HULLU. hyprdesk is free software, released under the
 - the [Mindlog typeface](https://github.com/jacquesh82/mindlog.fonts),
   bundled under the [SIL Open Font License 1.1](assets/fonts/mindlog/OFL.txt);
 - [mindlog.hyprland_tools](https://github.com/jacquesh82/mindlog.hyprland_tools),
-  home of LYRA and of the `hyprpanel-core` Hyprland IPC library;
+  home of LYRA's tool server and of the `hyprpanel-core` Hyprland IPC library;
 - the myMFA keyring, from
   [mindlog.mymfa.clients](https://github.com/lelabnet-creator/mindlog.mymfa.clients).
 

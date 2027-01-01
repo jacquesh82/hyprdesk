@@ -1,0 +1,52 @@
+[package]
+name = "hyprdesk-store"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "GPL-3.0-or-later"
+description = "KStore, the software center of hyprdesk: native packages, Flatpak and AppImage behind one catalogue"
+publish = false
+
+# Crate autonome : ni hyprdesk, ni Lua, ni l'index. La bibliothèque (modèle,
+# contrat des back-ends, cycle de vie des opérations, registre) ne dépend
+# que de serde, rusqlite et toml : hyprdesk et les essais la reprennent
+# sans interface.
+# Le binaire hyprdesk-store (src/main.rs, fenêtre iced) demande « ui » ; il
+# est posé par packaging/hyprstore/install.sh avec son lien hyprstore.
+[lib]
+name = "hyprdesk_store"
+path = "src/lib.rs"
+doctest = false
+
+[[bin]]
+name = "kinesis-store"
+path = "src/main.rs"
+required-features = ["ui"]
+
+[features]
+default = ["ui"]
+ui = ["dep:iced", "dep:wonderful_iced", "dep:tokio", "dep:hyprdesk-theme-client", "dep:libc"]
+
+[dependencies]
+# Hyprland ou Kinesis : la session, son hyprctl, le bureau qui tourne.
+hyprdesk-compositeur = { path = "../../crates/hyprdesk-compositeur" }
+serde = { version = "1", features = ["derive"] }
+# Historique : plans, erreurs et événements en JSON.
+serde_json = "1"
+# Catalogue et historique ; SQLite embarqué (FTS5 compris), déjà au graphe.
+rusqlite = { version = "0.44", features = ["bundled"] }
+# config.toml.
+toml = "1.2"
+# Catalogues AppStream (XML, souvent compressés).
+flate2 = "1.1.11"
+quick-xml = "0.41"
+hyprdesk-theme-client = { path = "../../crates/hyprdesk-theme-client", optional = true }
+iced = { version = "0.14", features = ["image", "svg", "tokio"], optional = true }
+# Survols en fondu, squelettes et arrivée des cartes ; même commit que
+# hyprdesk (Cargo.toml racine).
+wonderful_iced = { version = "0.2.1", git = "https://github.com/jacquesh82/wonderful_iced", rev = "1ef063d", optional = true }
+libc = { version = "0.2", optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net", "io-util", "macros"], optional = true }
+
+[dev-dependencies]
+tempfile = "3"

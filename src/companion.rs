@@ -24,7 +24,7 @@ pub const INDEX: &str = hyprdesk_index::BINAIRE;
 /// Économiseur d'écran HyprScene (`crates/hyprdesk-screensaver`, MLG-489) :
 /// lancé par hypridle avant le verrouillage, et par Réglages pour l'aperçu.
 pub const SCREENSAVER: &str = "hyprdesk-screensaver";
-/// Moniteur système HyprPerf (`crates/hyprdesk-perfmon`) : ouvert par le
+/// Moniteur système HyprPerf (`kapps/kperf`) : ouvert par le
 /// widget « system » (bureau, barre) et le volet des tâches du Panorama.
 pub const PERFMON: &str = hyprdesk_perfmon::BINAIRE;
 /// Le contrôle « une vidéo joue-t-elle ? » de la veille
@@ -32,11 +32,11 @@ pub const PERFMON: &str = hyprdesk_perfmon::BINAIRE;
 /// `crate::idle_video`).
 pub const IDLE_VIDEO: &str = "hyprdesk-idle-video";
 
-/// HyprStore (`crates/hyprdesk-store`) : le centre logiciel, ouvert par
+/// HyprStore (`kapps/kstore`) : le centre logiciel, ouvert par
 /// les Réglages sur un paquet facultatif qui manque.
 pub const STORE: &str = "kinesis-store";
 
-/// HyprTerm (`crates/hyprdesk-term`) : le terminal, réglé par Réglages →
+/// HyprTerm (`kapps/kterm`) : le terminal, réglé par Réglages →
 /// Terminal et par LYRA avec `kinesis-term config`.
 pub const TERM: &str = "kinesis-term";
 
@@ -324,12 +324,14 @@ mod tests {
                 ancien(seul),
                 "{nom} : nom d'avant"
             );
+            // Rangée dans KApps, sous son nom affiché (kapps/kfiles…).
+            let kapps = Path::new(env!("CARGO_MANIFEST_DIR")).join("kapps");
             assert!(
-                Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("crates")
-                    .join(crate_)
-                    .is_dir(),
-                "crates/{crate_} absent"
+                std::fs::read_dir(&kapps).unwrap().flatten().any(|d| {
+                    std::fs::read_to_string(d.path().join("Cargo.toml"))
+                        .is_ok_and(|t| t.contains(&format!("\nname = \"{crate_}\"\n")))
+                }),
+                "{crate_} absent de kapps/"
             );
             let lire = |f: String| {
                 std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(&f))

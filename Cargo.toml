@@ -44,9 +44,17 @@ name = "hyprdesk-theme-engine"
 path = "src/bin/hyprdesk-theme-engine.rs"
 
 [workspace]
-# Crates du dépôt ; vendor/ reste hors de l'espace de travail (copies
+# KApps, les applications autonomes, dans kapps/ (kapps/README.md) ; les
+# crates communes et les démons dans crates/ ; vendor/ reste hors de l'espace de travail (copies
 # vérifiées de crates.io, branchées par [patch.crates-io]).
 members = [
+    "kapps/kfiles",
+    "kapps/kterm",
+    "kapps/kperf",
+    "kapps/kstore",
+    "kapps/kcalc",
+    "kapps/kdisk",
+    "kapps/knotes",
     "crates/hyprdesk-compositeur",
     "crates/hyprdesk-i18n",
     "crates/hyprdesk-auth",
@@ -57,21 +65,14 @@ members = [
     "crates/hyprdesk-keyring",
     "crates/hyprdesk-hote",
     "crates/hyprdesk-selection",
-    "crates/hyprdesk-scout",
     "crates/hyprterm-vt",
     "crates/hyprterm-pty",
     "crates/hyprterm-view",
     "crates/hyprterm-plugin",
-    "crates/hyprdesk-term",
     "crates/hyprdesk-index",
     "crates/hyprdesk-screensaver",
     "crates/hyprdesk-helper",
-    "crates/hyprdesk-perfmon",
-    "crates/hyprdesk-store",
-    "crates/hyprdesk-calc",
     "crates/hyprdesk-partitions",
-    "crates/hyprdesk-disk",
-    "crates/hyprdesk-note",
     "crates/hyprnote-plugin",
     # Cortex : moteur d'intelligence local partagé entre les applications
     # (bureau, navigateur Frost, futures applications). Crates autonomes :
@@ -80,15 +81,17 @@ members = [
 ]
 default-members = [
     ".",
-    "crates/hyprdesk-scout",
-    "crates/hyprdesk-term",
+    "kapps/kfiles",
+    "kapps/kterm",
     "crates/hyprdesk-index",
     "crates/hyprdesk-screensaver",
     "crates/hyprdesk-helper",
-    "crates/hyprdesk-perfmon",
-    "crates/hyprdesk-store",
+    "kapps/kperf",
+    "kapps/kstore",
 ]
-exclude = ["vendor"]
+# KChat (kapps/kchat) a son propre espace de travail et son Cargo.lock : Slint
+# et le client des modèles ajouteraient plus de 300 paquets à celui-ci.
+exclude = ["vendor", "kapps/kchat"]
 
 [dependencies]
 # Langue et authentification, en crates à part (voir crates/).
@@ -121,10 +124,10 @@ hyprdesk-dnd = { path = "crates/hyprdesk-dnd" }
 hyprdesk-index = { path = "crates/hyprdesk-index" }
 # Relevés de HyprPerf (capteurs, processus, cgroups) sans sa fenêtre : la
 # barre, les widgets et le Panorama lisent le même code que hyprdesk-perfmon.
-hyprdesk-perfmon = { path = "crates/hyprdesk-perfmon", default-features = false }
+hyprdesk-perfmon = { path = "kapps/kperf", default-features = false }
 # Graphiques d'occupation (anneaux, carte) de HyprDisk, sans sa fenêtre :
 # Réglages → Stockage → Occupation montre les mêmes.
-hyprdesk-disk = { path = "crates/hyprdesk-disk", default-features = false, features = ["graphe"] }
+hyprdesk-disk = { path = "kapps/kdisk", default-features = false, features = ["graphe"] }
 # Format .hyprscene et dossier des scènes, sans l'interface du binaire
 # autonome hyprdesk-screensaver (MLG-489).
 hyprdesk-screensaver = { path = "crates/hyprdesk-screensaver", default-features = false }

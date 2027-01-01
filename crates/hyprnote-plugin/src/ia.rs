@@ -82,9 +82,9 @@ fn demander(d: &Demande, systeme: &str, message: &str, fr: bool) -> Result<Strin
     }
     let lyra = executable("hyprpanel-chat").ok_or_else(|| {
         if fr {
-            "LYRA est absente (hyprpanel-chat introuvable)".to_owned()
+            "LYRA est absente (KChat, hyprpanel-chat introuvable)".to_owned()
         } else {
-            "LYRA is missing (hyprpanel-chat not found)".to_owned()
+            "LYRA is missing (KChat, hyprpanel-chat not found)".to_owned()
         }
     })?;
     let mut cmd = Command::new(lyra);

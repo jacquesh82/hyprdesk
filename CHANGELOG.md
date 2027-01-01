@@ -45,9 +45,18 @@ and this project adheres to
   turns while the password is checked, and an error shakes its message. Nothing
   moves with reduced motion, once the screen is installed again from Settings →
   Login screen (MLG-869).
+- **KApps: the stand-alone applications together, with KChat** — KFiles, KTerm,
+  KPerf, KStore, KNotes, KCalc and KDisk now live in `kapps/`, each under its
+  own name. LYRA's window joins them as **KChat** (it was `hyprpanel-chat`, in
+  mindlog.hyprland_tools) and is updated with the desktop. Commands, packages,
+  settings and the `hyprpanel-chat` command do not change.
 
 ### Fixed
 
+- **LYRA starts Claude Code again with a Corsair XENEON EDGE plugged in** — the
+  screen's serial number ends with a NUL byte, which ended up in the context
+  given to LYRA and stopped Claude Code from starting ("nul byte found in
+  provided data").
 - **KTerm uses much less memory** — about 55 MB less when it opens, and 90 MB
   less after a lot of output (measured with an NVIDIA card: 170 MB instead of
   225, 185 instead of 275). It no longer loads OpenGL next to Vulkan, its

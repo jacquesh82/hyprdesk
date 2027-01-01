@@ -43,7 +43,7 @@ adds a foreground boost, runaway warnings, a memory guard for the desktop and
 the 24-hour history. It also runs on its own, in any Linux session.
 
 > **This repository is a mirror.** KPerf is developed in the hyprdesk
-> repository (`crates/hyprdesk-perfmon`), which is the source of truth. Every
+> repository (`kapps/kperf`), which is the source of truth. Every
 > push to hyprdesk's `main` that touches KPerf is synced here by
 > `scripts/miroir.sh`; the synced commit is in [`HYPRDESK_SYNC`](HYPRDESK_SYNC).
 > Please open issues and pull requests on

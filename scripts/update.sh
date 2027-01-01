@@ -37,7 +37,8 @@
 #   - la session « hyprdesk » (/usr/share/wayland-sessions) qui diffère de
 #     celle du dépôt : remise à jour (MLG-459, Hyprland par start-hyprland),
 #     sauf en mode « dans la session courante » ;
-#   - LYRA et myMFA, s'ils ont été installés par Kinesis : leurs sources
+#   - le serveur d'outils de LYRA et myMFA (KChat, la fenêtre de LYRA, suit
+#     Kinesis : install.sh), s'ils ont été installés par Kinesis : leurs sources
 #     (~/.local/share/hyprdesk/src) qui ne sont pas à la release attendue par
 #     la version de Kinesis tirée (scripts/versions.sh).
 # Application : git merge --ff-only du commit relevé ; install.sh avec les options de la
@@ -453,9 +454,9 @@ if [[ -n "$LYRA_NEW" ]]; then
     HD_STEP_ID=update-lyra
     hd_step "🤖" "LYRA" "LYRA"
     if hd_run "$(t "sources" "sources")" git -C "$LYRA_SRC" checkout -q FETCH_HEAD \
-        && hd_run "$(t "compilation de LYRA" "building LYRA")" \
-            cargo build --release --locked --manifest-path "$LYRA_SRC/Cargo.toml" -p hyprpanel-chat -p hyprpanel-server \
-        && install -m755 "$LYRA_SRC/target/release/hyprpanel-chat" "$LYRA_SRC/target/release/hyprpanel" "$BIN_DIR/"; then
+        && hd_run "$(t "compilation du serveur d'outils de LYRA" "building the LYRA tool server")" \
+            cargo build --release --locked --manifest-path "$LYRA_SRC/Cargo.toml" -p hyprpanel-server \
+        && install -m755 "$LYRA_SRC/target/release/hyprpanel" "$BIN_DIR/"; then
         # hyprdesk relance son serveur d'outils ; s'il est encore tenu par systemd, lui.
         systemctl --user try-restart hyprpanel.service 2>/dev/null || true
         pkill -u "$(id -u)" -f '/hyprpanel serve$' 2>/dev/null || true

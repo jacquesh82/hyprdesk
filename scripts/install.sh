@@ -97,9 +97,10 @@
 #                            l'assistant ; non : une copie déjà là reste)
 #   --no-apps                aucune application : le bureau seul
 #   --lyra | --no-lyra       installer LYRA, l'assistante IA, ou non (sans l'un ni
-#                            l'autre : gardée si déjà là ; compilée depuis
+#                            l'autre : gardée si déjà là). KChat, sa fenêtre, est compilé
+#                            depuis kapps/kchat ; son serveur d'outils depuis
 #                            mindlog.hyprland_tools, à la release de
-#                            scripts/versions.sh ; dépôt, tag ou branche, dossier :
+#                            scripts/versions.sh (dépôt, tag ou branche, dossier :
 #                            HYPRDESK_LYRA_REPO, _REF, _SRC)
 #   --mymfa | --no-mymfa     installer myMFA, le trousseau (mots de passe, codes 2FA),
 #                            ou non (sans l'un ni l'autre : gardé si déjà là ; dépôt
@@ -413,7 +414,8 @@ if [[ "$PLAN_ONLY" == 1 ]]; then
     exit 0
 fi
 
-# LYRA : sources, et place à prévoir pour la compiler si elle manque.
+# LYRA : KChat (kapps/kchat, dans ce dépôt) et les sources de son serveur
+# d'outils ; place à prévoir pour compiler si elle manque.
 LYRA_REPO="${HYPRDESK_LYRA_REPO:-https://github.com/jacquesh82/mindlog.hyprland_tools}"
 # LYRA_REF : la release publiée avec cette version de hyprdesk (scripts/versions.sh).
 LYRA_SRC="${HYPRDESK_LYRA_SRC:-${XDG_DATA_HOME:-$HOME/.local/share}/hyprdesk/src/mindlog.hyprland_tools}"
@@ -433,6 +435,18 @@ lyra_serveur() {
     chat="$(lyra_bin)"
     [[ -n "$chat" && -x "$(dirname "$chat")/hyprpanel" ]] && echo "$(dirname "$chat")/hyprpanel"
     return 0
+}
+# Ce que KChat installé a pour sources : l'arbre git de kapps/kchat. Vide avec
+# des changements non commités, ou sans git : on recompile.
+KCHAT_REPERE="${XDG_STATE_HOME:-$HOME/.local/state}/hyprdesk/kchat-sources"
+kchat_sources() {
+    [[ -z "$(git status --porcelain -- kapps/kchat 2>/dev/null)" ]] || return 0
+    git rev-parse -q --verify HEAD:kapps/kchat 2>/dev/null || true
+}
+kchat_a_jour() {
+    local s
+    s="$(kchat_sources)"
+    [[ -n "$(lyra_bin)" && -n "$s" && "$(cat "$KCHAT_REPERE" 2>/dev/null)" == "$s" ]]
 }
 if [[ "$LYRA" == 1 ]] && [[ -z "$(lyra_bin)" ]]; then
     export HYPRDESK_DISK_MIN=8
@@ -878,12 +892,26 @@ done
 # -- LYRA --------------------------------------------------------------------------------
 if [[ "$LYRA" == 1 ]]; then
     plan_step lyra \
-        "Le tiroir IA du dock, « Demander à LYRA », SmartUI. Compilée depuis GitHub : 3 à 8 min la première fois." \
-        "The dock's AI drawer, “Ask LYRA”, SmartUI. Built from GitHub: 3 to 8 min the first time."
+        "Le tiroir IA du dock, « Demander à LYRA », SmartUI. Compilée ici : 3 à 8 min la première fois." \
+        "The dock's AI drawer, “Ask LYRA”, SmartUI. Built here: 3 to 8 min the first time."
     HD_HINT="$(t "LYRA n'a pas pu s'installer : relancez, ou installez sans elle (--no-lyra) ; Kinesis marche sans, seules les fonctions IA restent coupées" \
                  "LYRA could not be installed: run again, or install without her (--no-lyra); Kinesis works without, only the AI features stay off")"
-    if [[ -n "$(lyra_bin)" ]]; then
-        hd_ok "$(t "déjà installée :" "already installed:") $(lyra_bin)"
+    # KChat, la fenêtre de LYRA : kapps/kchat, son propre espace de travail.
+    if kchat_a_jour; then
+        hd_ok "$(t "KChat déjà installé :" "KChat already installed:") $(lyra_bin)"
+    elif [[ -n "$(lyra_bin)" ]] && ! command -v cargo >/dev/null 2>&1; then
+        hd_note "$(t "KChat gardé tel quel : cargo est absent, sa nouvelle version ne peut pas être compilée" "KChat kept as is: cargo is missing, its new version cannot be built")"
+    else
+        hd_run "$(t "compilation de KChat" "building KChat")" \
+            cargo build --release --locked --manifest-path kapps/kchat/Cargo.toml --target-dir kapps/kchat/target
+        install -Dm755 kapps/kchat/target/release/hyprpanel-chat "$BIN_DIR/hyprpanel-chat"
+        mkdir -p "$(dirname "$KCHAT_REPERE")"
+        kchat_sources > "$KCHAT_REPERE"
+        hd_ok "$(t "KChat installé :" "KChat installed:") $BIN_DIR/hyprpanel-chat"
+    fi
+    # Son serveur d'outils (hyprpanel), dans mindlog.hyprland_tools.
+    if [[ -n "$(lyra_serveur)" ]]; then
+        hd_ok "$(t "serveur d'outils déjà installé :" "tool server already installed:") $(lyra_serveur)"
     else
         mkdir -p "$(dirname "$LYRA_SRC")"
         if [[ -n "${HYPRDESK_LYRA_SRC:-}" ]]; then
@@ -901,10 +929,10 @@ if [[ "$LYRA" == 1 ]]; then
         fi
         # Le commit obtenu est celui épinglé par versions.sh, sinon rien n'est compilé.
         [[ -n "${HYPRDESK_LYRA_SRC:-}" ]] || hyprdesk_check_commit "$LYRA_SRC" "$LYRA_COMMIT" LYRA
-        hd_run "$(t "compilation de LYRA" "building LYRA")" \
-            cargo build --release --locked --manifest-path "$LYRA_SRC/Cargo.toml" -p hyprpanel-chat -p hyprpanel-server
-        install -m755 "$LYRA_SRC/target/release/hyprpanel-chat" "$LYRA_SRC/target/release/hyprpanel" "$BIN_DIR/"
-        hd_ok "$(t "installée :" "installed:") $BIN_DIR/hyprpanel-chat"
+        hd_run "$(t "compilation du serveur d'outils" "building the tool server")" \
+            cargo build --release --locked --manifest-path "$LYRA_SRC/Cargo.toml" -p hyprpanel-server
+        install -Dm755 "$LYRA_SRC/target/release/hyprpanel" "$BIN_DIR/hyprpanel"
+        hd_ok "$(t "serveur d'outils installé :" "tool server installed:") $BIN_DIR/hyprpanel"
     fi
     # Configuration (jamais écrasée) et service d'intégration (hyprpanel).
     HP="$(lyra_serveur)"

@@ -3201,7 +3201,7 @@ impl App {
         }
     }
 
-    /// Ouvre HyprPerf (`crates/hyprdesk-perfmon`) par Hyprland ; `None` s'il
+    /// Ouvre HyprPerf (`kapps/kperf`) par Hyprland ; `None` s'il
     /// n'est pas installé (l'appelant garde son repli).
     pub(super) fn open_perfmon(&self, args: &[&str]) -> Option<Task<Msg>> {
         let cmd = crate::companion::perfmon_command(args)?;

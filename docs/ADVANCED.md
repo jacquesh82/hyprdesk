@@ -93,7 +93,7 @@ depends on iced or Lua.
 - **KPerf's groups have two engines.** The kernel wants a single writer per
   cgroup, so where systemd runs, limits go through its user manager. Elsewhere
   KPerf writes to `/sys/fs/cgroup` itself
-  (`crates/hyprdesk-perfmon/src/natif.rs`). elogind keeps a whole session in
+  (`kapps/kperf/src/natif.rs`). elogind keeps a whole session in
   one cgroup owned by root: `hyprdesk-helper cgroup delegate` gives it to its
   user (the directory, `cgroup.procs`, `cgroup.threads` and
   `cgroup.subtree_control`; the limits of the session itself stay with root).
@@ -698,8 +698,8 @@ internal design of packages, widgets and the launcher is in
 
 ## AI assistant
 
-The assistant drawer is a front end for **LYRA** (`hyprpanel-chat`, from
-[mindlog.hyprland_tools](https://github.com/jacquesh82/mindlog.hyprland_tools)).
+The assistant drawer is a front end for **LYRA**, in **KChat** (the `hyprpanel-chat`
+command, source in [`kapps/kchat`](../kapps/kchat)).
 LYRA keeps the whole engine: providers (Claude Code, Codex, Zcode), tools,
 confirmations and memory.
 

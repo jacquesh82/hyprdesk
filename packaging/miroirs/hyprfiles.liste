@@ -3,7 +3,7 @@
 # hyprterm.liste.
 depot   jacquesh82/kfiles
 paquet  hyprdesk-scout
-membre  crates/hyprdesk-scout
+membre  kapps/kfiles
 membre  crates/hyprdesk-compositeur
 membre  crates/hyprdesk-theme-client
 # Disques et partitions, communs à HyprFiles et HyprDisk (MLG-787).

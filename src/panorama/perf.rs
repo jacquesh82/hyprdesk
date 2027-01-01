@@ -3,7 +3,7 @@
 //! répartition des blocs dans l'écran. Le dessin est dans
 //! `ui/plugins/panorama/surface/perf.rs`.
 //!
-//! Les relevés sont ceux de KPerf (`crates/hyprdesk-perfmon`). Un capteur
+//! Les relevés sont ceux de KPerf (`kapps/kperf`). Un capteur
 //! absent n'est jamais remplacé par un chiffre inventé.
 
 use std::collections::{HashMap, VecDeque};
