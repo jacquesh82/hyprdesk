@@ -450,7 +450,7 @@ cargo run --locked -- preview
 
 The repository is a Cargo workspace. The `hyprdesk` package holds the
 daemon, its command line, and the dedicated binaries in `src/bin/`
-(`hyprdesk-lock`, `hyprdesk-greeter`, `hyprdesk-polkit`,
+(`hyprdesk-lock`, `kgreeter`, `hyprdesk-polkit`,
 `hyprdesk-theme-engine`). Under [`kapps/`](kapps/README.md) live
 the stand-alone applications: KFiles, KTerm, KPerf, KStore, KNotes, KCalc,
 KDisk, and KChat, LYRA's window (a workspace of its own). Under `crates/` live

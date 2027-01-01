@@ -7,7 +7,7 @@ license = "GPL-3.0-or-later"
 description = "Bureau à la demande pour Hyprland : fond d'écran, icônes et widgets par workspace, configuré en Lua"
 repository = "https://github.com/jacquesh82/hyprdesk"
 publish = false
-default-run = "hyprdesk"
+default-run = "kinesis_desktop"
 
 # Une bibliothèque, plusieurs binaires : chacun ne lie que ce qu'il atteint.
 # L'écran de verrouillage, l'écran de connexion et l'agent polkit (code
@@ -19,17 +19,14 @@ default-run = "hyprdesk"
 path = "src/lib.rs"
 doctest = false
 
+# Le bureau. Le paquet hyprdesk (Hyprland) le pose sous le nom hyprdesk.
 [[bin]]
-name = "hyprdesk"
+name = "kinesis_desktop"
 path = "src/main.rs"
 
 [[bin]]
 name = "hyprdesk-lock"
 path = "src/bin/hyprdesk-lock.rs"
-
-[[bin]]
-name = "hyprdesk-greeter"
-path = "src/bin/hyprdesk-greeter.rs"
 
 [[bin]]
 name = "hyprdesk-polkit"
@@ -55,6 +52,7 @@ members = [
     "kapps/kcalc",
     "kapps/kdisk",
     "kapps/knotes",
+    "kapps/kgreeter",
     "crates/hyprdesk-compositeur",
     "crates/hyprdesk-i18n",
     "crates/hyprdesk-auth",
@@ -88,6 +86,7 @@ default-members = [
     "crates/hyprdesk-helper",
     "kapps/kperf",
     "kapps/kstore",
+    "kapps/kgreeter",
 ]
 # KChat (kapps/kchat) a son propre espace de travail et son Cargo.lock : Slint
 # et le client des modèles ajouteraient plus de 300 paquets à celui-ci.

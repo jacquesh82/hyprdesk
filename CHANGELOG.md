@@ -19,6 +19,12 @@ and this project adheres to
 
 ### Changed
 
+- **The desktop's program is called `kinesis_desktop`, and the login screen
+  KGreeter** — `hyprdesk` and `hyprdesk-greeter` become `kinesis_desktop` and
+  `kgreeter`, which joins the applications in `kapps/`. The earlier names still
+  work: shortcuts, scripts and a login screen already set up need no change. On
+  Hyprland the desktop's command stays `hyprdesk`. Settings folders do not move
+  (MLG-871).
 - **The infinite plane is now a single plane** — on Kinesis, this universe used
   to be a grid of workspaces that could grow. Each screen now has one plane
   without edges: every window floats, the view moves over it like a camera and

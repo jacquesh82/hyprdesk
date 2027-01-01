@@ -70,7 +70,7 @@ done
 for b in $attendus; do
     case "$b" in
         # Les compagnons du bureau n'ont pas tous --version.
-        hyprdesk-lock|hyprdesk-greeter|hyprdesk-polkit|hyprdesk-portal|hyprdesk-theme-engine|hyprdesk-index|hyprdesk-screensaver) continue ;;
+        hyprdesk-lock|kgreeter|hyprdesk-polkit|hyprdesk-portal|hyprdesk-theme-engine|hyprdesk-index|hyprdesk-screensaver) continue ;;
     esac
     v="$("$b" --version 2>&1 </dev/null | head -1)"
     case "$v" in *[0-9].[0-9]*) ;; *) ko "$b --version : $v" ;; esac
@@ -84,6 +84,9 @@ if [ -d "$k" ]; then
     done
     v="$(kinesis_desktop --version 2>&1 </dev/null | head -1)"
     case "$v" in "kinesis_desktop "[0-9]*) ;; *) ko "kinesis_desktop --version : $v" ;; esac
+    for l in hyprdesk:kinesis_desktop hyprdesk-greeter:kgreeter; do
+        [ "$(readlink "$k/${l%:*}")" = "${l#*:}" ] || ko "$k/${l%:*} : lien vers ${l#*:} attendu"
+    done
     # Kinesis lit une configuration.
     echo 'hl.config({ general = { gaps_in = 4 } })' > /tmp/essai.lua
     "$k/kinesis" check /tmp/essai.lua >/tmp/journal 2>&1 || { tail -5 /tmp/journal; ko "kinesis check"; }
@@ -93,7 +96,7 @@ if [ -d "$k" ]; then
     done
     [ "$(readlink -f /usr/bin/kinesis)" = "$k/kinesis" ] || ko "commande kinesis absente"
     # Les Réglages, sous leur nom et au menu.
-    [ "$(readlink -f /usr/bin/kinesis-settings)" = "$k/hyprdesk" ] || ko "commande kinesis-settings absente"
+    [ "$(readlink -f /usr/bin/kinesis-settings)" = "$k/kinesis_desktop" ] || ko "commande kinesis-settings absente"
     v="$(kinesis-settings --version 2>&1 </dev/null | head -1)"
     case "$v" in "kinesis-settings "[0-9]*) ;; *) ko "kinesis-settings --version : $v" ;; esac
     for f in applications/kinesis-settings.desktop icons/hicolor/scalable/apps/kinesis-settings.svg; do

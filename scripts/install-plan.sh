@@ -106,7 +106,7 @@ plan_hyprland_detail() {
 # Binaire hyprdesk déjà là (sondes : mode retenu, écran de connexion).
 plan_bin() {
     if [[ "$(hyprdesk_compositeur)" == kinesis ]]; then
-        [[ ! -x "${HYPRDESK_RACINE:-}$KINESIS_DOSSIER/hyprdesk" ]] || echo "${HYPRDESK_RACINE:-}$KINESIS_DOSSIER/hyprdesk"
+        [[ ! -x "${HYPRDESK_RACINE:-}$KINESIS_DOSSIER/kinesis_desktop" ]] || echo "${HYPRDESK_RACINE:-}$KINESIS_DOSSIER/kinesis_desktop"
         return 0
     fi
     command -v hyprdesk 2>/dev/null || { [[ -x "$HOME/.local/bin/hyprdesk" ]] && echo "$HOME/.local/bin/hyprdesk"; } || true

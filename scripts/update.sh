@@ -343,8 +343,8 @@ greeter_stale() {
         && status="$("$BIN_DIR/hyprdesk" greeter setup status 2>/dev/null)" \
         && grep -q hyprdesk <<<"$status" \
         && { ! cmp -s /usr/local/bin/hyprdesk "$BIN_DIR/hyprdesk" \
-            || { [[ -x "$BIN_DIR/hyprdesk-greeter" ]] \
-                && ! cmp -s /usr/local/bin/hyprdesk-greeter "$BIN_DIR/hyprdesk-greeter"; }; }
+            || { [[ -x "$BIN_DIR/kgreeter" ]] \
+                && ! cmp -s /usr/local/bin/kgreeter "$BIN_DIR/kgreeter"; }; }
 }
 if greeter_stale; then
     hd_info "$(t "écran de connexion : sa copie de Kinesis est en retard" "login screen: its copy of Kinesis is behind")"

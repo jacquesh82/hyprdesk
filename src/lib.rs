@@ -1,5 +1,5 @@
 //! hyprdesk — bibliothèque commune aux binaires : `hyprdesk` (démon et
-//! client), `hyprdesk-lock` (écran de verrouillage), `hyprdesk-greeter`
+//! client), `hyprdesk-lock` (écran de verrouillage), `kgreeter`
 //! (écran de connexion) et `hyprdesk-polkit` (agent d'authentification).
 //!
 //! Chaque binaire ne lie que le code qu'il atteint : l'écran de verrouillage

@@ -241,7 +241,7 @@ if { [[ "$ARGC" == 0 ]] || [[ "$ARGC" == 1 && "$NO_GUI" == 1 ]]; } \
     else
         gui_probe() { [[ "$(timeout 10 "$1" install-wizard --probe 2>/dev/null)" == "install-wizard 1" ]]; }
         # Un binaire en place, ou celui que la compilation du dépôt a laissé.
-        for GUI_CAND in "$(command -v hyprdesk 2>/dev/null || true)" "$HOME/.local/bin/hyprdesk" /usr/bin/hyprdesk /usr/lib/kinesis_desktop/hyprdesk target/release/hyprdesk; do
+        for GUI_CAND in "$(command -v hyprdesk 2>/dev/null || true)" "$HOME/.local/bin/hyprdesk" /usr/bin/hyprdesk /usr/lib/kinesis_desktop/kinesis_desktop target/release/kinesis_desktop; do
             [[ -n "$GUI_CAND" && -x "$GUI_CAND" ]] || continue
             if gui_probe "$GUI_CAND"; then
                 GUI_BIN="$GUI_CAND"
@@ -521,7 +521,7 @@ if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
     # Symboles à part, binaires allégés comme avant : la pile d'un gel reste
     # lisible (MLG-739). Jamais bloquant.
     SYMBOLS="${XDG_STATE_HOME:-$HOME/.local/state}/hyprdesk/symboles"
-    SYMBOLS_OF=("${HYPRDESK_BINARIES[@]}")
+    SYMBOLS_OF=("${HYPRDESK_COMPANIONS[@]}" kinesis_desktop)
     for a in "${APPS[@]}"; do SYMBOLS_OF+=("$(hyprdesk_app "$a" 2)"); done
     hyprdesk_symbols_split "${CARGO_TARGET_DIR:-target}/release" "$SYMBOLS" "${SYMBOLS_OF[@]}" \
         || hd_warn "$(t "symboles de débogage non gardés (binutils absent ?)" "debug symbols not kept (binutils missing?)")"
@@ -1656,7 +1656,7 @@ if [[ "$GREETER" == yes ]]; then
     if [[ "${FROM_SOURCE:-0}" == 1 ]] && ((!KINESIS)); then
         hd_sudo_ready "$(t "installer l'écran de connexion" "install the login screen")" \
             && hd_run "$(t "binaire root de l'écran de connexion" "login screen root binary") (/usr/local/bin/hyprdesk)" \
-                hyprdesk_root_install_build target/release/hyprdesk \
+                hyprdesk_root_install_build "${CARGO_TARGET_DIR:-target}/release/kinesis_desktop" \
             && ROOT_BIN=/usr/local/bin/hyprdesk
     else
         ROOT_BIN="$(hyprdesk_root_bin || true)"

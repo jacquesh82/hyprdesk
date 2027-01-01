@@ -575,7 +575,8 @@ pub fn dossier_fonds() -> std::path::PathBuf {
 /// Le binaire hyprdesk de la pose : à côté du socle (compagnons installés
 /// ensemble), sinon le PATH.
 pub(crate) fn binaire_hyprdesk() -> std::path::PathBuf {
-    crate::companion::path("hyprdesk").unwrap_or_else(|| std::path::PathBuf::from("hyprdesk"))
+    crate::companion::programme_du_bureau()
+        .unwrap_or_else(|| hyprdesk_compositeur::bureau::bureau().nom().into())
 }
 
 /// Là où la demande pose le fond (`set-on` de la spec) ; défaut : le bureau.

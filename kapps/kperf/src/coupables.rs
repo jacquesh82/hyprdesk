@@ -31,7 +31,8 @@ pub fn poids(p: &Proc, r: Ressource) -> f64 {
 pub fn protege(p: &Proc) -> bool {
     p.pid <= 1
         || p.pid as u32 == std::process::id()
-        || matches!(p.name.as_str(), "Hyprland" | "systemd" | "hyprdesk")
+        || matches!(p.name.as_str(), "Hyprland" | "systemd")
+        || hyprdesk_compositeur::bureau::est_le_bureau(&p.name)
         || p.cgroup.ends_with("/init.scope")
 }
 

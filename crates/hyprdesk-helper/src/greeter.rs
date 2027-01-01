@@ -53,7 +53,7 @@ pub const SYSTEM_BIN: &str = "/usr/local/bin/hyprdesk";
 /// Binaire installé par le paquet (nfpm), lisible par tous.
 pub const PACKAGED_BIN: &str = "/usr/bin/hyprdesk";
 /// Celui du paquet kinesis_desktop.
-pub const KINESIS_BIN: &str = "/usr/lib/kinesis_desktop/hyprdesk";
+pub const KINESIS_BIN: &str = "/usr/lib/kinesis_desktop/kinesis_desktop";
 /// Gestionnaire de connexion d'avant la bascule (`restore` y revient).
 pub const PREVIOUS: &str = "/etc/greetd/hyprdesk-precedent";
 /// Ce que [`PREVIOUS`] garde quand il n'y en avait pas : connexion en console.
@@ -73,8 +73,8 @@ pub const MYMFA_PAM: [&str; 7] = [
     "/usr/lib/aarch64-linux-gnu/security/pam_mymfa.so",
     "/lib/aarch64-linux-gnu/security/pam_mymfa.so",
 ];
-/// Binaire dédié de l'écran de connexion, posé à côté de hyprdesk.
-pub const GREETER_BIN: &str = "hyprdesk-greeter";
+/// KGreeter, l'écran de connexion, posé à côté du bureau.
+pub const GREETER_BIN: &str = bureau::KGREETER;
 /// Extensions de vidéo acceptées comme fond (celles des fonds de hyprdesk).
 pub const VIDEO_EXTENSIONS: [&str; 6] = ["mp4", "m4v", "mkv", "webm", "mov", "avi"];
 /// Tailles lues au plus chez l'utilisateur.
@@ -255,12 +255,14 @@ pub fn parse_config(src: &str) -> (Option<String>, Option<i64>) {
 /// La commande lance l'écran de hyprdesk.
 pub fn is_ours(command: &str) -> bool {
     command.contains("hyprdesk greeter")
+        || command.contains("kinesis_desktop greeter")
         || command.contains(GREETER_BIN)
+        || command.contains(bureau::KGREETER_AVANT)
         || command.contains(HYPRLAND_CONFIG)
 }
 
 /// Commande de l'écran de connexion pour le binaire root `bin` : le binaire
-/// dédié posé à côté (`hyprdesk-greeter`), sinon `hyprdesk greeter`. Le
+/// dédié posé à côté (`kgreeter`), sinon `hyprdesk greeter`. Le
 /// binaire dédié passe le même contrôle que `bin` (à root, ni lui ni son
 /// dossier modifiables par d'autres) : greetd le lance avant toute connexion.
 pub fn greeter_run(bin: &str) -> String {

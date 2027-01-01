@@ -1,0 +1,18 @@
+[package]
+name = "kgreeter"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "GPL-3.0-or-later"
+description = "KGreeter, the login screen of kinesis_desktop, for greetd"
+publish = false
+
+# Le programme seul. L'écran est dans la bibliothèque du bureau
+# (src/greeter_ui.rs) : il partage ses thèmes, ses polices et PAM avec le
+# verrouillage, et l'aperçu du bureau le dessine.
+[[bin]]
+name = "kgreeter"
+path = "src/main.rs"
+
+[dependencies]
+hyprdesk = { path = "../.." }

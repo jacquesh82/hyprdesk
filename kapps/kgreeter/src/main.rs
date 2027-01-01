@@ -1,11 +1,11 @@
-//! `hyprdesk-greeter` : écran de connexion pour greetd. Binaire dédié, lancé
+//! KGreeter : écran de connexion pour greetd. Binaire dédié, lancé
 //! avant toute connexion sous le compte `greeter` : il ne lie que l'écran de
 //! connexion. La mise en place reste `hyprdesk greeter setup` (en root).
 //!
-//!   hyprdesk-greeter                 écran de connexion (Hyprland, layer-shell)
-//!   hyprdesk-greeter --window        en fenêtre ordinaire (sous cage)
-//!   hyprdesk-greeter --demo [--window]  essai, sans greetd
-//!   hyprdesk-greeter --tty           au terminal (secours)
+//!   kgreeter                 écran de connexion (Kinesis ou Hyprland, layer-shell)
+//!   kgreeter --window        en fenêtre ordinaire (sous cage)
+//!   kgreeter --demo [--window]  essai, sans greetd
+//!   kgreeter --tty           au terminal (secours)
 
 use std::process::ExitCode;
 
@@ -30,7 +30,7 @@ fn main() -> ExitCode {
         _ => {
             eprintln!(
                 "{}",
-                hyprdesk::tr!("usage : hyprdesk-greeter [--window | --demo [--window] | --tty]")
+                hyprdesk::tr!("usage : kgreeter [--window | --demo [--window] | --tty]")
             );
             ExitCode::from(2)
         }

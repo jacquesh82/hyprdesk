@@ -618,7 +618,7 @@ Variable d'environnement `HYPRDESK_THEME=<id>[:<variante>]` : surcharge globale 
 - **doctor** (`src/doctor.rs`) : `theme-engine doctor` alimente `DEPS` (gsettings, kitty, hyprctl, thunar…).
 - **Aperçu** : scène de preview `theme-palette` (mire des slots en clair et sombre) ; `HYPRDESK_PREVIEW_THEME=light` lit la variante du moteur.
 - **LYRA** : au pupitre du moteur, par la surface d'outils et les workflows du §17.
-- **verrouillage/connexion** : `hyprdesk-lock` et `hyprdesk-greeter` lisent la palette résolue via la bibliothèque (aucun lien vers le démon, conforme à leur règle de liaison).
+- **verrouillage/connexion** : `hyprdesk-lock` et `kgreeter` lisent la palette résolue via la bibliothèque (aucun lien vers le démon, conforme à leur règle de liaison).
 
 ---
 

@@ -1,7 +1,7 @@
 # KApps
 
-The stand-alone applications of hyprdesk and `kinesis_desktop`. Each one runs
-without the desktop; crates they share with it live in [`crates/`](../crates).
+The applications of hyprdesk and `kinesis_desktop` that are programs of their
+own. All but KGreeter run without the desktop; crates they share with it live in [`crates/`](../crates).
 
 | Folder | Application | Command | Crate |
 | --- | --- | --- | --- |
@@ -13,6 +13,11 @@ without the desktop; crates they share with it live in [`crates/`](../crates).
 | [`kcalc`](kcalc) | **KCalc**, the calculator | `hyprcalc` | `hyprdesk-calc` |
 | [`kdisk`](kdisk) | **KDisk**, the disk usage analyzer | `hyprdisk` | `hyprdesk-disk` |
 | [`kchat`](kchat) | **KChat**, the window of LYRA, the AI assistant | `hyprpanel-chat` | `hyprpanel-chat` |
+| [`kgreeter`](kgreeter) | **KGreeter**, the login screen (greetd) | `kgreeter` | `kgreeter` |
+
+KGreeter comes with the desktop, not in a package of its own: the desktop sets
+it up (Settings → Login screen), and the screen itself is in the desktop's
+library (`src/greeter_ui.rs`), which it shares themes, fonts and PAM with.
 
 The names people see start with K; commands, packages, settings folders, and
 crates keep their earlier names.

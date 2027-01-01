@@ -71,7 +71,7 @@ and Settings.
 The package installs its binaries in `/usr/bin`; `--from-source` builds them
 into `~/.local/bin`. Besides `hyprdesk` (the daemon and its commands), three
 dedicated binaries handle authentication: `hyprdesk-lock` (lock screen),
-`hyprdesk-greeter` (login screen) and `hyprdesk-polkit` (polkit agent). Each
+`kgreeter` (login screen) and `hyprdesk-polkit` (polkit agent). Each
 one only contains its own code (no daemon, no Lua, no file index), and
 `hyprdesk lock`, `hyprdesk greeter` and `hyprdesk polkit-ui` hand over to
 them. A fourth one, `hyprdesk-theme-engine`, owns the theme: Settings → Theme

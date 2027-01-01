@@ -74,7 +74,7 @@ hyprland|full` retient le mode pour doctor et Réglages.
 Le paquet installe ses binaires dans `/usr/bin` ; `--from-source` les
 compile dans `~/.local/bin`. À côté de `hyprdesk` (le démon et ses
 commandes), trois binaires dédiés s'occupent de l'authentification :
-`hyprdesk-lock` (verrouillage), `hyprdesk-greeter` (écran de connexion) et
+`hyprdesk-lock` (verrouillage), `kgreeter` (écran de connexion) et
 `hyprdesk-polkit` (agent polkit). Chacun ne contient que son propre code (ni
 démon, ni Lua, ni index de fichiers), et `hyprdesk lock`, `hyprdesk greeter`
 et `hyprdesk polkit-ui` leur passent la main. Un quatrième,

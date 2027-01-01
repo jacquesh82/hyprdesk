@@ -27,13 +27,16 @@ hyprdesk is **one main Rust binary**, `hyprdesk`, plus **four dedicated
 binaries** installed next to it. The dedicated ones only link the code they
 reach: no daemon, no Lua, no SQLite, no file index.
 
+On Kinesis, the `hyprdesk` program below is called `kinesis_desktop`, in
+`/usr/lib/kinesis_desktop`; it is the same one, and `hyprdesk` stays as a link.
+
 | Process | Binary | Started by | Role |
 |---|---|---|---|
 | `hyprdesk start` | `hyprdesk` | one line of `hyprland.lua` | supervisor: restarts the daemon after a crash, runs wayvnc, writes the log |
 | `hyprdesk daemon` | `hyprdesk` | `hyprdesk start` | draws every surface, runs the Lua config, supervises the session |
 | `hyprdesk <command>` | `hyprdesk` | a key binding, a script, you | short-lived client: sends one line to the daemon and exits |
 | lock screen | `hyprdesk-lock` | the daemon, logind, hypridle, the laptop lid | a **separate** process that runs no Lua |
-| login screen | `hyprdesk-greeter` | greetd | before any user session exists |
+| login screen | `kgreeter` | greetd | before any user session exists |
 | polkit agent | `hyprdesk-polkit` | the daemon (supervised component) | authentication dialogs, no Lua |
 | root helper | `hyprdesk-helper` | `pkexec`, when you confirm an administrator action | the only hyprdesk binary run as root: one checked verb per action (printers, groups, cleanup, languages, updates password rule, GPU driver, system updates, login screen setup; the `hyprdesk-gpu` service at boot), its own polkit actions; no iced, no Lua. `hyprdesk doctor` shows which one is used |
 | theme engine | `hyprdesk-theme-engine` | you, a script, LYRA; `watch` stays resident | resolves packs, writes each app's files, publishes `palette.json`; no iced, no Lua. The daemon calls the same library in process |
@@ -447,7 +450,7 @@ each system step through `pkexec hyprdesk greeter setup <action>`:
   `/usr/bin/hyprdesk` from the package, else `/usr/local/bin/hyprdesk` put
   there by `scripts/install.sh --from-source`, never the binary in
   `~/.local/bin`, which the `greeter` user cannot read and you could
-  replace. greetd runs the `hyprdesk-greeter` next to it when it passes the
+  replace. greetd runs the `kgreeter` next to it when it passes the
   same check (owned by root, neither it nor its folder writable by others),
   else `hyprdesk greeter`. `pkexec` also only runs that root-owned binary,
   so a system action new in a local build stays inactive until it is

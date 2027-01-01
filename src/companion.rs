@@ -8,10 +8,13 @@
 
 use std::path::{Path, PathBuf};
 
+use hyprdesk_compositeur::bureau;
+
 /// Écran de verrouillage (`hyprdesk lock`).
 pub const LOCK: &str = "hyprdesk-lock";
-/// Écran de connexion pour greetd (`hyprdesk greeter`).
-pub const GREETER: &str = "hyprdesk-greeter";
+/// KGreeter, l'écran de connexion pour greetd (`kapps/kgreeter`, `hyprdesk
+/// greeter`).
+pub const GREETER: &str = bureau::KGREETER;
 /// Agent polkit de la session (`hyprdesk polkit-ui`, `polkit-agent`).
 pub const POLKIT: &str = "hyprdesk-polkit";
 /// Backend de portail de la session (`hyprdesk-portal`, MLG-384) : activé
@@ -41,9 +44,12 @@ pub const STORE: &str = "kinesis-store";
 pub const TERM: &str = "kinesis-term";
 
 /// Le nom d'une application autonome jusqu'à la 0.5.2 (`hyprdesk-term` pour
-/// `kinesis-term`, MLG-822). Chacune a son paquet : la sienne peut être plus
-/// ancienne que hyprdesk.
+/// `kinesis-term`, MLG-822 ; `hyprdesk-greeter` pour `kgreeter`, MLG-871).
+/// Chacune a son paquet : la sienne peut être plus ancienne que hyprdesk.
 fn ancien(name: &str) -> Option<String> {
+    if name == GREETER {
+        return Some(bureau::KGREETER_AVANT.into());
+    }
     name.strip_prefix("kinesis-")
         .map(|n| format!("hyprdesk-{n}"))
 }
@@ -107,6 +113,25 @@ pub fn beside(exe: &Path, name: &str) -> Option<PathBuf> {
 pub fn path(name: &str) -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     beside(&exe, name).or_else(|| beside(&exe, &ancien(name)?))
+}
+
+/// Le programme du bureau : celui qui tourne si c'est lui, sinon celui posé à
+/// côté. Dans /usr/bin, `kinesis_desktop` est l'autre paquet.
+pub fn programme_du_bureau() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    if exe
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(bureau::est_le_bureau)
+    {
+        return Some(exe);
+    }
+    let (un, deux) = if bureau::paquet_kinesis() {
+        (bureau::PROGRAMME, bureau::PROGRAMME_HYPRLAND)
+    } else {
+        (bureau::PROGRAMME_HYPRLAND, bureau::PROGRAMME)
+    };
+    beside(&exe, un).or_else(|| beside(&exe, deux))
 }
 
 /// Commande shell lançant `name` (binaire dédié), sinon `hyprdesk <fallback>`
@@ -275,6 +300,10 @@ mod tests {
         let compagnons = tableau_bash(deps, "HYPRDESK_COMPANIONS");
         let root = tableau_bash(deps, "HYPRDESK_ROOT_BINARIES");
         let mut workspace = binaires_du_workspace();
+        // Construit sous son nom de Kinesis, posé sous celui de Hyprland.
+        assert!(deps.contains("echo \"$1/kinesis_desktop\""));
+        assert!(workspace.remove(bureau::PROGRAMME));
+        workspace.insert(bureau::PROGRAMME_HYPRLAND.into());
         // Binaires root seulement (MLG-507) : jamais posés pour
         // l'utilisateur, mais dans chaque paquet et posés en root par
         // install.sh, avec leur politique polkit.
@@ -311,7 +340,7 @@ mod tests {
         // son paquet, jamais dans celui de hyprdesk.
         let nfpm = include_str!("../packaging/nfpm.yaml.in");
         let pkgbuild = include_str!("../packaging/arch/PKGBUILD");
-        let (bureau, reste) = pkgbuild
+        let (pkg_bureau, reste) = pkgbuild
             .split_once("\npackage_hyprfiles() {")
             .expect("PKGBUILD : applications après le bureau");
         let reste = format!("\npackage_hyprfiles() {{{reste}");
@@ -361,7 +390,7 @@ mod tests {
                 );
             }
             assert!(
-                !bureau.contains(&format!("packaging/{nom}/install.sh")),
+                !pkg_bureau.contains(&format!("packaging/{nom}/install.sh")),
                 "PKGBUILD : {nom} dans le paquet hyprdesk"
             );
             let corps = reste
@@ -446,7 +475,7 @@ mod tests {
         // leur boucle des dédiés, nfpm par ses entrées dans /usr/bin.
         let boucle = format!("for b in {}; do", compagnons.join(" "));
         for (quoi, texte) in [
-            ("PKGBUILD", bureau),
+            ("PKGBUILD", pkg_bureau),
             ("scripts/package.sh", include_str!("../scripts/package.sh")),
         ] {
             assert!(texte.contains(&boucle), "{quoi} : « {boucle} » attendu");
@@ -454,13 +483,19 @@ mod tests {
         // kinesis_desktop pose les mêmes, dans son dossier.
         let kinesis = include_str!("../packaging/kinesis_desktop/install.sh")
             .replace("\\\n", " ")
-            .split_once("for b in hyprdesk ")
+            .split_once("for b in kinesis_desktop ")
             .and_then(|(_, r)| r.split_once("; do"))
             .map(|(l, _)| l.split_whitespace().map(String::from).collect::<Vec<_>>())
             .expect("packaging/kinesis_desktop/install.sh : liste des programmes");
         for c in compagnons.iter().chain([&"hyprdesk-helper".to_string()]) {
             assert!(kinesis.contains(c), "kinesis_desktop : {c} absent");
         }
+        // Les noms jusqu'à la 0.5.2 restent des liens.
+        let pose = include_str!("../packaging/kinesis_desktop/install.sh");
+        assert!(pose.contains("ln -s \"$nom\" \"$lib/hyprdesk\"\n"));
+        assert!(pose.contains("ln -s kgreeter \"$lib/hyprdesk-greeter\"\n"));
+        assert!(nfpm.contains("  - src: kgreeter\n    dst: /usr/bin/hyprdesk-greeter\n"));
+        assert!(pkg_bureau.contains("ln -s kgreeter \"$pkgdir/usr/bin/hyprdesk-greeter\""));
         for b in &binaires {
             assert!(
                 nfpm.contains(&format!("    dst: /usr/bin/{b}\n")),
