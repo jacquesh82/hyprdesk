@@ -458,6 +458,11 @@ and this project adheres to
 
 ### Security
 
+- **A call arriving at the wrong moment can no longer block the desktop's
+  portals** — while a service added or removed an object, reading its properties
+  could leave both waiting forever: screen captures, shortcuts or file choosers
+  asked by applications then got no answer until a restart. zbus 5.19.3 fixes it
+  (RUSTSEC-2026-0752, MLG-854).
 - **A program can no longer cut the desktop off from D-Bus with one message** —
   any local program allowed to write to a desktop service could end its
   connection, or make it use up to 3 GiB of memory. zbus 5.19.2 and zvariant

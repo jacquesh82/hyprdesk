@@ -27,11 +27,6 @@ ignore = [
     # localisées (unstable-locales) dans une dizaine de modules ; passage à
     # jiff suivi dans Plane (MLG-208). À retirer après la migration. (2026-11-21)
     { id = "RUSTSEC-2026-0543", reason = "chrono sans mainteneur, migration vers jiff suivie (MLG-208)" },
-    # zbus 5 : un message D-Bus au champ d'en-tête inconnu coupe le programme du
-    # bus (déni de service par un utilisateur local). Une vraie faille, acceptée
-    # faute de version 5 corrigée : mundy 0.2.3 (thème, via iced_winit et
-    # iced_layershell) exige zbus 5. À retirer avec zbus 6. (2026-12-27)
-    { id = "RUSTSEC-2026-0724", reason = "aucune version 5 corrigée, passage à zbus 6 suivi (MLG-792)" },
 ]
 
 [licenses]
