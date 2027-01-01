@@ -18,6 +18,8 @@ pub struct Args {
     pub profile: Option<String>,
     /// Ouvrir les préférences plutôt qu'un terminal.
     pub preferences: bool,
+    /// Composition à rouvrir (`--layout`).
+    pub layout: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -39,6 +41,7 @@ Usage : hyprterm [options] [-e programme [arguments…]]
   -e, --                       lance ce programme au lieu du shell
   -d, --working-directory DIR  dossier de départ
   -p, --profile NOM            profil à prendre
+  -l, --layout NOM             rouvre une composition enregistrée
       --hold                   garde la fenêtre ouverte à la fin du programme
       --preferences            ouvre les préférences\n";
 
@@ -98,6 +101,13 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
                         .ok_or(hyprdesk_i18n::tr("--profile attend un nom de profil"))?,
                 );
             }
+            Some("-l" | "--layout") => {
+                a.layout = Some(
+                    it.next()
+                        .and_then(|p| p.into_string().ok())
+                        .ok_or(hyprdesk_i18n::tr("--layout attend un nom de composition"))?,
+                );
+            }
             Some("--hold") => a.hold = true,
             Some("--preferences") => a.preferences = true,
             #[cfg(unix)]
@@ -113,6 +123,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
             Some(s) if s.starts_with("--profile=") => {
                 a.profile = Some(s["--profile=".len()..].into());
             }
+            Some(s) if s.starts_with("--layout=") => {
+                a.layout = Some(s["--layout=".len()..].into());
+            }
             Some(s) if s.starts_with("--working-directory=") => {
                 a.working_directory = Some(s["--working-directory=".len()..].into());
             }
@@ -124,6 +137,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
                 ));
             }
         }
+    }
+    // Une composition dit déjà le programme, le dossier et le profil.
+    if a.layout.is_some()
+        && (!a.command.is_empty() || a.working_directory.is_some() || a.profile.is_some())
+    {
+        return Err(hyprdesk_i18n::tr("--layout ne va pas avec -e, -d ni -p").into());
     }
     Ok(Cli::Run(a))
 }
@@ -160,6 +179,11 @@ mod tests {
         );
         assert!(matches!(p(&["config", "list"]), Ok(Cli::Settings(v)) if v == ["config", "list"]));
         assert!(matches!(p(&["@", "ls"]), Ok(Cli::Remote(v)) if v == ["ls"]));
+        for l in [&["--layout=Mon travail"][..], &["-l", "Mon travail"]] {
+            assert!(matches!(p(l), Ok(Cli::Run(a)) if a.layout.as_deref() == Some("Mon travail")));
+        }
+        assert!(p(&["--layout"]).is_err());
+        assert!(p(&["-l", "x", "-e", "htop"]).is_err());
         // Un programme nommé « config » se lance par -e.
         assert!(matches!(p(&["-e", "config"]), Ok(Cli::Run(_))));
         assert!(p(&["-e"]).is_err());

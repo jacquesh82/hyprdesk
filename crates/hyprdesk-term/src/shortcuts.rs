@@ -54,6 +54,9 @@ pub enum Action {
     Palette,
     /// Nouvel onglet avec un profil choisi.
     ChooseProfile,
+    /// Enregistrer la composition de la fenêtre, en rouvrir une.
+    SaveLayout,
+    OpenLayout,
     Preferences,
 }
 
@@ -103,6 +106,12 @@ pub const ACTIONS: &[(Action, &str, &str)] = &[
     (Action::FontReset, "font_reset", "Taille normale"),
     (Action::ContextMenu, "context_menu", "Menu contextuel"),
     (Action::Palette, "palette", "Palette de commandes"),
+    (
+        Action::SaveLayout,
+        "save_layout",
+        "Enregistrer la composition…",
+    ),
+    (Action::OpenLayout, "open_layout", "Ouvrir une composition…"),
     (Action::Preferences, "preferences", "Préférences"),
 ];
 

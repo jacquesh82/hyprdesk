@@ -3,7 +3,9 @@
 //! entrées du trousseau.
 
 use crate::app::{App, Chrome, Message};
+use crate::composition::{self, Composition};
 use crate::config;
+use crate::request::Request;
 use crate::secrets::{self, Secret};
 use crate::shortcuts::{ACTIONS, Action, Bound};
 use crate::term::TermId;
@@ -13,6 +15,7 @@ use hyprterm_plugin::host::Open;
 use iced::widget::text::Wrapping;
 use iced::widget::{Space, button, column, container, opaque, row, text, text_input};
 use iced::{Alignment, Border, Color, Element, Length, Padding, Task, window};
+use std::collections::BTreeMap;
 
 const INPUT: &str = "hyprterm-selecteur";
 const NAME: &str = "hyprterm-secret-nom";
@@ -31,6 +34,17 @@ pub enum Kind {
     Secrets,
     /// Nouvelle entrée du trousseau.
     NewSecret,
+    /// Compositions enregistrées.
+    Layouts,
+    /// Nom sous lequel enregistrer celle de la fenêtre.
+    NewLayout,
+}
+
+impl Kind {
+    /// Un champ à remplir plutôt qu'une liste à filtrer.
+    fn form(&self) -> bool {
+        matches!(self, Kind::NewSecret | Kind::NewLayout)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -41,6 +55,7 @@ pub enum Target {
     Open(Open),
     Secret(String),
     NewSecret,
+    Layout(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -66,6 +81,8 @@ pub struct Picker {
     secret: String,
     /// Nom du plugin dont viennent les entrées.
     title: Option<String>,
+    /// Composition à supprimer, si on le redit.
+    forgetting: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -80,6 +97,9 @@ pub enum Pick {
     Close,
     Entries(Result<Vec<String>, String>),
     Stored(Result<(), String>),
+    /// Supprimer cette composition : une fois pour demander, une fois pour
+    /// le faire.
+    Forget(String),
 }
 
 impl Picker {
@@ -94,6 +114,7 @@ impl Picker {
             error: None,
             secret: String::new(),
             title: None,
+            forgetting: None,
         }
     }
 
@@ -131,6 +152,16 @@ fn offers(app: &App, plugin: &str) -> Vec<Entry> {
             label: o.name.clone(),
             detail: String::new(),
             target: Target::Open(o.open.clone()),
+        })
+        .collect()
+}
+
+fn layouts(all: BTreeMap<String, Composition>) -> Vec<Entry> {
+    all.into_iter()
+        .map(|(name, c)| Entry {
+            detail: c.summary(),
+            target: Target::Layout(name.clone()),
+            label: name,
         })
         .collect()
 }
@@ -181,13 +212,65 @@ fn palette(app: &App) -> Vec<Entry> {
 
 impl App {
     fn show_picker(&mut self, w: window::Id, p: Picker) -> Task<Message> {
-        let form = p.kind == Kind::NewSecret;
+        let form = p.kind.form();
         self.popup = None;
         if let Some(win) = self.windows.get_mut(&w) {
             win.menu = None;
             win.picker = Some(p);
         }
         iced::widget::operation::focus(if form { NAME } else { INPUT })
+    }
+
+    pub fn open_save_layout(&mut self, w: window::Id) -> Task<Message> {
+        let mut p = Picker::new(Kind::NewLayout, None, Vec::new());
+        p.query = self
+            .windows
+            .get(&w)
+            .and_then(|w| w.layout.clone())
+            .unwrap_or_default();
+        // Les noms déjà pris, pour prévenir de ce qui sera remplacé.
+        match composition::load() {
+            Ok(all) => p.entries = layouts(all),
+            Err(e) => p.error = Some(e),
+        }
+        self.show_picker(w, p)
+            .chain(iced::widget::operation::select_all(NAME))
+    }
+
+    pub fn open_layouts(&mut self, w: window::Id) -> Task<Message> {
+        let mut p = Picker::new(Kind::Layouts, None, Vec::new());
+        match composition::load() {
+            Ok(all) => p.entries = layouts(all),
+            Err(e) => p.error = Some(e),
+        }
+        self.show_picker(w, p)
+    }
+
+    /// Enregistre la composition de la fenêtre sous le nom tapé.
+    fn save_layout(&mut self, w: window::Id, name: String) -> Task<Message> {
+        let saved = self
+            .composition(w)
+            .ok_or_else(|| tr("aucun terminal ouvert").to_owned())
+            .and_then(|c| composition::store(&name, c));
+        let Some(win) = self.windows.get_mut(&w) else {
+            return Task::none();
+        };
+        match saved {
+            Ok(()) => {
+                win.picker = None;
+                win.layout = Some(name.clone());
+                self.notice(
+                    w,
+                    hyprdesk_i18n::tr!("Composition « {n} » enregistrée", n = name),
+                )
+            }
+            Err(e) => {
+                if let Some(p) = &mut win.picker {
+                    p.error = Some(e);
+                }
+                Task::none()
+            }
+        }
     }
 
     fn ask_offers(&self, only: Option<&str>) {
@@ -294,9 +377,10 @@ impl App {
             Pick::Query(q) => {
                 p.query = q;
                 p.selected = 0;
+                p.forgetting = None;
             }
             Pick::Secret(s) => p.secret = s,
-            Pick::Up | Pick::Down if p.kind == Kind::NewSecret => {
+            Pick::Up | Pick::Down if p.kind.form() => {
                 return iced::widget::operation::focus_next();
             }
             Pick::Up => {
@@ -339,6 +423,24 @@ impl App {
                 p.loading = false;
                 p.error = Some(e);
             }
+            Pick::Forget(name) if p.forgetting.as_ref() != Some(&name) => {
+                p.forgetting = Some(name);
+            }
+            Pick::Forget(name) => {
+                p.forgetting = None;
+                match composition::forget(&name) {
+                    Ok(()) => p.entries.retain(|e| e.label != name),
+                    Err(e) => p.error = Some(e),
+                }
+                p.selected = p.selected.min(p.shown().len().saturating_sub(1));
+            }
+            Pick::Accept(None, _) if p.kind == Kind::NewLayout => {
+                let name = p.query.trim().to_owned();
+                if name.is_empty() {
+                    return iced::widget::operation::focus(NAME);
+                }
+                return self.save_layout(w, name);
+            }
             Pick::Accept(None, _) if p.kind == Kind::NewSecret => {
                 let name = p.query.trim().to_owned();
                 if name.is_empty() || name == secrets::REMOTE || p.loading {
@@ -377,6 +479,10 @@ impl App {
                         Some(id) => self.fill_secret(id, Some(entry)),
                         None => Task::none(),
                     },
+                    Target::Layout(name) => {
+                        let into = split.then_some(w);
+                        self.open_layout(&name, into, &Request::default())
+                    }
                     Target::NewSecret => {
                         let p = Picker::new(Kind::NewSecret, term, Vec::new());
                         self.show_picker(w, p)
@@ -388,6 +494,31 @@ impl App {
     }
 }
 
+/// Le bouton qui supprime une composition : « × », puis « Supprimer ? ».
+fn forget<'a>(c: Chrome, chosen: bool, asked: bool, m: Message) -> Element<'a, Message> {
+    let label = if asked { tr("Supprimer ?") } else { "×" };
+    button(text(label).size(12))
+        .padding(Padding::from([1, 6]))
+        .on_press(m)
+        .style(move |_, s| {
+            let hover = matches!(s, button::Status::Hovered | button::Status::Pressed);
+            button::Style {
+                background: (asked || hover).then(|| c.danger.into()),
+                text_color: if asked || hover || chosen {
+                    c.accent_fg
+                } else {
+                    c.muted
+                },
+                border: Border {
+                    radius: 4.0.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }
+        })
+        .into()
+}
+
 pub fn view<'a>(c: Chrome, w: window::Id, p: &'a Picker, height: f32) -> Element<'a, Message> {
     let msg = move |m: Pick| Message::Picker(w, m);
     let title = match &p.kind {
@@ -396,8 +527,10 @@ pub fn view<'a>(c: Chrome, w: window::Id, p: &'a Picker, height: f32) -> Element
         Kind::Offers(_) => p.title.as_deref().unwrap_or(tr("Ouvrir")),
         Kind::Secrets => tr("Remplir un mot de passe du trousseau"),
         Kind::NewSecret => tr("Ranger un mot de passe dans le trousseau"),
+        Kind::Layouts => tr("Ouvrir une composition"),
+        Kind::NewLayout => tr("Enregistrer la composition de la fenêtre"),
     };
-    let form = p.kind == Kind::NewSecret;
+    let form = p.kind.form();
     let mut col = column![
         text(title).size(13).color(c.muted),
         text_input(if form { tr("Nom") } else { tr("Filtrer") }, &p.query)
@@ -408,7 +541,7 @@ pub fn view<'a>(c: Chrome, w: window::Id, p: &'a Picker, height: f32) -> Element
             .style(move |_, _| crate::ui::input(c)),
     ]
     .spacing(8);
-    if form {
+    if p.kind == Kind::NewSecret {
         col = col.push(
             text_input(tr("Mot de passe"), &p.secret)
                 .id(SECRET)
@@ -427,7 +560,7 @@ pub fn view<'a>(c: Chrome, w: window::Id, p: &'a Picker, height: f32) -> Element
     let mut list = column![];
     for (i, e) in shown.iter().enumerate().skip(first).take(rows) {
         let chosen = i == p.selected;
-        let line = row![
+        let mut line = row![
             container(text(e.label.clone()).size(13).wrapping(Wrapping::None))
                 .width(Length::Fill)
                 .clip(true),
@@ -437,6 +570,11 @@ pub fn view<'a>(c: Chrome, w: window::Id, p: &'a Picker, height: f32) -> Element
         ]
         .spacing(10)
         .align_y(Alignment::Center);
+        if let Target::Layout(name) = &e.target {
+            line = line.push(forget(c, chosen, p.forgetting.as_ref() == Some(name), {
+                msg(Pick::Forget(name.clone()))
+            }));
+        }
         list = list.push(
             button(container(line).center_y(Length::Fill))
                 .width(Length::Fill)
@@ -468,13 +606,32 @@ pub fn view<'a>(c: Chrome, w: window::Id, p: &'a Picker, height: f32) -> Element
         text(e.clone()).color(c.danger)
     } else if p.loading {
         text(tr("Un instant…")).color(c.muted)
+    } else if p.kind == Kind::NewLayout {
+        if p.entries.iter().any(|e| e.label == p.query.trim()) {
+            text(tr(
+                "Entrée : remplacer celle qui porte ce nom · Échap : annuler",
+            ))
+            .color(c.accent)
+        } else {
+            text(tr("Entrée : enregistrer · Échap : annuler")).color(c.muted)
+        }
     } else if form {
         text(tr(
             "Tab : champ suivant · Entrée : ranger · Échap : annuler",
         ))
         .color(c.muted)
+    } else if p.kind == Kind::Layouts && p.entries.is_empty() {
+        text(tr(
+            "Aucune composition : ≡ › Enregistrer la composition en garde une",
+        ))
+        .color(c.muted)
     } else if shown.is_empty() {
         text(tr("Rien à proposer")).color(c.muted)
+    } else if p.kind == Kind::Layouts {
+        text(tr(
+            "Entrée : dans une fenêtre · Maj+Entrée : en onglets ici",
+        ))
+        .color(c.muted)
     } else if p.splits() {
         text(tr("Entrée : dans un onglet · Maj+Entrée : dans un panneau")).color(c.muted)
     } else {

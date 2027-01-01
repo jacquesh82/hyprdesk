@@ -66,11 +66,13 @@ de sa fenêtre ou d'une autre, en onglet (milieu d'un panneau, barre), ou dans
 une nouvelle fenêtre hors de KTerm ; relâchée sur lui-même, il reste. Un point signale une activité dans un onglet caché ; un point rouge,
 une sonnerie. Le vide de la barre déplace la fenêtre, un double clic l'agrandit.
 
-Clic droit sur un onglet, rangée « Teinte » : une pastille de couleur teinte
-le fond du terminal et marque son onglet, pour reconnaître d'un coup d'œil un
-serveur ou un projet ; « × » la retire. Elle vaut pour tous les panneaux de
-l'onglet, y compris ceux ouverts ensuite, et suit le terminal quand il change
-d'onglet ou de fenêtre. Elle ne survit pas à la fermeture du terminal.
+Clic droit dans un terminal, rangée « Teinte de ce terminal » : une pastille de
+couleur teinte son fond et marque son onglet, pour reconnaître d'un coup d'œil
+un serveur ou un projet ; « × » la retire. Chaque panneau d'un onglet peut avoir
+la sienne : le trait de l'onglet montre alors toutes ses couleurs. Le clic droit
+sur l'onglet teinte d'un coup tous ses terminaux. Un nouveau panneau prend la
+teinte de celui qu'il partage ; elle suit le terminal quand il change d'onglet ou
+de fenêtre, et s'en va avec lui, sauf dans une composition enregistrée.
 
 Un onglet se partage en panneaux (à la kitty) : séparations déplaçables à la
 souris, liseré d'accent sur le panneau qui a le clavier. Un nouveau panneau
@@ -208,6 +210,31 @@ sur le clavier : Alt+1 est la touche « & » d'un clavier AZERTY.
 
 Tous se changent dans **Préférences → Raccourcis** : cliquer sur une ligne,
 taper la combinaison. Une combinaison déjà prise est signalée avant.
+
+## Compositions
+
+Une composition garde l'arrangement d'une fenêtre pour la rouvrir plus tard :
+**≡ → Enregistrer la composition…**, un nom, Entrée. Un nom déjà pris est
+signalé, et Entrée remplace l'ancienne.
+
+- Elle retient les onglets et leur ordre, les panneaux de chacun avec leur
+  place et leurs proportions, le panneau agrandi, celui qui a le clavier et la
+  taille de la fenêtre ; pour chaque terminal, son dossier, son profil, sa
+  teinte et le programme demandé à son ouverture (`-e`, connexion SSH, session
+  GNU Screen…).
+- Elle ne retient pas ce qui était affiché, ni une commande tapée dans un
+  shell : le shell rouvre dans le même dossier, sans la relancer.
+- **≡ → Ouvrir une composition…** : Entrée l'ouvre dans sa fenêtre, Maj+Entrée
+  ajoute ses onglets à la fenêtre courante, « × » la supprime (deux clics).
+- Un dossier ou un profil qui n'existe plus est signalé ; le terminal s'ouvre
+  alors dans votre dossier personnel, ou avec le profil par défaut.
+- `hyprterm --layout NOM` la rouvre d'un script, d'un raccourci du bureau ou au
+  démarrage ; avec `--tab`, dans la dernière fenêtre.
+
+Les deux commandes n'ont pas de raccourci au départ : **Préférences →
+Raccourcis** leur en donne un. Les compositions sont dans
+`~/.config/hyprterm/compositions.json`, lisible par vous seul. La place de la
+fenêtre à l'écran revient au bureau.
 
 ## Préférences et profils
 
