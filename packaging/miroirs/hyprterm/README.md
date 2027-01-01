@@ -16,7 +16,7 @@ hyprdesk is there, KTerm follows its theme live (16 ANSI colors, accent,
 font) and its `SUPER + Return` shortcut opens it.
 
 > **This repository is a mirror.** KTerm is developed in the hyprdesk
-> repository (`crates/hyprdesk-term`, `crates/hyprterm-*`), which is the
+> repository (`kapps/kterm`, `crates/hyprterm-*`), which is the
 > source of truth. Every push to hyprdesk's `main` that touches KTerm is
 > synced here by `scripts/miroir.sh`; the synced commit is in
 > [`HYPRDESK_SYNC`](HYPRDESK_SYNC). Please open issues and pull requests on

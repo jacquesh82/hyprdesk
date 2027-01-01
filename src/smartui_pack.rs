@@ -241,9 +241,7 @@ const SAMPLES: &[(&str, &str)] = &[
 pub fn items() -> Vec<Item> {
     let mut out: Vec<Item> = Vec::new();
     let mut push = |context: Context, name: &str, what: &str| {
-        if hyprdesk_theme_client::desktop::pack_name(name).is_some()
-            && !out.iter().any(|i| i.name == name)
-        {
+        if kthemes::desktop::pack_name(name).is_some() && !out.iter().any(|i| i.name == name) {
             out.push(Item {
                 context,
                 name: name.to_string(),
@@ -276,14 +274,12 @@ pub fn items() -> Vec<Item> {
 /// Thèmes, jamais de SmartUI design (les icônes d'applications).
 pub fn is_pack_icon(name: &str) -> bool {
     default::ICONS.iter().any(|(_, n, _)| *n == name)
-        || hyprdesk_theme_client::desktop::pack_name(name).is_some_and(|n| {
-            hyprdesk_theme_client::desktop::SMARTUI_PACK
-                .iter()
-                .any(|c| {
-                    crate::smartui::pack_dir(c)
-                        .join(format!("{n}.svg"))
-                        .is_file()
-                })
+        || kthemes::desktop::pack_name(name).is_some_and(|n| {
+            kthemes::desktop::SMARTUI_PACK.iter().any(|c| {
+                crate::smartui::pack_dir(c)
+                    .join(format!("{n}.svg"))
+                    .is_file()
+            })
         })
 }
 
@@ -310,7 +306,7 @@ pub fn extras() -> Vec<Item> {
 fn parse_extras(src: &str) -> Vec<Item> {
     src.lines()
         .filter_map(|l| l.split_once('\t'))
-        .filter(|(name, _)| hyprdesk_theme_client::desktop::pack_name(name).is_some())
+        .filter(|(name, _)| kthemes::desktop::pack_name(name).is_some())
         .map(|(name, what)| Item {
             context: Context::MimeTypes,
             name: name.to_string(),
@@ -377,7 +373,7 @@ pub fn item_for(file: &Path) -> Option<Item> {
     let name = hyprdesk_files::icons::names(file, false)
         .into_iter()
         .next()?;
-    hyprdesk_theme_client::desktop::pack_name(&name)?;
+    kthemes::desktop::pack_name(&name)?;
     // Types de passage, pas de contenu : la règle commune suffit.
     if ["application-x-trash", "application-x-partial-download"].contains(&name.as_str()) {
         return None;
@@ -745,13 +741,11 @@ fn separate_app_tiles() -> bool {
         else {
             continue;
         };
-        let in_pack = hyprdesk_theme_client::desktop::SMARTUI_PACK
-            .iter()
-            .any(|c| {
-                crate::smartui::pack_dir(c)
-                    .join(format!("{name}.svg"))
-                    .is_file()
-            });
+        let in_pack = kthemes::desktop::SMARTUI_PACK.iter().any(|c| {
+            crate::smartui::pack_dir(c)
+                .join(format!("{name}.svg"))
+                .is_file()
+        });
         if in_pack
             && std::fs::create_dir_all(&aside).is_ok()
             && std::fs::rename(&path, aside.join(entry.file_name())).is_ok()
@@ -1235,13 +1229,10 @@ mod tests {
         assert!(names.len() > 100, "pack livré complet");
         for (context, name, svg) in default::ICONS {
             assert!(
-                hyprdesk_theme_client::desktop::SMARTUI_PACK.contains(context),
+                kthemes::desktop::SMARTUI_PACK.contains(context),
                 "{context}"
             );
-            assert!(
-                hyprdesk_theme_client::desktop::pack_name(name).is_some(),
-                "{name}"
-            );
+            assert!(kthemes::desktop::pack_name(name).is_some(), "{name}");
             assert!(
                 crate::smartui::extract_svg(svg).is_ok(),
                 "{name} : SVG refusé"
@@ -1345,7 +1336,7 @@ mod tests {
         assert!(
             items
                 .iter()
-                .all(|i| hyprdesk_theme_client::desktop::pack_name(&i.name).is_some())
+                .all(|i| kthemes::desktop::pack_name(&i.name).is_some())
         );
     }
 

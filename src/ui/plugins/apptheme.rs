@@ -284,7 +284,7 @@ impl App {
 
     /// Carte des applications iced : rien à cocher ni à écrire chez elles,
     /// elles lisent la palette que le moteur publie à chaque changement de
-    /// thème (crate `hyprdesk-theme-client`, docs/THEME-CLIENT.md).
+    /// thème (crate `kthemes`, docs/THEME-CLIENT.md).
     fn apptheme_iced_card(&self) -> Element<'_, UiMsg> {
         let fg = color(self.cfg.general.theme.fg, 1.0);
         let dim = self.ink().dim;
@@ -308,7 +308,7 @@ impl App {
                 .align_y(Alignment::Center),
                 text(crate::i18n::tr(
                     "Module toujours actif : hyprdesk et les applications iced liées à \
-                     hyprdesk-theme-client lisent la palette publiée par le moteur et la suivent \
+                     KThemes lisent la palette publiée par le moteur et la suivent \
                      à chaud. Rien à couper, chaque application suit d'elle-même."
                 ))
                 .font(self.font)

@@ -1221,7 +1221,9 @@ pub(crate) fn update_state(o: &Options, f: impl FnOnce(&mut State)) {
 pub fn copy_alive(pid: u32) -> bool {
     std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|c| {
         let args: Vec<&[u8]> = c.split(|b| *b == 0).collect();
-        args.iter().any(|a| a.ends_with(b"hyprdesk")) && args.contains(&b"backup".as_slice())
+        args.iter()
+            .any(|a| a.ends_with(b"hyprdesk") || a.ends_with(b"kinesis_desktop"))
+            && args.contains(&b"backup".as_slice())
     })
 }
 

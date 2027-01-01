@@ -4,9 +4,9 @@
 # après cargo build (README du modèle).
 depot   jacquesh82/kperf
 paquet  hyprdesk-perfmon
-membre  crates/hyprdesk-perfmon
+membre  kapps/kperf
 membre  crates/hyprdesk-compositeur
-membre  crates/hyprdesk-theme-client
+membre  crates/kthemes
 patch   iced_wgpu
 patch   iced_graphics
 patch   iced_tiny_skia

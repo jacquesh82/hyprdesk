@@ -47,7 +47,7 @@ use std::sync::Mutex;
 pub use hyprdesk_helper::gpu::{Gpu, Persist, Target, list};
 use hyprdesk_helper::{Family, Verb, client};
 
-const NO_ROOT_BIN: &str = "aucun hyprdesk root ne sait encore basculer le GPU (/usr/bin/hyprdesk est antérieur) : mettre à jour le paquet, ou poser ce build en root (sudo install -m755 target/release/hyprdesk /usr/local/bin/hyprdesk)";
+const NO_ROOT_BIN: &str = "aucun hyprdesk root ne sait encore basculer le GPU (/usr/bin/hyprdesk est antérieur) : mettre à jour le paquet, ou poser ce build en root (sudo install -m755 target/release/kinesis_desktop /usr/local/bin/hyprdesk)";
 
 /// hyprdesk root qui sait basculer le GPU : le premier des binaires root
 /// (paquet, puis compilation) qui connaît `gpu`. Sondé une fois par binaire

@@ -77,6 +77,12 @@ impl Shape {
             Shape::Globe => "hyprdesk-univers-globe-symbolic",
         }
     }
+
+    /// Les fenêtres y suivent la disposition de l'écran. Sur le plan infini,
+    /// tout flotte : elle n'y change rien, on ne la montre ni ne la propose.
+    pub fn arranged(self) -> bool {
+        self != Shape::Pan
+    }
 }
 
 /// Les workspaces d'un écran. Dans les réglages, ce qui n'est pas choisi
@@ -94,6 +100,18 @@ impl Space {
 
     pub fn count(self) -> u32 {
         self.count.unwrap_or(COUNT).clamp(1, MAX)
+    }
+
+    /// Sur combien de colonnes ils se tiennent : le compte de Kinesis
+    /// (`Univers::columns`), quand aucune règle n'en demande un autre.
+    pub fn columns(self) -> u32 {
+        let n = self.count();
+        match self.shape() {
+            Shape::Row => n,
+            Shape::Globe if n <= 6 => n,
+            Shape::Globe => n.div_ceil(2).max(6),
+            Shape::Grid | Shape::Pan => (1..=n).find(|c| c * c >= n).unwrap_or(1),
+        }
     }
 
     /// Ce qui est choisi ici l'emporte, le reste vient de `base`.
@@ -262,6 +280,20 @@ mod tests {
         let all = resolve(&g, Some("DP-4"));
         assert_eq!(all["DP-5"], space(Shape::Globe, 5));
         assert_eq!(all["DP-4"], space(Shape::Pan, 2));
+    }
+
+    #[test]
+    fn colonnes_comme_kinesis() {
+        for (shape, count, columns) in [
+            (Shape::Row, 5, 5),
+            (Shape::Grid, 4, 2),
+            (Shape::Grid, 5, 3),
+            (Shape::Pan, 10, 4),
+            (Shape::Globe, 6, 6),
+            (Shape::Globe, 10, 6),
+        ] {
+            assert_eq!(space(shape, count).columns(), columns, "{shape:?} {count}");
+        }
     }
 
     #[test]

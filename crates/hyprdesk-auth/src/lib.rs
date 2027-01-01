@@ -9,7 +9,7 @@
 //! - `enroll` : liste, enregistrement et suppression des empreintes.
 //!
 //! Utilisé par l'écran de verrouillage (`hyprdesk-lock`), l'écran de
-//! connexion (`hyprdesk-greeter`), l'agent polkit (`hyprdesk-polkit`) et les
+//! connexion (`kgreeter`), l'agent polkit (`hyprdesk-polkit`) et les
 //! Réglages.
 
 // `crate::tr!` et `crate::i18n` dans les modules, comme dans hyprdesk.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Écran de connexion de hyprdesk seul (hyprdesk-greeter, MLG-461), sans le
+# Écran de connexion de hyprdesk seul (kgreeter, MLG-461), sans le
 # démon : greetd le lance sous le compte « greeter », avant toute session,
 # dans un Hyprland réduit (cage en secours). Il ouvre n'importe quelle
 # session de /usr/share/wayland-sessions, pas seulement hyprdesk.
@@ -13,7 +13,7 @@
 # démon. Les deux binaires sont posés en root dans /usr/local/bin (le compte
 # greeter ne lit pas ~/.local/bin, et rien n'est lancé en root depuis un
 # dossier que l'utilisateur peut modifier, MLG-152) :
-#   - /usr/local/bin/hyprdesk-greeter, que lance greetd ;
+#   - /usr/local/bin/kgreeter, que lance greetd ;
 #   - /usr/local/bin/hyprdesk, l'outil de mise en place (en root) ;
 #   - greetd installé s'il manque, et cage sans Hyprland (greeter setup
 #     packages) ;
@@ -26,7 +26,7 @@
 # Paquet hyprdesk installé (/usr/bin/hyprdesk) : il fait déjà tout cela
 # (Réglages → Écran de connexion), le script s'arrête.
 #
-# Options : --binary <hyprdesk-greeter> (hyprdesk construit à côté),
+# Options : --binary <kgreeter> (kinesis_desktop construit à côté),
 # --dry-run, --no-deps, --optional-deps ask|all|none, --no-enable. Ni
 # --bin-dir ni --prefix : /usr/local/bin est le seul emplacement que greetd
 # et la mise en place acceptent hors paquet.
@@ -49,29 +49,29 @@ if [[ -n "$COMP_PREFIX" || "$COMP_BIN_DIR" != "$HOME/.local/bin" ]]; then
 fi
 ROOT_DIR=/usr/local/bin
 
-comp_banner "hyprdesk-greeter" "Écran de connexion (greetd), sans le démon." "Login screen (greetd), without the daemon."
+comp_banner "KGreeter" "Écran de connexion (greetd), sans le démon." "Login screen (greetd), without the daemon."
 if comp_packaged hyprdesk; then
     hd_hint "$(hyprdesk_t "mise en place : Réglages → Écran de connexion, ou sudo hyprdesk greeter setup install puis enable" "setup: Settings → Login screen, or sudo hyprdesk greeter setup install then enable")"
     exit 0
 fi
-comp_build hyprdesk hyprdesk-greeter
-if [[ -n "$COMP_BINARY" && ! -x "$COMP_BUILT/hyprdesk" ]] && ((COMP_DRY == 0)); then
-    hd_die_line "$(hyprdesk_t "hyprdesk absent à côté de $COMP_BINARY : il fait la mise en place" "hyprdesk missing next to $COMP_BINARY: it does the setup")"
+comp_build kinesis_desktop kgreeter
+if [[ -n "$COMP_BINARY" && ! -x "$COMP_BUILT/kinesis_desktop" ]] && ((COMP_DRY == 0)); then
+    hd_die_line "$(hyprdesk_t "kinesis_desktop absent à côté de $COMP_BINARY : il fait la mise en place" "kinesis_desktop missing next to $COMP_BINARY: it does the setup")"
     exit 1
 fi
 
 hd_step "📥" "Copies root" "Root copies" \
-    "$ROOT_DIR/hyprdesk-greeter (lancé par greetd) et $ROOT_DIR/hyprdesk (mise en place)." \
-    "$ROOT_DIR/hyprdesk-greeter (started by greetd) and $ROOT_DIR/hyprdesk (setup)."
+    "$ROOT_DIR/kgreeter (lancé par greetd) et $ROOT_DIR/hyprdesk (mise en place)." \
+    "$ROOT_DIR/kgreeter (started by greetd) and $ROOT_DIR/hyprdesk (setup)."
 if ((COMP_DRY)); then
     hd_info "$(hyprdesk_t "ferait, en root :" "would, as root:")"
-    hd_cmd "install -o root -g root -m0755 $COMP_BUILT/hyprdesk $ROOT_DIR/hyprdesk"
-    hd_cmd "install -o root -g root -m0755 $COMP_BUILT/hyprdesk-greeter $ROOT_DIR/hyprdesk-greeter"
+    hd_cmd "install -o root -g root -m0755 $COMP_BUILT/kinesis_desktop $ROOT_DIR/hyprdesk"
+    hd_cmd "install -o root -g root -m0755 $COMP_BUILT/kgreeter $ROOT_DIR/kgreeter"
 else
     hd_sudo_ready "$(hyprdesk_t "poser l'écran de connexion" "install the login screen")"
-    hd_run "$(hyprdesk_t "copies root" "root copies") ($ROOT_DIR)" hyprdesk_root_install_build "$COMP_BUILT/hyprdesk"
-    hyprdesk_root_owned "$ROOT_DIR/hyprdesk-greeter" \
-        || { hd_die_line "$ROOT_DIR/hyprdesk-greeter : $(hyprdesk_t "absent ou modifiable par d'autres que root" "missing or writable by others than root")"; exit 1; }
+    hd_run "$(hyprdesk_t "copies root" "root copies") ($ROOT_DIR)" hyprdesk_root_install_build "$COMP_BUILT/kinesis_desktop"
+    hyprdesk_root_owned "$ROOT_DIR/kgreeter" \
+        || { hd_die_line "$ROOT_DIR/kgreeter : $(hyprdesk_t "absent ou modifiable par d'autres que root" "missing or writable by others than root")"; exit 1; }
 fi
 SETUP="$ROOT_DIR/hyprdesk"
 
@@ -91,11 +91,11 @@ hd_step "🖥" "Mise en place" "Setup" \
 if ((COMP_DRY)); then
     profile="<$(hyprdesk_t "profil" "profile").json>"
     hd_info "$(hyprdesk_t "ferait : profil de la session" "would: session profile")"
-    hd_cmd "$COMP_BUILT/hyprdesk greeter setup profile $profile"
+    hd_cmd "$COMP_BUILT/kinesis_desktop greeter setup profile $profile"
 else
     profile="$(mktemp --suffix=.json)"
     trap 'rm -f -- "$profile"' EXIT
-    hd_run "$(hyprdesk_t "profil de la session" "session profile")" "$COMP_BUILT/hyprdesk" greeter setup profile "$profile"
+    hd_run "$(hyprdesk_t "profil de la session" "session profile")" "$COMP_BUILT/kinesis_desktop" greeter setup profile "$profile"
     chmod 644 "$profile"
 fi
 comp_root_act "$(hyprdesk_t "configuration de greetd" "greetd configuration")" "$SETUP" greeter setup install "$profile"
@@ -113,7 +113,7 @@ fi
 comp_optdeps mpv ffmpeg fprintd
 
 hd_section "📝" "Ensuite" "Next"
-hd_note "$(hyprdesk_t "essai sans greetd : $ROOT_DIR/hyprdesk-greeter --demo --window" "try it without greetd: $ROOT_DIR/hyprdesk-greeter --demo --window")"
+hd_note "$(hyprdesk_t "essai sans greetd : $ROOT_DIR/kgreeter --demo --window" "try it without greetd: $ROOT_DIR/kgreeter --demo --window")"
 if ((ENABLE)); then
     while IFS=$'\t' read -r phrase _; do hd_warn "$phrase"; done < <(hyprdesk_autologin_notes)
 fi

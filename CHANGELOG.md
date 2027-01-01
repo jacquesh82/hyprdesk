@@ -8,8 +8,28 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **A map of the workspaces when you change** — in the middle of the screen, all
+  the workspaces of that screen appear where they stand in its universe (in a
+  row, in a grid, on the plane or around the globe), with their windows, and a
+  frame travels from the one you leave to the one you reach. On the globe it
+  goes over the edge when that is shorter. The map fades on its own and lets
+  clicks and keys through; with reduced motion the frame does not travel.
+
 ### Changed
 
+- **The desktop's program is called `kinesis_desktop`, and the login screen
+  KGreeter** — `hyprdesk` and `hyprdesk-greeter` become `kinesis_desktop` and
+  `kgreeter`, which joins the applications in `kapps/`. The earlier names still
+  work: shortcuts, scripts and a login screen already set up need no change. On
+  Hyprland the desktop's command stays `hyprdesk`. Settings folders do not move.
+  Installing again in full mode replaces a login screen that still starts an
+  earlier program (MLG-871).
+- **The theme library is now KThemes** — `hyprdesk-theme-client`, which lets
+  other applications follow the theme, becomes the `kthemes` crate. Only the
+  name changes: an application that uses it replaces the old name in its
+  `Cargo.toml` and in its code.
 - **The infinite plane is now a single plane** — on Kinesis, this universe used
   to be a grid of workspaces that could grow. Each screen now has one plane
   without edges: every window floats, the view moves over it like a camera and
@@ -22,6 +42,32 @@ and this project adheres to
   view in every direction and it glides on when they leave. Pinching with three
   fingers, or with two outside a window, zooms the plane around the pointer and
   stops at 100%. A gesture set in Settings comes first (MLG-852).
+- **The mouse turns the globe** — on Kinesis, once zoomed out, drag the background
+  or an empty screen with the left button, or anything with the right or middle
+  one, to turn the ball; in a row or a grid, the view follows the hand. A plain
+  click still goes where it lands (MLG-867).
+- **The infinite plane is bare** — no screen is drawn on it any more, near or far:
+  only a dot for each place you marked (MLG-860). A window that leaves it for a
+  tiled screen takes that screen's layout instead of staying floating (MLG-864).
+- **The bar's desktop menu asks for the universe first** — on Kinesis, the
+  layout comes after it, and only where it does something: on the infinite plane
+  every window floats, so the menu no longer offers a layout there, and the
+  bar's button says **Infinite plane** instead of a layout that is not in use.
+- **The bar's figures roll** — the volume, the brightness, the clock and the
+  counts on the modules roll to their new value instead of jumping, and a new
+  count grows out of its corner. In the sound and brightness menus and the
+  desktop's control center, the sliders and the **Mute** switch move on a spring
+  (MLG-868).
+- **The login screen moves gently** — the form, then the power buttons, fade in;
+  each question comes in when it is asked; the clock rolls at the minute; a ring
+  turns while the password is checked, and an error shakes its message. Nothing
+  moves with reduced motion, once the screen is installed again from Settings →
+  Login screen (MLG-869).
+- **KApps: the stand-alone applications together, with KChat** — KFiles, KTerm,
+  KPerf, KStore, KNotes, KCalc and KDisk now live in `kapps/`, each under its
+  own name. LYRA's window joins them as **KChat** (it was `hyprpanel-chat`, in
+  mindlog.hyprland_tools) and is updated with the desktop. Commands, packages,
+  settings and the `hyprpanel-chat` command do not change.
 
 ### Fixed
 
@@ -31,6 +77,10 @@ and this project adheres to
   and dropping near an edge of one of its panes splits it on that side, with
   the same preview. In the middle of a pane, or outside KTerm, the tab still
   gets its own window (MLG-865).
+- **LYRA starts Claude Code again with a Corsair XENEON EDGE plugged in** — the
+  screen's serial number ends with a NUL byte, which ended up in the context
+  given to LYRA and stopped Claude Code from starting ("nul byte found in
+  provided data").
 - **KTerm uses much less memory** — about 55 MB less when it opens, and 90 MB
   less after a lot of output (measured with an NVIDIA card: 170 MB instead of
   225, 185 instead of 275). It no longer loads OpenGL next to Vulkan, its

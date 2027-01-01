@@ -2,7 +2,7 @@
 
 Terminal de hyprdesk : moteur porté de [kitty](https://sw.kovidgoyal.net/kitty/)
 (`crates/hyprterm-vt`), application à la manière de gnome-terminal
-(`crates/hyprdesk-term`). Il marche seul, sur n'importe quel bureau Wayland, et
+(`kapps/kterm`). Il marche seul, sur n'importe quel bureau Wayland, et
 suit le thème de hyprdesk quand celui-ci est là. Il fonctionne aussi en
 application autonome sous Windows 11 x64.
 

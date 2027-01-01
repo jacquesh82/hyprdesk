@@ -18,6 +18,29 @@ use std::sync::OnceLock;
 /// s'installent côte à côte.
 pub const DOSSIER: &str = "/usr/lib/kinesis_desktop";
 
+/// Le programme du bureau, tel que cargo le construit et que le paquet
+/// kinesis_desktop le pose.
+pub const PROGRAMME: &str = "kinesis_desktop";
+/// Son nom dans le paquet hyprdesk (Hyprland), et partout jusqu'à la 0.5.2.
+/// Le paquet kinesis_desktop en garde un lien.
+pub const PROGRAMME_HYPRLAND: &str = "hyprdesk";
+/// L'écran de connexion (`kapps/kgreeter`), et son nom jusqu'à la 0.5.2.
+pub const KGREETER: &str = "kgreeter";
+pub const KGREETER_AVANT: &str = "hyprdesk-greeter";
+
+/// `nom` (d'un programme ou d'un processus) est-il celui du bureau ?
+pub fn est_le_bureau(nom: &str) -> bool {
+    nom == PROGRAMME || nom == PROGRAMME_HYPRLAND
+}
+
+/// Le bureau, un de ses compagnons ou une de ses applications ?
+pub fn est_du_bureau(nom: &str) -> bool {
+    est_le_bureau(nom)
+        || nom == KGREETER
+        || nom.starts_with("hyprdesk-")
+        || nom.starts_with("kinesis-")
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Bureau {
     /// Sur Hyprland.
@@ -97,9 +120,23 @@ pub fn dossier_config() -> PathBuf {
 mod tests {
     use super::*;
 
+    /// Le noyau coupe les noms de processus à 15 caractères.
+    #[test]
+    fn noms_des_programmes() {
+        for n in [PROGRAMME, PROGRAMME_HYPRLAND] {
+            assert!(est_le_bureau(n) && est_du_bureau(n) && n.len() <= 15);
+        }
+        for n in [KGREETER, KGREETER_AVANT, "hyprdesk-portal", "kinesis-term"] {
+            assert!(est_du_bureau(n) && !est_le_bureau(n), "{n}");
+        }
+        for n in ["kinesis", "hyprdeskx", "Hyprland"] {
+            assert!(!est_du_bureau(n), "{n}");
+        }
+    }
+
     #[test]
     fn le_paquet_puis_la_session() {
-        let paquet = Path::new("/usr/lib/kinesis_desktop/hyprdesk");
+        let paquet = Path::new("/usr/lib/kinesis_desktop/kinesis_desktop");
         let autre = Path::new("/usr/bin/hyprdesk");
         assert_eq!(lequel(Some(paquet), None), Bureau::Kinesis);
         assert_eq!(lequel(Some(paquet), Some("4b07_1_2")), Bureau::Kinesis);

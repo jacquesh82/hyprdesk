@@ -2,7 +2,7 @@
 //! Les capteurs (hwmon, `nvidia-smi`) sont ceux de HyprPerf.
 use crate::widgets::SysLine;
 
-// Capteurs communs avec HyprPerf (crates/hyprdesk-perfmon, module capteurs).
+// Capteurs communs avec HyprPerf (kapps/kperf, module capteurs).
 use hyprdesk_perfmon::capteurs::{nvidia, temperature};
 
 /// Relevé de chaque mesure demandée : (identifiant, ligne).

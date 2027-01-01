@@ -27,13 +27,16 @@ hyprdesk is **one main Rust binary**, `hyprdesk`, plus **four dedicated
 binaries** installed next to it. The dedicated ones only link the code they
 reach: no daemon, no Lua, no SQLite, no file index.
 
+On Kinesis, the `hyprdesk` program below is called `kinesis_desktop`, in
+`/usr/lib/kinesis_desktop`; it is the same one, and `hyprdesk` stays as a link.
+
 | Process | Binary | Started by | Role |
 |---|---|---|---|
 | `hyprdesk start` | `hyprdesk` | one line of `hyprland.lua` | supervisor: restarts the daemon after a crash, runs wayvnc, writes the log |
 | `hyprdesk daemon` | `hyprdesk` | `hyprdesk start` | draws every surface, runs the Lua config, supervises the session |
 | `hyprdesk <command>` | `hyprdesk` | a key binding, a script, you | short-lived client: sends one line to the daemon and exits |
 | lock screen | `hyprdesk-lock` | the daemon, logind, hypridle, the laptop lid | a **separate** process that runs no Lua |
-| login screen | `hyprdesk-greeter` | greetd | before any user session exists |
+| login screen | `kgreeter` | greetd | before any user session exists |
 | polkit agent | `hyprdesk-polkit` | the daemon (supervised component) | authentication dialogs, no Lua |
 | root helper | `hyprdesk-helper` | `pkexec`, when you confirm an administrator action | the only hyprdesk binary run as root: one checked verb per action (printers, groups, cleanup, languages, updates password rule, GPU driver, system updates, login screen setup; the `hyprdesk-gpu` service at boot), its own polkit actions; no iced, no Lua. `hyprdesk doctor` shows which one is used |
 | theme engine | `hyprdesk-theme-engine` | you, a script, LYRA; `watch` stays resident | resolves packs, writes each app's files, publishes `palette.json`; no iced, no Lua. The daemon calls the same library in process |
@@ -44,7 +47,7 @@ over to the dedicated binary when it sits next to `hyprdesk`, and otherwise
 run the same code themselves. The code is a library (`src/lib.rs`) with five
 programs (`src/main.rs`, `src/bin/`). PAM and fprintd live in the
 `hyprdesk-auth` crate, the translation catalog in `hyprdesk-i18n`, the
-palette reader for other apps in `hyprdesk-theme-client`, and what tells
+palette reader for other apps in `kthemes`, and what tells
 Hyprland from Kinesis in `hyprdesk-compositeur` (`crates/`); none of them
 depends on iced or Lua.
 
@@ -93,7 +96,7 @@ depends on iced or Lua.
 - **KPerf's groups have two engines.** The kernel wants a single writer per
   cgroup, so where systemd runs, limits go through its user manager. Elsewhere
   KPerf writes to `/sys/fs/cgroup` itself
-  (`crates/hyprdesk-perfmon/src/natif.rs`). elogind keeps a whole session in
+  (`kapps/kperf/src/natif.rs`). elogind keeps a whole session in
   one cgroup owned by root: `hyprdesk-helper cgroup delegate` gives it to its
   user (the directory, `cgroup.procs`, `cgroup.threads` and
   `cgroup.subtree_control`; the limits of the session itself stay with root).
@@ -447,7 +450,7 @@ each system step through `pkexec hyprdesk greeter setup <action>`:
   `/usr/bin/hyprdesk` from the package, else `/usr/local/bin/hyprdesk` put
   there by `scripts/install.sh --from-source`, never the binary in
   `~/.local/bin`, which the `greeter` user cannot read and you could
-  replace. greetd runs the `hyprdesk-greeter` next to it when it passes the
+  replace. greetd runs the `kgreeter` next to it when it passes the
   same check (owned by root, neither it nor its folder writable by others),
   else `hyprdesk greeter`. `pkexec` also only runs that root-owned binary,
   so a system action new in a local build stays inactive until it is
@@ -698,8 +701,8 @@ internal design of packages, widgets and the launcher is in
 
 ## AI assistant
 
-The assistant drawer is a front end for **LYRA** (`hyprpanel-chat`, from
-[mindlog.hyprland_tools](https://github.com/jacquesh82/mindlog.hyprland_tools)).
+The assistant drawer is a front end for **LYRA**, in **KChat** (the `hyprpanel-chat`
+command, source in [`kapps/kchat`](../kapps/kchat)).
 LYRA keeps the whole engine: providers (Claude Code, Codex, Zcode), tools,
 confirmations and memory.
 
@@ -778,7 +781,7 @@ bash scripts/package.sh             # .deb, .rpm and Arch packages (nfpm), built
 
 - The repository is a Cargo workspace: the `hyprdesk` package (library and
   five binaries) and the `crates/hyprdesk-auth`, `crates/hyprdesk-i18n` and
-  `crates/hyprdesk-theme-client` crates. `release` strips symbols; `dist` adds full LTO and a single
+  `crates/kthemes` crates. `release` strips symbols; `dist` adds full LTO and a single
   codegen unit for packages.
 
 - `Cargo.lock` pins `winit-core` to `0.31.0-beta.2`, because beta.4 breaks

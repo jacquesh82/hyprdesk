@@ -396,8 +396,9 @@ pub(in crate::ui) fn module_entries(app: &App, module: &str) -> Vec<MenuEntry> {
 }
 
 /// Menu du module « bureau » : les modes du bureau, puis ce que l'écran a en
-/// propre — un rangement, un univers, un nombre de workspaces. Ce qui est en
-/// place sur `monitor` est coché ; ce que le compositeur ignore n'y est pas.
+/// propre — un univers, une disposition si cet univers en suit une, un nombre
+/// de workspaces. Ce qui est en place sur `monitor` est coché ; ce que le
+/// compositeur ignore n'y est pas.
 pub(in crate::ui) fn desktop_entries(app: &App, monitor: &str) -> Vec<MenuEntry> {
     use super::surface::{PLANS, mode_look};
     use crate::ui::DesktopMode as M;
@@ -422,27 +423,30 @@ pub(in crate::ui) fn desktop_entries(app: &App, monitor: &str) -> Vec<MenuEntry>
         let (icon, label) = mode_look(m);
         out.push(item(label, None, icon, mode == m, action));
     }
-    let known = app.bar_layouts();
-    let here = app.layout_on(monitor);
-    if !known.is_empty() {
+    let space = app.space_on(monitor);
+    if let Some(space) = space {
         out.push(MenuEntry::Separator);
-        out.push(MenuEntry::Header(tr("Disposition")));
-    }
-    for (p, action) in PLANS.iter().zip(PLAN..) {
-        if known.contains(&p.name) {
-            let on = here == Some(p.name);
-            out.push(item(p.label, Some(p.detail), p.icon, on, action));
+        out.push(MenuEntry::Header(tr("Univers")));
+        for (u, action) in Shape::ALL.into_iter().zip(UNIVERSE..) {
+            let on = space.shape() == u;
+            out.push(item(u.label(), Some(u.detail()), u.icon(), on, action));
         }
     }
-    let Some(space) = app.space_on(monitor) else {
+    let known = app.bar_layouts();
+    if !known.is_empty() && space.is_none_or(|s| s.shape().arranged()) {
+        let here = app.layout_on(monitor);
+        out.push(MenuEntry::Separator);
+        out.push(MenuEntry::Header(tr("Disposition")));
+        for (p, action) in PLANS.iter().zip(PLAN..) {
+            if known.contains(&p.name) {
+                let on = here == Some(p.name);
+                out.push(item(p.label, Some(p.detail), p.icon, on, action));
+            }
+        }
+    }
+    let Some(space) = space else {
         return out;
     };
-    out.push(MenuEntry::Separator);
-    out.push(MenuEntry::Header(tr("Univers")));
-    for (u, action) in Shape::ALL.into_iter().zip(UNIVERSE..) {
-        let on = space.shape() == u;
-        out.push(item(u.label(), Some(u.detail()), u.icon(), on, action));
-    }
     out.push(MenuEntry::Separator);
     out.push(MenuEntry::Submenu {
         label: crate::tr!("Workspaces : {n}", n = space.count()),
@@ -664,6 +668,26 @@ mod tests {
         let nombres = nombres.expect("le nombre de workspaces");
         assert_eq!(nombres.len(), MAX as usize);
         assert_eq!(coche(&nombres, COUNT), [COUNT + 6]);
+        assert!(actions(&e).contains(&ATLAS));
+        // L'univers d'abord, la disposition ensuite.
+        let rang = |e: &[MenuEntry], a: i64| actions(e).iter().position(|x| *x == a);
+        let dispositions = |e: &[MenuEntry]| {
+            let a = actions(e);
+            a.iter().filter(|a| (PLAN..UNIVERSE).contains(*a)).count()
+        };
+        assert_eq!(dispositions(&e), app.bar_layouts().len());
+        if let Some(plan) = rang(&e, PLAN) {
+            assert!(rang(&e, UNIVERSE) < Some(plan));
+        }
+
+        // Sur le plan infini, tout flotte : pas de disposition à choisir.
+        app.monitors[0].universe = Some(crate::univers::Space {
+            shape: Some(Shape::Pan),
+            count: Some(6),
+        });
+        let e = desktop_entries(&app, "A");
+        assert_eq!(dispositions(&e), 0);
+        assert_eq!(coche(&e, UNIVERSE), [UNIVERSE + 2]);
         assert!(actions(&e).contains(&ATLAS));
     }
 
