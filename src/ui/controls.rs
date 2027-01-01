@@ -1,5 +1,5 @@
 //! Composition des réglages existants ; aucune source système supplémentaire.
-use iced::widget::{Space, button, column, container, row, slider, tooltip};
+use iced::widget::{Space, button, column, container, row, tooltip};
 use iced::{Alignment, Border, Color, Element, Length};
 
 use crate::config::{RenderState, WidgetDef, WidgetKind};
@@ -358,22 +358,21 @@ impl App {
                             text_color: fg,
                             ..Default::default()
                         }),
-                        slider(0.0..=1.5f32, volume.min(1.5), Msg::VolumeSet)
-                            .step(0.01f32)
-                            .width(Length::Fill)
-                            .style(move |theme, status| design::bar_slider_alpha(
-                                theme, status, alpha
-                            )),
-                        text(if muted {
-                            crate::i18n::tr("Muet").into()
+                        wonderful_iced::slider(0.0..=1.5, volume.min(1.5))
+                            .on_change(Msg::VolumeSet)
+                            .step(0.01)
+                            .style(design::bar_spring_slider(alpha)),
+                        if muted {
+                            text("Muet")
+                                .font(self.font)
+                                .size(crate::ui::tokens::ts(12.0))
+                                .color(fg)
+                                .width(40)
+                                .align_x(Alignment::End)
+                                .into()
                         } else {
-                            format!("{:.0} %", volume * 100.0)
-                        })
-                        .font(self.font)
-                        .size(crate::ui::tokens::ts(12.0))
-                        .color(fg)
-                        .width(40)
-                        .align_x(Alignment::End)
+                            self.pop_percent(volume, Some(fg))
+                        }
                     ]
                     .spacing(8)
                     .align_y(Alignment::Center),

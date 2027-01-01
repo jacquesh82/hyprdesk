@@ -101,6 +101,20 @@ pub fn bar_slider_alpha(
     style
 }
 
+/// Curseur à ressort (`wonderful_iced`) des menus de la barre, aux couleurs de
+/// [`bar_slider`] ; `alpha` : le fondu de la carte.
+pub fn bar_spring_slider(alpha: f32) -> impl Fn(&Theme) -> wonderful_iced::slider::Style {
+    move |theme| {
+        let p = theme.palette();
+        wonderful_iced::slider::Style {
+            track: p.text.scale_alpha(0.10 * alpha),
+            fill: p.primary.scale_alpha(alpha),
+            knob: p.text.scale_alpha(alpha),
+            focus: p.primary.scale_alpha(alpha),
+        }
+    }
+}
+
 /// Verre du lanceur : la teinte reste issue du thème, le flou est fourni
 /// par Hyprland sur les surfaces dédiées. Toutes les couches suivent le fondu
 /// (`opacity`) ; `base` est l'opacité du fond réglée par le thème (0.88 livrée),

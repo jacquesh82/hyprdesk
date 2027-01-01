@@ -252,6 +252,22 @@ impl App {
     }
 }
 
+/// Le format d'heure (`strftime`) change à chaque seconde.
+fn shows_seconds(format: &str) -> bool {
+    let mut chars = format.chars();
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            continue;
+        }
+        // Remplissage et précision : `%-S`, `%_S`, `%.3f`.
+        let kind = chars.find(|c| !matches!(c, '-' | '_' | '.' | ':' | '0'..='9'));
+        if kind.is_some_and(|k| "STXsrcf+".contains(k)) {
+            return true;
+        }
+    }
+    false
+}
+
 pub(in crate::ui) fn truncate(s: &str, n: usize) -> String {
     if s.chars().count() <= n {
         s.to_string()
@@ -2008,6 +2024,14 @@ impl App {
         let Some(badge) = self.count_badge(count, alpha) else {
             return frame;
         };
+        // Un compte qui naît grandit dans son coin ; ensuite, son chiffre roule.
+        let badge = wonderful_iced::layer(badge)
+            .from(wonderful_iced::Look {
+                opacity: 0.0,
+                scale: 0.5,
+                ..wonderful_iced::Look::PLAIN
+            })
+            .pace(wonderful_iced::motion::Pace::new(260, 0.3));
         let (x, y) = Self::badge_corner(bar.position);
         let thickness = bar.height as f32;
         // L'ovale empiète sur la marge du cadre, jamais sur son contenu.
@@ -2073,18 +2097,23 @@ impl App {
         // 18 px au moins ; grandit avec son chiffre (échelle du texte).
         let h = 18.0_f32.max(crate::ui::tokens::ts_label(11.0) + 7.0);
         Some(
-            container(self.label_numeric(Self::badge_label(unread), 11.0, ink))
-                .padding([0, 6])
-                .height(h)
-                .align_x(Alignment::Center)
-                .align_y(Alignment::Center)
-                .style(move |_| container::Style {
-                    background: Some(Background::Color(warning)),
-                    border: Border::default().rounded(h / 2.0),
-                    text_color: Some(ink),
-                    ..Default::default()
-                })
-                .into(),
+            container(
+                wonderful_iced::number(unread as f64, Self::badge_label(unread))
+                    .size(crate::ui::tokens::ts_label(11.0))
+                    .font(self.numeric_font(iced::font::Weight::Medium))
+                    .color(ink),
+            )
+            .padding([0, 6])
+            .height(h)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(warning)),
+                border: Border::default().rounded(h / 2.0),
+                text_color: Some(ink),
+                ..Default::default()
+            })
+            .into(),
         )
     }
 
@@ -2200,6 +2229,34 @@ impl App {
             .color(c)
             .font(self.numeric_font(iced::font::Weight::Medium))
             .wrapping(iced::widget::text::Wrapping::None)
+            .into()
+    }
+
+    /// Niveau réglé par l'utilisateur, en pour cent : les chiffres roulent
+    /// d'une valeur à l'autre, comme à l'écran des touches de volume. Pas pour
+    /// une mesure qui bouge sans cesse : la barre se redessinerait toujours.
+    fn label_percent<'a>(&self, level: f32, size: f32, c: Color) -> Element<'a, Msg> {
+        let percent = f64::from(level) * 100.0;
+        wonderful_iced::number(percent, format!("{percent:.0} %"))
+            .size(crate::ui::tokens::ts_label(size))
+            .font(self.ui_font(LABEL_WEIGHT))
+            .color(c)
+            .into()
+    }
+
+    /// Heure de la barre : les chiffres roulent à la minute. Un format à
+    /// secondes ou sur plusieurs lignes reste un texte ordinaire.
+    fn label_clock<'a>(&self, format: &str, size: f32, c: Color) -> Element<'a, Msg> {
+        let shown = format_now(format);
+        if shows_seconds(format) || shown.contains('\n') {
+            return self.label_numeric(shown, size, c);
+        }
+        // La minute donne le sens : toujours vers l'avant, minuit compris.
+        let minute = chrono::Local::now().timestamp().div_euclid(60);
+        wonderful_iced::number(minute as f64, shown)
+            .size(crate::ui::tokens::ts_label(size))
+            .font(self.numeric_font(iced::font::Weight::Medium))
+            .color(c)
             .into()
     }
 
@@ -2495,12 +2552,12 @@ impl App {
                 )
             }
             BarItem::Volume => {
-                let label = match self.volume {
-                    Some((v, false)) if !compact && style != crate::config::BarStyle::Graphite => {
-                        format!("{:.0} %", v * 100.0)
-                    }
-                    _ => String::new(),
-                };
+                let level = self
+                    .volume
+                    .filter(|(_, muted)| {
+                        !muted && !compact && style != crate::config::BarStyle::Graphite
+                    })
+                    .map(|(v, _)| v);
                 let mut content = row![
                     // Trait du libellé voisin (HIG ICO-12).
                     self.icon_named_weighted(volume_icon(self.volume), isz, fg, LABEL_WEIGHT)
@@ -2508,8 +2565,8 @@ impl App {
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center);
-                if !label.is_empty() {
-                    content = content.push(self.label(label, size, fg));
+                if let Some(v) = level {
+                    content = content.push(self.label_percent(v, size, fg));
                 }
                 self.module(
                     bar,
@@ -2534,7 +2591,7 @@ impl App {
                 .spacing(6)
                 .align_y(Alignment::Center);
                 if !compact {
-                    content = content.push(self.label(format!("{:.0} %", level * 100.0), size, fg));
+                    content = content.push(self.label_percent(level, size, fg));
                 }
                 let target = self.light.target_for(&monitor);
                 self.module(
@@ -2670,18 +2727,14 @@ impl App {
                                 .into()
                         } else if style == crate::config::BarStyle::Graphite {
                             iced::widget::column![
-                                self.label_numeric(format_now("%H:%M"), 12.0, fg),
+                                self.label_clock("%H:%M", 12.0, fg),
                                 self.label(format_now("%d/%m/%Y"), 11.0, fg),
                             ]
                             .align_x(Alignment::End)
                             .spacing(0)
                             .into()
                         } else {
-                            self.label_numeric(
-                                format_now(if compact { "%H:%M" } else { format }),
-                                size,
-                                fg,
-                            )
+                            self.label_clock(if compact { "%H:%M" } else { format }, size, fg)
                         };
                         // L'ovale des non-lues est sur le module des
                         // notifications, pas sur l'horloge.
@@ -2979,6 +3032,16 @@ mod tests {
         assert_eq!(module_target(24), MODULE_TARGET, "24 px : 20, plus 16");
         assert_eq!(module_target(20), MODULE_TARGET);
         assert_eq!(module_target(18), 18.0, "jamais plus haut que la barre");
+    }
+
+    #[test]
+    fn formats_a_secondes() {
+        for f in ["%H:%M:%S", "%T", "%-S", "%H:%M:%_S", "%c", "%.3f", "%% %X"] {
+            assert!(shows_seconds(f), "{f}");
+        }
+        for f in ["%H:%M", "%a %d %b  %H:%M", "%d/%m/%Y", "%%S", "%-d", ""] {
+            assert!(!shows_seconds(f), "{f}");
+        }
     }
 
     #[test]
