@@ -19,6 +19,9 @@ and this project adheres to
 
 ### Changed
 
+- **KNotes opens the outline when you read** — the **Read** view shows the note's
+  outline in the side panel. Leaving it brings back the panel as it was, unless
+  you changed it meanwhile.
 - **The desktop's program is called `kinesis_desktop`, and the login screen
   KGreeter** — `hyprdesk` and `hyprdesk-greeter` become `kinesis_desktop` and
   `kgreeter`, which joins the applications in `kapps/`. The earlier names still
