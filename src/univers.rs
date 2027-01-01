@@ -3,7 +3,9 @@
 //! L'univers dit comment les workspaces d'un écran se tiennent les uns par
 //! rapport aux autres : alignés, en grille, sur un plan sans fin, ou autour
 //! d'un globe. Chaque écran compte les siens à partir de 1 : ALT + 3 mène au
-//! troisième de l'écran actif, sans toucher aux autres.
+//! troisième de l'écran actif, sans toucher aux autres. Le plan sans fin n'en
+//! a pas : ses numéros sont des lieux où la vue revient, que Kinesis dit comme
+//! des workspaces.
 //!
 //! Kinesis seul sait le faire (`Compositeur::univers`). Pour les programmes,
 //! ses workspaces gardent un numéro unique (103 : le troisième du deuxième
@@ -62,7 +64,7 @@ impl Shape {
         match self {
             Shape::Row => "côte à côte, de gauche à droite",
             Shape::Grid => "en lignes et en colonnes",
-            Shape::Pan => "un plan sans bords, qui grandit avec vous",
+            Shape::Pan => "un seul plan sans bords, où tout flotte",
             Shape::Globe => "on en fait le tour, dans tous les sens",
         }
     }

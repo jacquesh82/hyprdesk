@@ -998,7 +998,12 @@ application : `hyprdesk binds generate --write`.
 - **Les écrans et leurs workspaces** (sur Kinesis). Chaque écran a une
   disposition, de 1 à 10 workspaces comptés à partir de 1, et un univers :
   **Aligné** (côte à côte), **Grille**, **Plan infini** (sans bords) ou **Globe**
-  (on en fait le tour). Tout se règle dans le menu **bureau** de la barre, dans
+  (on en fait le tour). Le plan infini n'a pas de workspaces : toutes les
+  fenêtres flottent sur un seul plan, la vue s'y déplace comme une caméra, et
+  les numéros sont des lieux où revenir. Au pavé tactile, trois doigts mènent la
+  vue partout, et pincer à trois doigts (à deux hors d'une fenêtre) zoome le
+  plan ; un geste des Réglages passe avant. Tout se règle dans le menu **bureau**
+  de la barre, dans
   **Réglages → Layouts**, ou par `hyprdesk layout next`, `hyprdesk universe globe`
   et `hyprdesk workspaces 6`. Voir [les raccourcis](#raccourcis-de-lécran).
 - **Layouts et zones.** Choisissez un layout par workspace, ou par écran sur

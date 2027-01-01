@@ -961,7 +961,11 @@ and disabled bindings are kept. A hand-written file is copied
   adjust by eye. `hyprdesk screen-match` opens it too.
 - **Screens and their workspaces** (on Kinesis). Each screen has one layout, 1 to
   10 workspaces counted from 1, and a universe: **In a row** (side by side),
-  **Grid**, **Infinite plane** (no edges), or **Globe** (you walk around it). Set them
+  **Grid**, **Infinite plane** (no edges), or **Globe** (you walk around it). The
+  infinite plane has no workspaces: every window floats on a single plane, the
+  view moves over it like a camera, and the numbers are places to come back to.
+  On a touchpad, three fingers move the view anywhere, and pinching with three
+  (two outside a window) zooms the plane; a gesture set in Settings comes first. Set them
   from the bar's **desktop** menu, in **Settings → Layouts**, or with
   `hyprdesk layout next`, `hyprdesk universe globe`, and `hyprdesk workspaces 6`.
   See [the shortcuts](#screen-shortcuts).

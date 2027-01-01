@@ -8,6 +8,21 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Changed
+
+- **The infinite plane is now a single plane** — on Kinesis, this universe used
+  to be a grid of workspaces that could grow. Each screen now has one plane
+  without edges: every window floats, the view moves over it like a camera and
+  follows the keyboard to the nearest window, a window held at the edge of the
+  screen takes the view along, and resizing a window pushes the ones stuck to
+  it. The workspace numbers become places on the plane, so the bar and the
+  Panorama keep working, and switching from the grid and back moves nothing
+  (MLG-849).
+- **The touchpad leads the infinite plane** — on Kinesis, three fingers move the
+  view in every direction and it glides on when they leave. Pinching with three
+  fingers, or with two outside a window, zooms the plane around the pointer and
+  stops at 100%. A gesture set in Settings comes first (MLG-852).
+
 ### Fixed
 
 - **KTerm uses much less memory** — about 55 MB less when it opens, and 90 MB
