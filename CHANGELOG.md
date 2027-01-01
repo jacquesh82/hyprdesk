@@ -35,6 +35,16 @@ and this project adheres to
   layout comes after it, and only where it does something: on the infinite plane
   every window floats, so the menu no longer offers a layout there, and the
   bar's button says **Infinite plane** instead of a layout that is not in use.
+- **The bar's figures roll** — the volume, the brightness, the clock and the
+  counts on the modules roll to their new value instead of jumping, and a new
+  count grows out of its corner. In the sound and brightness menus and the
+  desktop's control center, the sliders and the **Mute** switch move on a spring
+  (MLG-868).
+- **The login screen moves gently** — the form, then the power buttons, fade in;
+  each question comes in when it is asked; the clock rolls at the minute; a ring
+  turns while the password is checked, and an error shakes its message. Nothing
+  moves with reduced motion, once the screen is installed again from Settings →
+  Login screen (MLG-869).
 
 ### Fixed
 

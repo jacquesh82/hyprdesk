@@ -129,6 +129,9 @@ pub struct Profile {
     /// Échelle du texte de l'interface de la session (`general.text_scale`) ;
     /// absent : 1, telle quelle (HIG ACC-06).
     pub text_scale: Option<f32>,
+    /// Mouvement réduit dans la session (`general.reduced_motion`) : rien ne
+    /// s'anime non plus à la connexion.
+    pub reduced_motion: bool,
 }
 
 /// Un écran de la disposition (mêmes valeurs que monitors.lua).
@@ -1172,6 +1175,11 @@ mod tests {
         assert_eq!(q.text_scale, Some(1.25));
         // Une échelle changée : des réglages à réinstaller.
         assert!(!p.same_settings(&q));
+        // De même pour le mouvement réduit, absent des anciens profils.
+        assert!(!p.reduced_motion);
+        let calme: Profile =
+            serde_json::from_str(r#"{"theme":"Ardoise","reduced_motion":true}"#).unwrap();
+        assert!(calme.reduced_motion && !p.same_settings(&calme));
     }
 
     /// En root, seul un hyprdesk installé en root est lancé, paquet d'abord ;
