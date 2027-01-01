@@ -84,6 +84,9 @@ and this project adheres to
 
 ### Fixed
 
+- **Monocle can be the default layout on Kinesis** — chosen in Settings →
+  Layouts, it was never passed on to Kinesis, which kept the previous one
+  (MLG-886).
 - **KTerm: drag a tab onto the terminal to split it** — a tab dropped on the
   terminal of its own window always went to a new window; only another window
   could be split that way. The tab shown before now comes back while you drag,
