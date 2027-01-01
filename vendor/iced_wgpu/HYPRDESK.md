@@ -35,6 +35,13 @@ Le premier renonce après une seconde ; le second attend par tranches d'une
 seconde. La capture d'écran (`src/lib.rs`) garde son attente d'origine :
 iced_winit ne la lance que si la carte répond.
 
+Ajout : Vulkan d'abord, seul (`src/window/compositor.rs`, MLG-848). wgpu ouvrait
+toutes les API, donc aussi OpenGL (Mesa, LLVM, EGL du pilote) : une
+cinquantaine de Mo par programme sous NVIDIA, pour un Vulkan choisi de toute
+façon. Les autres ne sont ouvertes que si Vulkan n'offre pas de carte (intégrée
+ou dédiée) pour la fenêtre. Linux seulement ; sans effet si `WGPU_BACKEND`,
+`HYPRDESK_WGPU_PCI` ou `WGPU_POWER_PREF=low` règle le choix.
+
 ## Origine
 
 - Archive de départ : `iced_wgpu-0.14.0.crate`, https://static.crates.io/crates/iced_wgpu/iced_wgpu-0.14.0.crate

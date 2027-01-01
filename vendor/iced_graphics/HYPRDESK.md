@@ -23,6 +23,10 @@ autour d'une veille. La garde est un état du processus : iced_renderer, non
 copié ici, sépare iced_winit d'iced_wgpu, qui fournit la question à poser
 (`Probe`). Sans `Probe` (tiny-skia), la garde laisse tout passer.
 
+Correction : polices embarquées sans copie (`src/text.rs`, MLG-848). `load_font`
+recopiait en mémoire chaque police liée au programme (`Cow::Borrowed`) : elle
+est lue sur place.
+
 ## Origine
 
 - Archive de départ : `iced_graphics-0.14.0.crate`, https://static.crates.io/crates/iced_graphics/iced_graphics-0.14.0.crate

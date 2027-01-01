@@ -18,6 +18,7 @@ mod integration;
 #[cfg(unix)]
 mod ipc;
 mod journal;
+mod memoire;
 mod notify;
 mod options;
 mod picker;
@@ -115,6 +116,7 @@ fn main() -> std::process::ExitCode {
         |app: &mut app::App, message| journal::busy(|| app.update(message)),
         app::App::view,
     )
+    .executor::<memoire::Executor>()
     .title(app::App::title)
     .subscription(app::App::subscription)
     .theme(app::App::theme)

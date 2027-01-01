@@ -976,6 +976,7 @@ impl App {
 
     /// Le terminal s'en va, et tout ce qui le concerne.
     fn forget_term(&mut self, id: TermId) {
+        crate::memoire::rendre();
         self.terms.remove(&id);
         self.selections.remove(&id);
         self.started.remove(&id);
@@ -1643,6 +1644,7 @@ impl App {
             }
             Message::CloseRequested(w) => return self.close(w, Closing::Window, false),
             Message::WindowClosed(w) => {
+                crate::memoire::rendre();
                 hyprdesk_dnd::unregister(w);
                 self.addresses.remove(&w);
                 if self.prefs.as_ref().is_some_and(|p| p.window == w) {

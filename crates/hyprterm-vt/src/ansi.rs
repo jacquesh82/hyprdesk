@@ -13,6 +13,7 @@ use crate::multicell::{
     char_columns, columns_are_complete, continues_from_above, continues_vertically, x_limit,
 };
 use crate::store::Store;
+use std::borrow::Cow;
 use std::ops::Range;
 
 /// Rangée voisine de celle qu'on écrit.
@@ -21,7 +22,7 @@ pub(crate) enum Neighbour<'a> {
     Unknown,
     /// Il n'y en a pas.
     Absent,
-    Row(&'a [Cell]),
+    Row(Cow<'a, [Cell]>),
 }
 
 /// Rangée à `dy` lignes de celle qu'on écrit (négatif : au-dessus).
@@ -67,7 +68,7 @@ fn rows_continuing(
                 .get(columns.start)
                 .is_some_and(|o| continues_vertically(o, c, y))
         });
-        if !same || char_columns(other, columns.start) != *columns {
+        if !same || char_columns(&other, columns.start) != *columns {
             return n;
         }
     }
@@ -227,7 +228,7 @@ impl AnsiWriter {
         if continues_from_above(first, Some(cells), 0) {
             return columns;
         }
-        if columns - limit < char_columns(below, 0).len() {
+        if columns - limit < char_columns(&below, 0).len() {
             limit
         } else {
             columns

@@ -434,6 +434,19 @@ impl Cell {
         }
     }
 
+    /// Rien d'autre qu'un texte, un style, un lien et le renvoi à la ligne.
+    pub(crate) fn is_plain(&self) -> bool {
+        let sizes = self.width
+            | self.scale
+            | self.subscale_n
+            | self.subscale_d
+            | self.valign
+            | self.halign
+            | self.x
+            | self.y;
+        sizes | (self.flags & !NEXT_CHAR_WAS_WRAPPED) == 0
+    }
+
     /// Première cellule de son caractère (toujours vrai hors multicell).
     pub fn is_char_start(&self) -> bool {
         !self.is_multicell() || (self.x == 0 && self.y == 0)

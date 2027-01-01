@@ -12,6 +12,7 @@ use crate::graphics::placeholders::{self, Run};
 use crate::graphics::refs::{CellImage, Scroll};
 use crate::graphics::{CellSize, Context, GraphicsManager, ImageId, ImagePixels, ImagePlacement};
 use crate::parser::Handler;
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::time::Instant;
 
@@ -118,10 +119,13 @@ impl Screen {
                 (self.history.line(y), self.history.attrs(y))
             } else {
                 let y = row as usize;
-                (self.linebuf().line(y), self.linebuf().attrs(y))
+                (
+                    Cow::Borrowed(self.linebuf().line(y)),
+                    self.linebuf().attrs(y),
+                )
             };
             if attrs.has_image_placeholders {
-                placeholders::runs(cells, row, &self.store, &mut runs);
+                placeholders::runs(&cells, row, &self.store, &mut runs);
             }
         }
         let cell = self.cell_size();
