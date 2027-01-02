@@ -2565,7 +2565,7 @@ impl Dialogue {
                     .into()
                 } else {
                     match &c.body {
-                        Body::Image(h) => picture(h.clone()),
+                        Body::Image(h) | Body::Modèle(_, h) => picture(h.clone()),
                         Body::Frames(fr) => match fr.first() {
                             Some((h, _)) => picture(h.clone()),
                             None => icon(),

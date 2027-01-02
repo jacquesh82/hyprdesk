@@ -1094,6 +1094,7 @@ fn preview_routes_office_web_and_media_to_the_common_crate() {
     assert_eq!(common_kind("Film.MKV"), Some(Common::Video));
     assert_eq!(common_kind("clip.mp4"), Some(Common::Video));
     assert_eq!(common_kind("voix.opus"), Some(Common::Audio));
+    assert_eq!(common_kind("Île.GLB"), Some(Common::Model));
     // Lu comme du code par le Coup d'œil : reste du texte.
     assert_eq!(common_kind("main.ts"), None);
     for name in [

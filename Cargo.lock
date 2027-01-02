@@ -2098,6 +2098,7 @@ name = "hyprdesk-preview"
 version = "0.1.0"
 dependencies = [
  "hyprdesk-i18n",
+ "iced_core",
  "image",
  "libc",
  "serde",

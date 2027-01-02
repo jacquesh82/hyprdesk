@@ -8,9 +8,11 @@
 //! cache.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::dirstats::{self as ds, Gardé};
+use crate::modele::{self, Modèle};
 use crate::quicklook::{self as ql, DirStats, Kind, MediaInfo, Tok};
 
 /// Une image décodée : largeur, hauteur, pixels RGBA (8 bits, ligne à ligne).
@@ -74,6 +76,8 @@ pub enum Corps {
     Pages(Vec<Pixels>),
     /// Un son : sa pochette s'il en a une.
     Son(Option<Pixels>),
+    /// Un modèle 3D : de quoi le tourner, et son image fixe.
+    Modèle(Arc<Modèle>, Pixels),
     /// La fiche seule.
     Fiche,
     /// Le chemin n'existe plus.
@@ -117,6 +121,7 @@ impl Aperçu {
                 Corps::Pages(v.into_iter().take(1).map(|p| p.réduite(côté)).collect())
             }
             Corps::Son(p) => Corps::Son(p.map(|p| p.réduite(côté))),
+            Corps::Modèle(_, p) => Corps::Image(p.réduite(côté)),
             c => c,
         };
         self.page = self.page.map(|mut page| {
@@ -314,6 +319,13 @@ pub fn charger_tant_que(
                 (_, None) => Corps::Fiche,
             }
         }
+        Kind::Modèle if meta.is_file() => match modèle(path, garder) {
+            Ok((m, p)) => Corps::Modèle(m, p),
+            Err(r) => {
+                c.note = Some(r.note());
+                Corps::Fiche
+            }
+        },
         _ => Corps::Fiche,
     };
     // Une page HTML (MLG-436) : son rendu par Firefox ; la source colorée
@@ -339,6 +351,27 @@ pub fn charger_tant_que(
         }
     }
     c
+}
+
+/// Côté de l'image fixe d'un modèle 3D.
+const MODÈLE_CÔTÉ: u32 = 640;
+
+/// Un modèle 3D et son image fixe, fond transparent.
+fn modèle(
+    path: &Path,
+    garder: &dyn Fn() -> bool,
+) -> Result<(Arc<Modèle>, Pixels), modele::Refus> {
+    let m = modele::lire(path, garder)?;
+    let p = crate::rendu3d::dessiner(
+        &m,
+        &Default::default(),
+        MODÈLE_CÔTÉ,
+        MODÈLE_CÔTÉ,
+        2,
+        &|| true,
+    )
+    .ok_or(modele::Refus::Illisible)?;
+    Ok((Arc::new(m), p))
 }
 
 /// Les 4 premiers Kio d'un fichier ordinaire.
@@ -674,6 +707,28 @@ fn fit(w: u32, h: u32, side: u32) -> (u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn un_modèle_et_son_image() {
+        let d = std::env::temp_dir().join(format!("hyprdesk-glb-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let milieu = Milieu {
+            mime: &|_| None,
+            présent: &|_| false,
+            cache_occupation: &d,
+        };
+        let f = d.join("a.glb");
+        std::fs::write(&f, modele::essais::carré("", "")).unwrap();
+        let a = charger_tant_que(&f, true, &milieu, &|| true);
+        assert!(matches!(&a.corps, Corps::Modèle(m, _) if m.triangles.len() == 2));
+        assert!(a.note.is_none() && !a.veut_une_icône());
+        // Une vignette ne garde que l'image.
+        assert!(matches!(a.réduit(100).corps, Corps::Image(p) if p.largeur == 100));
+        std::fs::write(&f, "pas un modèle").unwrap();
+        let a = charger_tant_que(&f, true, &milieu, &|| true);
+        assert!(matches!(a.corps, Corps::Fiche) && a.note.is_some());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 
     #[test]
     fn reduction_proportionnelle() {

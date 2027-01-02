@@ -57,6 +57,11 @@ pub enum Preview {
         facts: Vec<(&'static str, String)>,
         note: Option<String>,
     },
+    /// Un modèle 3D (GLB), qu'on tourne à la souris, et son image fixe.
+    Model {
+        model: std::sync::Arc<hyprdesk_preview::modele::Modèle>,
+        image: Handle,
+    },
     /// Le contenu d'une archive (MLG-592) ; `locked` : ses noms sont
     /// chiffrés, la fenêtre d'archive demandera le mot de passe.
     Archive {
@@ -580,6 +585,8 @@ pub enum Common {
     Web,
     Video,
     Audio,
+    /// Modèle 3D (GLB).
+    Model,
 }
 
 /// Le rendu commun d'un fichier d'après son nom ; `None` : HyprFiles le
@@ -592,6 +599,7 @@ pub fn common_kind(name: &str) -> Option<Common> {
     }
     match ql::kind_of(name, None, false) {
         Some(QlKind::Office) => Some(Common::Office),
+        Some(QlKind::Modèle) => Some(Common::Model),
         // Un nom que le Coup d'œil lit déjà comme texte (`.ts`…) le reste.
         Some(_) => None,
         None => match categorie_de(name) {
@@ -643,7 +651,7 @@ impl PreviewProvider for Shared {
             match common {
                 Common::Video => Some(format!("video/{ext}")),
                 Common::Audio => Some(format!("audio/{ext}")),
-                Common::Office | Common::Web => None,
+                Common::Office | Common::Web | Common::Model => None,
             }
         };
         let cache = dirstats::cache_dir();
@@ -696,6 +704,11 @@ pub fn from_common(
             })
         }
         (Common::Office, _) => Err(unavailable(note)),
+        (Common::Model, Corps::Modèle(model, image)) => Ok(Preview::Model {
+            model,
+            image: pixels(image).0,
+        }),
+        (Common::Model, _) => Err(unavailable(note)),
         (Common::Web, corps) => {
             let source = match corps {
                 Corps::Texte { lignes, suite } => {

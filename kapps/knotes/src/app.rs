@@ -237,6 +237,9 @@ pub struct App {
     pub design: Design,
     pub config: Config,
     fichier_config: Option<PathBuf>,
+    /// Le volet d'avant la lecture (ce qu'il montrait, ouvert ou non),
+    /// rendu quand on la quitte.
+    volet_avant_lecture: Option<(config::Vue, bool)>,
     pub racine: PathBuf,
     pub note: Ouverte,
     pub contenu: Content,
@@ -352,6 +355,7 @@ impl App {
         app.plugins = Plugins::demarrer(crate::langue::fr());
         app.premiere(d);
         crate::instance::tenir(app.chemins());
+        app.plan_au_lancement();
         let liste = app.rafraichir();
         let foyer = app.foyer();
         (app, Task::batch([liste, foyer]))
@@ -362,6 +366,7 @@ impl App {
             design,
             config,
             fichier_config: None,
+            volet_avant_lecture: None,
             racine,
             note: Ouverte {
                 interne: true,
@@ -1523,7 +1528,7 @@ impl App {
             }
             Message::ChercherNote => {
                 if self.config.affichage == Affichage::Lecture {
-                    self.config.affichage = Affichage::Edition;
+                    self.passer_en(Affichage::Edition);
                 }
                 let r = self.recherche.get_or_insert_default();
                 // La sélection courte devient le motif.
@@ -1596,7 +1601,7 @@ impl App {
                 return operation::focus(CHAMP_NOTES);
             }
             Message::Affichage(a) => {
-                self.config.affichage = a;
+                self.passer_en(a);
                 self.garder_reglages();
                 return self.foyer();
             }
@@ -2044,6 +2049,54 @@ mod tests {
         let g = b.fichier("Notes/y.md", "y");
         b.ouvrir(&g);
         assert_eq!((b.app.titre_courant(), &b.app.choix_apercu), (None, &None));
+    }
+
+    #[test]
+    fn la_lecture_ouvre_le_plan_et_rend_le_volet() {
+        use crate::config::Vue;
+        let mut b = Banc::new();
+        let f = b.fichier("Notes/x.md", "# Un\n");
+        b.ouvrir(&f);
+        let volet = |b: &Banc| (b.app.config.vue, b.app.config.volet);
+        b.app.config.vue = Vue::Fichiers;
+        b.app.config.volet = false;
+        b.msg(Message::Affichage(Affichage::Lecture));
+        assert_eq!(volet(&b), (Vue::Plan, true));
+        // « Lire » une seconde fois n'oublie pas le volet d'avant.
+        b.msg(Message::Affichage(Affichage::Lecture));
+        b.msg(Message::Affichage(Affichage::Edition));
+        assert_eq!(volet(&b), (Vue::Fichiers, false));
+        // Changé pendant la lecture, le volet reste comme on l'a mis.
+        b.msg(Message::Affichage(Affichage::Lecture));
+        b.msg(Message::Volet);
+        assert_eq!(volet(&b), (Vue::Plan, false));
+        b.msg(Message::Affichage(Affichage::Double));
+        assert_eq!(volet(&b), (Vue::Plan, false));
+        // Chercher dans la note quitte aussi la lecture.
+        b.app.config.vue = Vue::Notes;
+        b.msg(Message::Affichage(Affichage::Lecture));
+        assert_eq!(volet(&b), (Vue::Plan, true));
+        b.msg(Message::ChercherNote);
+        assert_eq!(volet(&b), (Vue::Notes, false));
+    }
+
+    #[test]
+    fn au_lancement_en_lecture_le_volet_montre_le_plan() {
+        use crate::config::Vue;
+        let mut b = Banc::new();
+        b.app.config.vue = Vue::Fichiers;
+        b.app.plan_au_lancement();
+        assert_eq!(b.app.config.vue, Vue::Fichiers, "pas en lecture");
+        b.app.config.affichage = Affichage::Lecture;
+        // Fermé, il le reste.
+        b.app.config.volet = false;
+        b.app.plan_au_lancement();
+        assert_eq!((b.app.config.vue, b.app.config.volet), (Vue::Plan, false));
+        // Un fichier qui n'est pas du Markdown n'a pas de plan.
+        b.app.config.vue = Vue::Fichiers;
+        b.app.note.markdown = false;
+        b.app.plan_au_lancement();
+        assert_eq!(b.app.config.vue, Vue::Fichiers);
     }
 
     #[test]
