@@ -22,7 +22,7 @@ carries one package for the desktop and one per application, each as `.deb` (amd
 | `hyprstore` | KStore, the software center (preview) | no |
 | `hyprnote` | KNotes, the text editor | no |
 | `hyprcalc` | KCalc, the calculator | no |
-| `hyprdisk` (after 0.5.2) | KDisk, the disk usage analyzer | no |
+| `hyprdisk` | KDisk, the disk usage analyzer | no |
 
 Until 0.5.1, the `hyprdesk` package also held KFiles, KTerm, KPerf
 and KStore, and `hyprdesk-apps` held KNotes and KCalc. **When you
@@ -61,8 +61,9 @@ second one is `kinesis-desktop`.
 
 The installer asks which one to install (`--compositor kinesis|hyprland`),
 Kinesis first. `scripts/update.sh` and `scripts/uninstall.sh` take the same
-option, for a computer that has both. `kinesis_desktop` joins the releases with
-0.6.0. Until then, `scripts/install_nightly_build.sh` builds the desktop and
+option, for a computer that has both. Releases carry `kinesis_desktop` since
+0.6.0. To run the latest code, `scripts/install_nightly_build.sh` builds the
+desktop and
 [Kinesis](https://github.com/lelabnet-creator/mindlog.kinesis), at the commit
 written in [`scripts/versions.sh`](../scripts/versions.sh), and installs the
 same files as the package; their list, `/usr/lib/kinesis_desktop/fichiers`, is

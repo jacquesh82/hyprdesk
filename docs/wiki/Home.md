@@ -38,17 +38,18 @@ GTK, Qt, Electron and Flatpak apps find their dialogs and services in place.
 
 ## Current release: @VERSION@
 
-Every application now has a package of its own and installs without the
-desktop. KNotes grows into a text editor: tabs, a file explorer and search,
-syntax colors, files of any size, column selection, LYRA and Lua plugins.
-KFiles gets a Get Info window in tabs and zoom, and Gentoo and NixOS get
-recipes.
+hyprdesk now comes in two desktops: on Hyprland, and on Kinesis, our own
+compositor, as `kinesis_desktop`. Settings open in a window of their own, KDisk
+shows what takes up space on your disks, and the Panorama answers the finger.
+KFiles manages partitions, remembers the view of every folder and pauses its
+copies. Settings → Backup restores from any repository. The applications take
+Kinesis names, and three security fixes concern imported themes, automatic
+updates and D-Bus.
 
-Since 0.5, hyprdesk runs without systemd, on OpenRC with elogind. In full
-desktop, windows can behave the Windows 11 or the macOS way, with matching
-title bars and snapping. KTerm gains profiles, plugins and images,
-KFiles behavior profiles and video thumbnails, and the Panorama a YouTube
-module.
+Since 0.5, every application has a package of its own, KNotes is a text editor
+with tabs and a file explorer, and hyprdesk runs without systemd, on OpenRC
+with elogind. In full desktop, windows can behave the Windows 11 or the macOS
+way, with matching title bars and snapping.
 
 [What's new in @VERSION@](Release-Notes-@VERSION@) ·
 [What's new in 0.5.0](Release-Notes-0.5.0) ·

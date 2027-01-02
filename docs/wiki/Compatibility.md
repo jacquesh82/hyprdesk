@@ -24,7 +24,7 @@ release packages. Checked in December 2026:
 The `.deb` also installs on Debian 13, Debian testing, Ubuntu 24.04 and
 26.04, and the `.rpm` is made for openSUSE too, but Hyprland 0.57 has to come
 from elsewhere there. Each application (`hyprfiles`, `hyprterm`, `hyprperf`,
-`hyprstore`, `hyprnote`, `hyprcalc`) has its own package in the three formats,
+`hyprstore`, `hyprnote`, `hyprcalc`, `hyprdisk`) has its own package in the three formats,
 and installs without the desktop.
 
 The installer works with pacman, apt, dnf and zypper; on another

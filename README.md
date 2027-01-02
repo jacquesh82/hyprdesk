@@ -37,13 +37,13 @@ Hyprland checks every write, and any change can be rolled back.
 
 <sub>70-second film; click it for the video with sound.</sub>
 
-**New in 0.5.2:** every application has [its own package](#packages) and
-installs without the desktop. KNotes grows into a
-[text editor](#its-own-applications): tabs, a file explorer and search, syntax
-colors, files of any size, column selection, LYRA and Lua plugins. KFiles
-gets a Get Info window in tabs and zoom, KTerm hands the keyboard to the
-pane under the mouse, and Gentoo and NixOS get recipes.
-[Release notes](https://github.com/jacquesh82/hyprdesk/wiki/Release-Notes-0.5.2)
+**New in 0.6.0:** hyprdesk comes in two desktops, on Hyprland and
+[on Kinesis](#on-kinesis-kinesis_desktop), our own compositor. Settings open
+in their own window, [KDisk](#its-own-applications) shows what takes up space
+on your disks, and the Panorama answers the finger. KFiles manages partitions
+and pauses its copies, and the applications take Kinesis names. Three security
+fixes concern imported themes, automatic updates and D-Bus.
+[Release notes](https://github.com/jacquesh82/hyprdesk/wiki/Release-Notes-0.6.0)
 
 Since 0.5, hyprdesk also runs [without systemd](#also-on-board), and windows
 can behave [the Windows 11 or the macOS way](#windows-your-way).
@@ -268,9 +268,8 @@ displays the windows:
 
 `--compositor kinesis|hyprland` answers in advance. A desktop already
 installed keeps its compositor when you run the installer again.
-`kinesis_desktop` joins the releases with 0.6.0: until then,
-`scripts/install_nightly_build.sh` builds it, and `scripts/install.sh` offers
-Hyprland. Then comes how to install the desktop:
+Releases carry `kinesis_desktop` since 0.6.0. Then comes how to install the
+desktop:
 
 - **Full install** (the default with Kinesis on a first install): the Kinesis
   login screen (greetd) and its session entries. It replaces your login
@@ -300,17 +299,19 @@ keyboard, theme, bar, and default apps.
 
 | Package | Debian, Ubuntu (amd64) | Fedora, openSUSE (x86_64) | Arch Linux (x86_64) | Repository |
 | --- | --- | --- | --- | --- |
-| **The desktop** (`hyprdesk`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprdesk_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprdesk-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprdesk-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/hyprdesk](https://github.com/jacquesh82/hyprdesk) |
-| **KFiles** (`hyprfiles`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprfiles_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprfiles-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprfiles-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/kfiles](https://github.com/jacquesh82/kfiles) |
-| **KTerm** (`hyprterm`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprterm_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprterm-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprterm-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/kterm](https://github.com/jacquesh82/kterm) |
-| **KNotes** (`hyprnote`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprnote_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprnote-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprnote-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/knotes](https://github.com/jacquesh82/knotes) |
-| **KCalc** (`hyprcalc`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprcalc_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprcalc-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprcalc-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/kcalc](https://github.com/jacquesh82/kcalc) |
-| **KPerf** (`hyprperf`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprperf_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprperf-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprperf-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/kperf](https://github.com/jacquesh82/kperf) |
-| **KStore (preview)** (`hyprstore`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprstore_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprstore-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprstore-0.5.2-1-x86_64.pkg.tar.zst) | in hyprdesk |
+| **The desktop** (`hyprdesk`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprdesk_0.6.0-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprdesk-0.6.0-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprdesk-0.6.0-1-x86_64.pkg.tar.zst) | [jacquesh82/hyprdesk](https://github.com/jacquesh82/hyprdesk) |
+| **The desktop on Kinesis** (`kinesis_desktop`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/kinesis-desktop_0.6.0-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/kinesis_desktop-0.6.0-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/kinesis_desktop-0.6.0-1-x86_64.pkg.tar.zst) | [jacquesh82/hyprdesk](https://github.com/jacquesh82/hyprdesk) |
+| **KFiles** (`hyprfiles`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprfiles_0.6.0-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprfiles-0.6.0-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprfiles-0.6.0-1-x86_64.pkg.tar.zst) | [jacquesh82/kfiles](https://github.com/jacquesh82/kfiles) |
+| **KTerm** (`hyprterm`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprterm_0.6.0-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprterm-0.6.0-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprterm-0.6.0-1-x86_64.pkg.tar.zst) | [jacquesh82/kterm](https://github.com/jacquesh82/kterm) |
+| **KNotes** (`hyprnote`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprnote_0.6.0-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprnote-0.6.0-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprnote-0.6.0-1-x86_64.pkg.tar.zst) | [jacquesh82/knotes](https://github.com/jacquesh82/knotes) |
+| **KCalc** (`hyprcalc`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprcalc_0.6.0-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprcalc-0.6.0-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprcalc-0.6.0-1-x86_64.pkg.tar.zst) | [jacquesh82/kcalc](https://github.com/jacquesh82/kcalc) |
+| **KDisk** (`hyprdisk`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprdisk_0.6.0-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprdisk-0.6.0-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprdisk-0.6.0-1-x86_64.pkg.tar.zst) | in hyprdesk |
+| **KPerf** (`hyprperf`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprperf_0.6.0-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprperf-0.6.0-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprperf-0.6.0-1-x86_64.pkg.tar.zst) | [jacquesh82/kperf](https://github.com/jacquesh82/kperf) |
+| **KStore (preview)** (`hyprstore`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprstore_0.6.0-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprstore-0.6.0-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.6.0/hyprstore-0.6.0-1-x86_64.pkg.tar.zst) | in hyprdesk |
 
 The `hyprdesk` package holds the desktop alone; each application installs
 with it or on its own
-([release page](https://github.com/jacquesh82/hyprdesk/releases/tag/v0.5.2)).
+([release page](https://github.com/jacquesh82/hyprdesk/releases/tag/v0.6.0)).
 The application repositories are mirrors of this one, with their own
 packaging and CI; so is [hyprindex](https://github.com/jacquesh82/hyprindex),
 the file index of the `hyprdesk` package. Issues and pull requests go here.
@@ -332,7 +333,7 @@ hyprdesk is the desktop for Hyprland. The same desktop exists for
 [Kinesis](https://github.com/lelabnet-creator/mindlog.kinesis), our compositor in
 Rust, under the name `kinesis_desktop`: its own package, session, command and
 dependencies, with nothing from Hyprland. Both install side by side. The
-installer picks it by default; it joins the releases with 0.6.0.
+installer picks it by default; releases carry it since 0.6.0.
 [Two desktops, two packages](docs/INSTALL.md#two-desktops-two-packages) tells
 what sets them apart and how to build it.
 

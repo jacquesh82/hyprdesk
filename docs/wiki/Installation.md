@@ -34,8 +34,7 @@ The assistant first asks for the compositor (`--compositor kinesis|hyprland`):
 - **Hyprland**: the `hyprdesk` package, on your own Hyprland, 0.57 or newer,
   installed first.
 
-`kinesis_desktop` joins the releases with 0.6.0; until then,
-`./scripts/install_nightly_build.sh` builds it. Then comes how to install the
+Releases carry `kinesis_desktop` since 0.6.0. Then comes how to install the
 desktop:
 
 - **Full install** (the default with Kinesis on a first install): the Kinesis
@@ -109,6 +108,7 @@ to `~/.local/bin`):
 | `kinesis-store` (`hyprstore`) | KStore, the software center (package `hyprstore`) |
 | `kinesis-note` (`hyprnote`) | KNotes, the notepad (package `hyprnote`) |
 | `kinesis-calc` (`hyprcalc`) | KCalc, the calculator (package `hyprcalc`) |
+| `kinesis-disk` (`hyprdisk`) | KDisk, the disk usage analyzer (package `hyprdisk`) |
 
 ### Optional programs
 

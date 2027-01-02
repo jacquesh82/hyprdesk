@@ -8,20 +8,15 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-31
+
 ### Added
 
-- **A map of the workspaces when you change** — in the middle of the screen, all
-  the workspaces of that screen appear where they stand in its universe (in a
-  row, in a grid, on the plane or around the globe), with their windows, and a
-  frame travels from the one you leave to the one you reach. On the globe it
-  goes over the edge when that is shorter. The map fades on its own and lets
-  clicks and keys through; with reduced motion the frame does not travel.
 - **3D models in Quick Look** — Space on a `.glb` file shows the model, on the
   desktop, in the file dialog and in KFiles. Drag to turn it, scroll or pinch to
   zoom, drag with the right or middle button (or two fingers) to move it,
   double-click to go back to the first view. It needs no tool and no graphics
   card. The model is shown at rest: its animations do not play.
-
 - **Five layouts that keep what you arranged** — on Kinesis, going from one
   layout to another and back loses nothing: sizes, order and places return, for
   each workspace. Tiles never go below the smallest size of their window, and
@@ -34,153 +29,12 @@ and this project adheres to
   (MLG-881).
 - **A map of the free plane** — on Kinesis, `ALT + N` shows it in a corner; a
   click leads the view there. It stays off until you ask (MLG-882).
-
-### Changed
-
-- **KNotes opens the outline when you read** — the **Read** view shows the note's
-  outline in the side panel. Leaving it brings back the panel as it was, unless
-  you changed it meanwhile.
-- **The desktop's program is called `kinesis_desktop`, and the login screen
-  KGreeter** — `hyprdesk` and `hyprdesk-greeter` become `kinesis_desktop` and
-  `kgreeter`, which joins the applications in `kapps/`. The earlier names still
-  work: shortcuts, scripts and a login screen already set up need no change. On
-  Hyprland the desktop's command stays `hyprdesk`. Settings folders do not move.
-  Installing again in full mode replaces a login screen that still starts an
-  earlier program (MLG-871).
-- **The theme library is now KThemes** — `hyprdesk-theme-client`, which lets
-  other applications follow the theme, becomes the `kthemes` crate. Only the
-  name changes: an application that uses it replaces the old name in its
-  `Cargo.toml` and in its code.
-- **The infinite plane is now a single plane** — on Kinesis, this universe used
-  to be a grid of workspaces that could grow. Each screen now has one plane
-  without edges: every window floats, the view moves over it like a camera and
-  follows the keyboard to the nearest window, a window held at the edge of the
-  screen takes the view along, and resizing a window pushes the ones stuck to
-  it. The workspace numbers become places on the plane, so the bar and the
-  Panorama keep working, and switching from the grid and back moves nothing
-  (MLG-849).
-- **The touchpad leads the infinite plane** — on Kinesis, three fingers move the
-  view in every direction and it glides on when they leave. Pinching with three
-  fingers, or with two outside a window, zooms the plane around the pointer and
-  stops at 100%. A gesture set in Settings comes first (MLG-852).
-- **The mouse turns the globe** — on Kinesis, once zoomed out, drag the background
-  or an empty screen with the left button, or anything with the right or middle
-  one, to turn the ball; in a row or a grid, the view follows the hand. A plain
-  click still goes where it lands (MLG-867).
-- **The infinite plane is bare** — no screen is drawn on it any more, near or far:
-  only a dot for each place you marked (MLG-860). A window that leaves it for a
-  tiled screen takes that screen's layout instead of staying floating (MLG-864).
-- **The bar's desktop menu asks for the universe first** — on Kinesis, the
-  layout comes after it, and only where it does something: on the infinite plane
-  every window floats, so the menu no longer offers a layout there, and the
-  bar's button says **Infinite plane** instead of a layout that is not in use.
-- **The bar's figures roll** — the volume, the brightness, the clock and the
-  counts on the modules roll to their new value instead of jumping, and a new
-  count grows out of its corner. In the sound and brightness menus and the
-  desktop's control center, the sliders and the **Mute** switch move on a spring
-  (MLG-868).
-- **The login screen moves gently** — the form, then the power buttons, fade in;
-  each question comes in when it is asked; the clock rolls at the minute; a ring
-  turns while the password is checked, and an error shakes its message. Nothing
-  moves with reduced motion, once the screen is installed again from Settings →
-  Login screen (MLG-869).
-- **KApps: the stand-alone applications together, with KChat** — KFiles, KTerm,
-  KPerf, KStore, KNotes, KCalc and KDisk now live in `kapps/`, each under its
-  own name. LYRA's window joins them as **KChat** (it was `hyprpanel-chat`, in
-  mindlog.hyprland_tools) and is updated with the desktop. Commands, packages,
-  settings and the `hyprpanel-chat` command do not change.
-
-### Fixed
-
-- **Monocle can be the default layout on Kinesis** — chosen in Settings →
-  Layouts, it was never passed on to Kinesis, which kept the previous one
-  (MLG-886).
-- **KTerm: drag a tab onto the terminal to split it** — a tab dropped on the
-  terminal of its own window always went to a new window; only another window
-  could be split that way. The tab shown before now comes back while you drag,
-  and dropping near an edge of one of its panes splits it on that side, with
-  the same preview. In the middle of a pane, or outside KTerm, the tab still
-  gets its own window (MLG-865).
-- **LYRA starts Claude Code again with a Corsair XENEON EDGE plugged in** — the
-  screen's serial number ends with a NUL byte, which ended up in the context
-  given to LYRA and stopped Claude Code from starting ("nul byte found in
-  provided data").
-- **KTerm uses much less memory** — about 55 MB less when it opens, and 90 MB
-  less after a lot of output (measured with an NVIDIA card: 170 MB instead of
-  225, 185 instead of 275). It no longer loads OpenGL next to Vulkan, its
-  scrollback takes up to ten times less room, and closing a tab or clearing the
-  scrollback gives the memory back to the system. A program that animates
-  colours no longer makes it grow without end. The other windows of the desktop
-  that draw with Vulkan also skip OpenGL (MLG-848).
-- **The Panorama's curves cost less** — they were redrawn 30 times a second for
-  figures that change once a second, even with the session locked. They now
-  glide at 10 images a second, and stop when nobody can see the screen.
-- **Closing Settings gives the whole screen back** — on Kinesis, changing the
-  layout or the universe of a screen while the Settings or assistant drawer was
-  open left its room reserved after it closed: windows stopped short of the
-  right side. Closing the drawer without changing anything could also lose the
-  layout and the universe of the screen.
-- **The Panorama's System page tells the truth from the start** — its curves
-  began at zero, and the programs using the most memory showed names such as
-  `session-30` or `python3`. The desktop now counts as one line, and services
-  have a readable name. The load no longer overflows its column.
-- **Installing with Kinesis ends without a false alarm** — the installer checked
-  the desktop before it had finished restarting and said it was not working. It
-  now waits for it, and no longer prints a `START_CMD: unbound variable` error.
-- **KFiles moves a folder to another disk** — it only knew how to move files
-  there, and a folder stopped with an error. The folder is now copied, compared
-  with the original, then removed from the first disk. If something in it cannot
-  be read or removed, KFiles says so before copying and offers to go on as
-  administrator.
-- **KFiles no longer looks stuck at the end of a move to another disk** — the
-  bar was full while the copy was still being compared with the original, which
-  can take as long as the copy. That step is now shown and counted. Disk images
-  with empty space count for what they really hold.
-- **Sending a window to the next screen works when workspaces are on ALT** — the
-  shortcut was `ALT + ALT + ;`, the same keys as going to the next screen, so it was
-  never set. It is now `SUPER + ALT + ;`.
-- **Running the tests on Kinesis no longer erases your screens** — `cargo test`
-  started from a Kinesis session wrote to the real `kinesis.db`: screens
-  forgotten, keyboard back to `us`, touchscreen no longer tied to its screen.
-- **Panorama answers the finger** — buttons only gave way under the mouse, and
-  the last one touched stayed lit. Dragging a slider sideways no longer turns
-  the page, and holding it no longer opens the module's settings. With a split
-  screen, the profile icons no longer cover the first zone's header.
-- **Title bars in the Windows 11 and macOS styles on Kinesis** — the desktop
-  only knew the Hyprbars plugin, which Kinesis does not load, so windows had no
-  title bar and Settings hid the choice. Kinesis now draws them in the chosen
-  style: signs on the right for Windows 11, lights on the left for macOS. The
-  Kinesis installed with this desktop draws them, and also resizes windows by
-  their edges.
-- **Touch reaches the Panorama under Kinesis** — the screen chosen for the
-  touchscreen was dropped on the way to Kinesis, which would have used the first
-  monitor instead. It needs a Kinesis that reads touchscreens.
-- **Each screen has its own layout again** — picked in the bar under Kinesis, a
-  layout changed on every screen. It now changes on the screen of that bar, and
-  is kept. Settings → Layouts has a list per screen, to change it or to go back
-  to the default one.
-- **The Panorama video fills its zone on any screen** — under Kinesis, a pinned
-  window counted from the first screen, so the video stood beside its zone, or
-  out of sight. Kinesis now places it on the screen it is asked for.
-- **The Panorama is below the windows** — it was above them, so a window that
-  reached its screen vanished behind it. Nothing can be behind it now. A video
-  or a guest window that no zone shows (another page, a panel open over it)
-  waits in a hidden workspace, its sound goes on, and it comes back with its
-  zone.
-- **Panorama keeps its page dots in the Shortcuts profile** — the page selector
-  at the bottom centre was hidden there, which left no visible way to the other
-  pages. It now shows under the module strip.
-- **Installing Kinesis from source no longer closes `/usr`** — extracting the
-  archive as root set `/usr` and its folders to mode 700 for a moment. If the
-  install stopped right then, no program could start for ordinary users, `sudo`
-  included. The archive now holds files only, and a failing progress animation no
-  longer stops the command it was waiting for (MLG-832).
-- **Installer messages name the applications** — KFiles, KTerm… instead of their
-  package names, and the progress line stays on one line at any terminal width
-  (MLG-833).
-
-### Added
-
+- **A map of the workspaces when you change** — in the middle of the screen, all
+  the workspaces of that screen appear where they stand in its universe (in a
+  row, in a grid, on the plane or around the globe), with their windows, and a
+  frame travels from the one you leave to the one you reach. On the globe it
+  goes over the edge when that is shorter. The map fades on its own and lets
+  clicks and keys through; with reduced motion the frame does not travel.
 - **KTerm: a menu on a pane's handle** — right-click the ⠿ handle of a pane to
   split or maximize it, move it to a new tab or another window, tint it or
   close it, as on a tab (MLG-866).
@@ -315,8 +169,8 @@ and this project adheres to
   [Kinesis](https://github.com/lelabnet-creator/mindlog.kinesis) and needs
   nothing from Hyprland; the two install side by side. Texts,
   `doctor` and the login screen use the name of the desktop that is running.
-  The package is built with `scripts/package.sh --kinesis <folder>` and is not
-  published yet (MLG-793).
+  The package is built with `scripts/package.sh --kinesis <folder>` and joins the
+  releases with this version (MLG-793).
 - **Login screen on Kinesis** — on a machine without Hyprland, the hyprdesk login
   screen runs on Kinesis, and cage is no longer needed there. Sessions whose
   program is not installed (`TryExec`) are no longer offered: on such a machine,
@@ -394,7 +248,6 @@ and this project adheres to
   server or a project is recognized at a glance. The tint applies to every
   pane of the tab, follows the terminal when it moves to another tab or
   window, and holds when the theme changes (MLG-767).
-
 - **Settings → Backup: an overview of your data** — the page now opens on a
   dashboard: one sentence says whether your data is safe, then what is left to
   do, where every copy is (each known repository, active or not: plugged in or
@@ -404,13 +257,11 @@ and this project adheres to
   is not the active one, and from backups made by another restic tool; next to
   the original or in a folder of your choice, up to the whole backup, with its
   progress. When a repository cannot be read, the page says why (MLG-781).
-
 - **HyprFiles: every folder remembers its view** — icons, list, columns or
   gallery, sort order and icon size come back as you left them in the folder,
   after a restart too, and follow a folder renamed or moved in HyprFiles.
   Folders you never set use the default view. *Sort and filter* resets the view
   of the folder; Settings forgets them all or turns this off (MLG-783).
-
 - **Automatic align & color** — a window across two screens can break into a
   step, or change tint, when the layout and the panels disagree. The new button
   in Settings → Screens, next to “Automatic layout”, opens an assistant: choose
@@ -426,6 +277,58 @@ and this project adheres to
 
 ### Changed
 
+- **KNotes opens the outline when you read** — the **Read** view shows the note's
+  outline in the side panel. Leaving it brings back the panel as it was, unless
+  you changed it meanwhile.
+- **The desktop's program is called `kinesis_desktop`, and the login screen
+  KGreeter** — `hyprdesk` and `hyprdesk-greeter` become `kinesis_desktop` and
+  `kgreeter`, which joins the applications in `kapps/`. The earlier names still
+  work: shortcuts, scripts and a login screen already set up need no change. On
+  Hyprland the desktop's command stays `hyprdesk`. Settings folders do not move.
+  Installing again in full mode replaces a login screen that still starts an
+  earlier program (MLG-871).
+- **The theme library is now KThemes** — `hyprdesk-theme-client`, which lets
+  other applications follow the theme, becomes the `kthemes` crate. Only the
+  name changes: an application that uses it replaces the old name in its
+  `Cargo.toml` and in its code.
+- **The infinite plane is now a single plane** — on Kinesis, this universe used
+  to be a grid of workspaces that could grow. Each screen now has one plane
+  without edges: every window floats, the view moves over it like a camera and
+  follows the keyboard to the nearest window, a window held at the edge of the
+  screen takes the view along, and resizing a window pushes the ones stuck to
+  it. The workspace numbers become places on the plane, so the bar and the
+  Panorama keep working, and switching from the grid and back moves nothing
+  (MLG-849).
+- **The touchpad leads the infinite plane** — on Kinesis, three fingers move the
+  view in every direction and it glides on when they leave. Pinching with three
+  fingers, or with two outside a window, zooms the plane around the pointer and
+  stops at 100%. A gesture set in Settings comes first (MLG-852).
+- **The mouse turns the globe** — on Kinesis, once zoomed out, drag the background
+  or an empty screen with the left button, or anything with the right or middle
+  one, to turn the ball; in a row or a grid, the view follows the hand. A plain
+  click still goes where it lands (MLG-867).
+- **The infinite plane is bare** — no screen is drawn on it any more, near or far:
+  only a dot for each place you marked (MLG-860). A window that leaves it for a
+  tiled screen takes that screen's layout instead of staying floating (MLG-864).
+- **The bar's desktop menu asks for the universe first** — on Kinesis, the
+  layout comes after it, and only where it does something: on the infinite plane
+  every window floats, so the menu no longer offers a layout there, and the
+  bar's button says **Infinite plane** instead of a layout that is not in use.
+- **The bar's figures roll** — the volume, the brightness, the clock and the
+  counts on the modules roll to their new value instead of jumping, and a new
+  count grows out of its corner. In the sound and brightness menus and the
+  desktop's control center, the sliders and the **Mute** switch move on a spring
+  (MLG-868).
+- **The login screen moves gently** — the form, then the power buttons, fade in;
+  each question comes in when it is asked; the clock rolls at the minute; a ring
+  turns while the password is checked, and an error shakes its message. Nothing
+  moves with reduced motion, once the screen is installed again from Settings →
+  Login screen (MLG-869).
+- **KApps: the stand-alone applications together, with KChat** — KFiles, KTerm,
+  KPerf, KStore, KNotes, KCalc and KDisk now live in `kapps/`, each under its
+  own name. LYRA's window joins them as **KChat** (it was `hyprpanel-chat`, in
+  mindlog.hyprland_tools) and is updated with the desktop. Commands, packages,
+  settings and the `hyprpanel-chat` command do not change.
 - **The Panorama's Music, Shortcuts and System profiles use the whole strip** —
   Music has the big playback keys and the volume bar of the Video profile, its
   services as large tiles, and a full view of what is playing, with a progress
@@ -489,6 +392,92 @@ and this project adheres to
 
 ### Fixed
 
+- **Monocle can be the default layout on Kinesis** — chosen in Settings →
+  Layouts, it was never passed on to Kinesis, which kept the previous one
+  (MLG-886).
+- **KTerm: drag a tab onto the terminal to split it** — a tab dropped on the
+  terminal of its own window always went to a new window; only another window
+  could be split that way. The tab shown before now comes back while you drag,
+  and dropping near an edge of one of its panes splits it on that side, with
+  the same preview. In the middle of a pane, or outside KTerm, the tab still
+  gets its own window (MLG-865).
+- **LYRA starts Claude Code again with a Corsair XENEON EDGE plugged in** — the
+  screen's serial number ends with a NUL byte, which ended up in the context
+  given to LYRA and stopped Claude Code from starting ("nul byte found in
+  provided data").
+- **KTerm uses much less memory** — about 55 MB less when it opens, and 90 MB
+  less after a lot of output (measured with an NVIDIA card: 170 MB instead of
+  225, 185 instead of 275). It no longer loads OpenGL next to Vulkan, its
+  scrollback takes up to ten times less room, and closing a tab or clearing the
+  scrollback gives the memory back to the system. A program that animates
+  colours no longer makes it grow without end. The other windows of the desktop
+  that draw with Vulkan also skip OpenGL (MLG-848).
+- **The Panorama's curves cost less** — they were redrawn 30 times a second for
+  figures that change once a second, even with the session locked. They now
+  glide at 10 images a second, and stop when nobody can see the screen.
+- **Closing Settings gives the whole screen back** — on Kinesis, changing the
+  layout or the universe of a screen while the Settings or assistant drawer was
+  open left its room reserved after it closed: windows stopped short of the
+  right side. Closing the drawer without changing anything could also lose the
+  layout and the universe of the screen.
+- **The Panorama's System page tells the truth from the start** — its curves
+  began at zero, and the programs using the most memory showed names such as
+  `session-30` or `python3`. The desktop now counts as one line, and services
+  have a readable name. The load no longer overflows its column.
+- **Installing with Kinesis ends without a false alarm** — the installer checked
+  the desktop before it had finished restarting and said it was not working. It
+  now waits for it, and no longer prints a `START_CMD: unbound variable` error.
+- **KFiles moves a folder to another disk** — it only knew how to move files
+  there, and a folder stopped with an error. The folder is now copied, compared
+  with the original, then removed from the first disk. If something in it cannot
+  be read or removed, KFiles says so before copying and offers to go on as
+  administrator.
+- **KFiles no longer looks stuck at the end of a move to another disk** — the
+  bar was full while the copy was still being compared with the original, which
+  can take as long as the copy. That step is now shown and counted. Disk images
+  with empty space count for what they really hold.
+- **Sending a window to the next screen works when workspaces are on ALT** — the
+  shortcut was `ALT + ALT + ;`, the same keys as going to the next screen, so it was
+  never set. It is now `SUPER + ALT + ;`.
+- **Running the tests on Kinesis no longer erases your screens** — `cargo test`
+  started from a Kinesis session wrote to the real `kinesis.db`: screens
+  forgotten, keyboard back to `us`, touchscreen no longer tied to its screen.
+- **Panorama answers the finger** — buttons only gave way under the mouse, and
+  the last one touched stayed lit. Dragging a slider sideways no longer turns
+  the page, and holding it no longer opens the module's settings. With a split
+  screen, the profile icons no longer cover the first zone's header.
+- **Title bars in the Windows 11 and macOS styles on Kinesis** — the desktop
+  only knew the Hyprbars plugin, which Kinesis does not load, so windows had no
+  title bar and Settings hid the choice. Kinesis now draws them in the chosen
+  style: signs on the right for Windows 11, lights on the left for macOS. The
+  Kinesis installed with this desktop draws them, and also resizes windows by
+  their edges.
+- **Touch reaches the Panorama under Kinesis** — the screen chosen for the
+  touchscreen was dropped on the way to Kinesis, which would have used the first
+  monitor instead. It needs a Kinesis that reads touchscreens.
+- **Each screen has its own layout again** — picked in the bar under Kinesis, a
+  layout changed on every screen. It now changes on the screen of that bar, and
+  is kept. Settings → Layouts has a list per screen, to change it or to go back
+  to the default one.
+- **The Panorama video fills its zone on any screen** — under Kinesis, a pinned
+  window counted from the first screen, so the video stood beside its zone, or
+  out of sight. Kinesis now places it on the screen it is asked for.
+- **The Panorama is below the windows** — it was above them, so a window that
+  reached its screen vanished behind it. Nothing can be behind it now. A video
+  or a guest window that no zone shows (another page, a panel open over it)
+  waits in a hidden workspace, its sound goes on, and it comes back with its
+  zone.
+- **Panorama keeps its page dots in the Shortcuts profile** — the page selector
+  at the bottom centre was hidden there, which left no visible way to the other
+  pages. It now shows under the module strip.
+- **Installing Kinesis from source no longer closes `/usr`** — extracting the
+  archive as root set `/usr` and its folders to mode 700 for a moment. If the
+  install stopped right then, no program could start for ordinary users, `sudo`
+  included. The archive now holds files only, and a failing progress animation no
+  longer stops the command it was waiting for (MLG-832).
+- **Installer messages name the applications** — KFiles, KTerm… instead of their
+  package names, and the progress line stays on one line at any terminal width
+  (MLG-833).
 - **Setup assistant on a bare system** — reading the installation plan stopped
   without a word when `localectl` could not answer. The assistant now opens, with
   the default keyboard (MLG-823).
