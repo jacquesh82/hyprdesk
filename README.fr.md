@@ -79,13 +79,16 @@ l'installateur.
 
 | Application | Ce qu'elle fait |
 | --- | --- |
-| **[KFiles](docs/hyprfiles/README.md)** ([dépôt](https://github.com/jacquesh82/kfiles)) | Gestionnaire de fichiers : onglets, quatre vues avec zoom, miniatures des images et des vidéos, Coup d'œil, Informations avec droits d'accès, compression Btrfs et sauvegarde, archives chiffrées, et un comportement hyprdesk, macOS ou Windows 11 en un clic |
-| **[KTerm](docs/hyprterm/README.md)** ([dépôt](https://github.com/jacquesh82/kterm)) | Terminal au moteur de kitty : profils, onglets scindés où le clavier suit la souris, palette de commandes, plugins Lua bridés, images, mots de passe du trousseau |
+| **[KFiles](docs/hyprfiles/README.md)** ([dépôt](https://github.com/jacquesh82/kfiles)) | Gestionnaire de fichiers : onglets, quatre vues avec zoom, miniatures des images et des vidéos, Coup d'œil (modèles 3D compris), copies que l'on met en pause, partitions et formatage, Informations avec droits d'accès, compression Btrfs et sauvegarde, archives chiffrées, et un comportement hyprdesk, macOS ou Windows 11 en un clic |
+| **[KTerm](docs/hyprterm/README.md)** ([dépôt](https://github.com/jacquesh82/kterm)) | Terminal au moteur de kitty : profils, onglets scindés où le clavier suit la souris, compositions enregistrées, une teinte par terminal, palette de commandes, plugins Lua bridés, images, mots de passe du trousseau |
 | **KNotes** ([dépôt](https://github.com/jacquesh82/knotes)) | Éditeur de texte pour les notes, le Markdown et les fichiers de configuration : onglets et fenêtres, explorateur et recherche de fichiers, plan des titres, couleurs syntaxiques (JSON, YAML, XML, TOML, INI), chemin JSON et XPath, mise en forme automatique, sélection en colonne, fichiers de toute taille (des journaux de plusieurs gigaoctets), LYRA et plugins Lua |
 | **KCalc** ([dépôt](https://github.com/jacquesh82/kcalc)) | Calculatrice standard et scientifique, avec le graphe de six fonctions au plus, utilisable aussi au terminal (`hyprcalc '2*(3+4)'`) |
-| **KDisk** | Analyseur d'occupation des disques : anneaux ou carte de n'importe quel dossier, types de fichiers, plus gros fichiers, corbeille en deux clics ; tout l'arbre reste en mémoire, on entre dans un dossier sans attendre. Aussi au terminal (`hyprdisk --print`, `--json`) |
+| **[KDisk](packaging/miroirs/hyprdisk/README.md)** | Analyseur d'occupation des disques : anneaux ou carte de n'importe quel dossier, types de fichiers, plus gros fichiers, corbeille en deux clics, partitions et formatage ; tout l'arbre reste en mémoire, on entre dans un dossier sans attendre. Aussi au terminal (`hyprdisk --print`, `--json`) |
 | **KPerf** ([dépôt](https://github.com/jacquesh82/kperf)) | Moniteur système qui plafonne, gèle ou arrête chaque application comme un groupe |
-| **KStore** (avant-première) | Centre logiciel : parcourt et fouille les dépôts pacman (Arch), avec les descriptions et captures AppStream ; l'installation viendra dans une prochaine version |
+| **[KStore](kapps/kstore/README.md)** (avant-première) | Centre logiciel : parcourt et fouille les dépôts pacman (Arch), avec les descriptions et captures AppStream ; l'installation viendra dans une prochaine version |
+
+Deux autres viennent avec le bureau : **[KChat](kapps/kchat/README.md)**, la
+fenêtre de LYRA, et **[KGreeter](kapps/kgreeter/README.md)**, l'écran de connexion.
 
 | ![KNotes : une note Markdown, le texte à gauche et l'aperçu à droite, à côté de la liste des notes](packaging/miroirs/hyprnote/screenshots/split.png) | ![KCalc en mode scientifique : les touches et l'historique à gauche, trois fonctions tracées en couleurs à droite](packaging/miroirs/hyprcalc/screenshots/scientific.png) |
 | --- | --- |

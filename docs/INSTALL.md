@@ -111,11 +111,11 @@ Arch, `makepkg -si` in [`packaging/hyprfiles/`](../packaging/hyprfiles/) or
 
 KFiles, KTerm, KPerf, KNotes, KCalc and
 HyprIndex (the file index daemon, `crates/hyprdesk-index`) each have their own
-repository ([kinesis-scout](https://github.com/jacquesh82/kfiles),
-[kinesis-term](https://github.com/jacquesh82/kterm),
-[kinesis-perfmon](https://github.com/jacquesh82/kperf),
-[kinesis-note](https://github.com/jacquesh82/knotes),
-[kinesis-calc](https://github.com/jacquesh82/kcalc),
+repository ([kfiles](https://github.com/jacquesh82/kfiles),
+[kterm](https://github.com/jacquesh82/kterm),
+[kperf](https://github.com/jacquesh82/kperf),
+[knotes](https://github.com/jacquesh82/knotes),
+[kcalc](https://github.com/jacquesh82/kcalc),
 [hyprindex](https://github.com/jacquesh82/hyprindex)), with their
 packaging and CI. This repository stays the source of truth: every
 push to `main` touching them is synced by `scripts/miroir.sh`
