@@ -11,7 +11,7 @@ own. All but KGreeter run without the desktop; crates they share with it live in
 | [`kstore`](kstore) | **KStore**, the software center | `hyprstore` | `hyprdesk-store` | [README](kstore/README.md) |
 | [`knotes`](knotes) | **KNotes**, the text editor | `hyprnote` | `hyprdesk-note` | [README](../packaging/miroirs/hyprnote/README.md), [repository](https://github.com/jacquesh82/knotes) |
 | [`kcalc`](kcalc) | **KCalc**, the calculator | `hyprcalc` | `hyprdesk-calc` | [README](../packaging/miroirs/hyprcalc/README.md), [repository](https://github.com/jacquesh82/kcalc) |
-| [`kdisk`](kdisk) | **KDisk**, the disk usage analyzer | `hyprdisk` | `hyprdesk-disk` | [README](../packaging/miroirs/hyprdisk/README.md) |
+| [`kdisk`](kdisk) | **KDisk**, the disk usage analyzer | `hyprdisk` | `hyprdesk-disk` | [README](../packaging/miroirs/hyprdisk/README.md), [repository](https://github.com/jacquesh82/kdisk) |
 | [`kchat`](kchat) | **KChat**, the window of LYRA, the AI assistant | `hyprpanel-chat` | `hyprpanel-chat` | [README](kchat/README.md) |
 | [`kgreeter`](kgreeter) | **KGreeter**, the login screen (greetd) | `kgreeter` | `kgreeter` | [README](kgreeter/README.md) |
 

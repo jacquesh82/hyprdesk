@@ -109,13 +109,14 @@ Arch, `makepkg -si` in [`packaging/hyprfiles/`](../packaging/hyprfiles/) or
 
 ## Public mirrors
 
-KFiles, KTerm, KPerf, KNotes, KCalc and
+KFiles, KTerm, KPerf, KNotes, KCalc, KDisk and
 HyprIndex (the file index daemon, `crates/hyprdesk-index`) each have their own
 repository ([kfiles](https://github.com/jacquesh82/kfiles),
 [kterm](https://github.com/jacquesh82/kterm),
 [kperf](https://github.com/jacquesh82/kperf),
 [knotes](https://github.com/jacquesh82/knotes),
 [kcalc](https://github.com/jacquesh82/kcalc),
+[kdisk](https://github.com/jacquesh82/kdisk),
 [hyprindex](https://github.com/jacquesh82/hyprindex)), with their
 packaging and CI. This repository stays the source of truth: every
 push to `main` touching them is synced by `scripts/miroir.sh`

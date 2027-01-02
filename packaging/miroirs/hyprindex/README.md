@@ -26,7 +26,7 @@ desktop for [Hyprland](https://hyprland.org) and for
 [Kinesis](https://github.com/lelabnet-creator/mindlog.kinesis), where it serves the
 launcher's `:f` search, KFiles and the file chooser. It also runs on its own, in any Linux session.
 
-The others of the family: [KFiles](https://github.com/jacquesh82/kfiles) · [KTerm](https://github.com/jacquesh82/kterm) · [KNotes](https://github.com/jacquesh82/knotes) · [KCalc](https://github.com/jacquesh82/kcalc) · [KDisk](https://github.com/jacquesh82/hyprdesk/tree/main/packaging/miroirs/hyprdisk) · [KPerf](https://github.com/jacquesh82/kperf) · [KStore](https://github.com/jacquesh82/hyprdesk/tree/main/kapps/kstore).
+The others of the family: [KFiles](https://github.com/jacquesh82/kfiles) · [KTerm](https://github.com/jacquesh82/kterm) · [KNotes](https://github.com/jacquesh82/knotes) · [KCalc](https://github.com/jacquesh82/kcalc) · [KDisk](https://github.com/jacquesh82/kdisk) · [KPerf](https://github.com/jacquesh82/kperf) · [KStore](https://github.com/jacquesh82/hyprdesk/tree/main/kapps/kstore).
 
 > **This repository is a mirror.** HyprIndex is developed in the hyprdesk
 > repository (`crates/hyprdesk-index`), which is the source of truth. Every

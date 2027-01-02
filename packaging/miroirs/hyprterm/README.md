@@ -27,7 +27,7 @@ its own on any Wayland desktop and on Windows 11 x64. When
 hyprdesk is there, KTerm follows its theme live (16 ANSI colors, accent,
 font) and its `SUPER + Return` shortcut opens it.
 
-The others of the family: [KFiles](https://github.com/jacquesh82/kfiles) · [KNotes](https://github.com/jacquesh82/knotes) · [KCalc](https://github.com/jacquesh82/kcalc) · [KDisk](https://github.com/jacquesh82/hyprdesk/tree/main/packaging/miroirs/hyprdisk) · [KPerf](https://github.com/jacquesh82/kperf) · [KStore](https://github.com/jacquesh82/hyprdesk/tree/main/kapps/kstore) · [HyprIndex](https://github.com/jacquesh82/hyprindex).
+The others of the family: [KFiles](https://github.com/jacquesh82/kfiles) · [KNotes](https://github.com/jacquesh82/knotes) · [KCalc](https://github.com/jacquesh82/kcalc) · [KDisk](https://github.com/jacquesh82/kdisk) · [KPerf](https://github.com/jacquesh82/kperf) · [KStore](https://github.com/jacquesh82/hyprdesk/tree/main/kapps/kstore) · [HyprIndex](https://github.com/jacquesh82/hyprindex).
 
 > **This repository is a mirror.** KTerm is developed in the hyprdesk
 > repository (`kapps/kterm`, `crates/hyprterm-*`), which is the
