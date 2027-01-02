@@ -184,6 +184,36 @@ impl App {
 
     // ---- Plan ----
 
+    /// Change la façon de voir la note. La lecture ouvre le plan dans le
+    /// volet ; la quitter rend le volet d'avant, s'il n'a pas été changé
+    /// entre-temps.
+    pub(super) fn passer_en(&mut self, a: Affichage) {
+        let avant = std::mem::replace(&mut self.config.affichage, a);
+        let c = &mut self.config;
+        match (avant == Affichage::Lecture, a == Affichage::Lecture) {
+            (false, true) => {
+                self.volet_avant_lecture = Some((c.vue, c.volet));
+                (c.vue, c.volet) = (Vue::Plan, true);
+            }
+            (true, false) => {
+                if let Some(v) = self.volet_avant_lecture.take()
+                    && (c.vue, c.volet) == (Vue::Plan, true)
+                {
+                    (c.vue, c.volet) = v;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Lancé en lecture, le volet montre le plan de la note ; fermé, il le
+    /// reste.
+    pub(super) fn plan_au_lancement(&mut self) {
+        if self.config.affichage == Affichage::Lecture && self.note.markdown {
+            self.config.vue = Vue::Plan;
+        }
+    }
+
     pub fn voit_plan(&self) -> bool {
         self.config.vue == Vue::Plan && self.config.volet
     }

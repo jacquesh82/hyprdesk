@@ -34,6 +34,8 @@ pub enum Kind {
     Office,
     Video,
     Audio,
+    /// Modèle 3D (GLB), qu'on tourne à la souris.
+    Modèle,
     Dir,
     /// Rien à montrer du contenu : la fiche (icône, nom, taille, date, chemin).
     Other,
@@ -87,11 +89,15 @@ pub fn kind_of(name: &str, mime: Option<&str>, is_dir: bool) -> Option<Kind> {
             return Some(Kind::Image { animated: false });
         }
         "pdf" => return Some(Kind::Pdf),
+        "glb" => return Some(Kind::Modèle),
         _ => {}
     }
     let mime = mime?;
     if mime == "application/pdf" {
         return Some(Kind::Pdf);
+    }
+    if mime == "model/gltf-binary" {
+        return Some(Kind::Modèle);
     }
     if mime == "image/svg+xml" {
         return Some(Kind::Vector);
@@ -1509,6 +1515,11 @@ mod tests {
             Some(Kind::Image { animated: true })
         );
         assert_eq!(kind_of("logo.svg", None, false), Some(Kind::Vector));
+        assert_eq!(kind_of("Île.GLB", None, false), Some(Kind::Modèle));
+        assert_eq!(
+            kind_of("île", Some("model/gltf-binary"), false),
+            Some(Kind::Modèle)
+        );
         assert_eq!(kind_of("doc.pdf", None, false), Some(Kind::Pdf));
         assert_eq!(
             kind_of("film.mkv", Some("video/x-matroska"), false),

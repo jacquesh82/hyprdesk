@@ -12,6 +12,23 @@ and this project adheres to
 
 ### Added
 
+- **3D models in Quick Look** — Space on a `.glb` file shows the model, on the
+  desktop, in the file dialog and in KFiles. Drag to turn it, scroll or pinch to
+  zoom, drag with the right or middle button (or two fingers) to move it,
+  double-click to go back to the first view. It needs no tool and no graphics
+  card. The model is shown at rest: its animations do not play.
+- **Five layouts that keep what you arranged** — on Kinesis, going from one
+  layout to another and back loses nothing: sizes, order and places return, for
+  each workspace. Tiles never go below the smallest size of their window, and
+  resize together. `ALT + CTRL + L` goes to the next layout of the screen
+  (MLG-873 to MLG-879).
+- **Islands on the free plane** — on Kinesis, windows that go together can be
+  named, moved and laid out as one: `ALT + I` makes an island of the active
+  window and those stuck to it, `ALT + SHIFT + I` undoes it, `ALT + CTRL + I`
+  changes its layout, and `ALT + CTRL + SHIFT` with the left button drags it
+  (MLG-881).
+- **A map of the free plane** — on Kinesis, `ALT + N` shows it in a corner; a
+  click leads the view there. It stays off until you ask (MLG-882).
 - **A map of the workspaces when you change** — in the middle of the screen, all
   the workspaces of that screen appear where they stand in its universe (in a
   row, in a grid, on the plane or around the globe), with their windows, and a
@@ -260,6 +277,9 @@ and this project adheres to
 
 ### Changed
 
+- **KNotes opens the outline when you read** — the **Read** view shows the note's
+  outline in the side panel. Leaving it brings back the panel as it was, unless
+  you changed it meanwhile.
 - **The desktop's program is called `kinesis_desktop`, and the login screen
   KGreeter** — `hyprdesk` and `hyprdesk-greeter` become `kinesis_desktop` and
   `kgreeter`, which joins the applications in `kapps/`. The earlier names still
@@ -372,6 +392,9 @@ and this project adheres to
 
 ### Fixed
 
+- **Monocle can be the default layout on Kinesis** — chosen in Settings →
+  Layouts, it was never passed on to Kinesis, which kept the previous one
+  (MLG-886).
 - **KTerm: drag a tab onto the terminal to split it** — a tab dropped on the
   terminal of its own window always went to a new window; only another window
   could be split that way. The tab shown before now comes back while you drag,

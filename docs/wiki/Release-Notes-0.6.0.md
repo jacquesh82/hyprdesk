@@ -46,6 +46,10 @@ updates and D-Bus: updating is recommended.
 - **Each screen has its own layout, workspaces and universe**: a row, a grid, a
   globe, or an infinite plane where every window floats and the view moves like
   a camera. Three fingers lead it, and the mouse turns the globe.
+- **Five layouts** — dwindle, master, scrolling, monocle and free — keep what you
+  arranged when you go from one to another. `ALT + CTRL + L` takes the next one.
+- **On the free plane**, `ALT + I` makes an island of windows that move and
+  settle together, and `ALT + N` shows a map in a corner.
 - **A map of the workspaces** appears for a moment when you change.
 - Not there yet: the night light.
 
@@ -102,6 +106,7 @@ trash in two clicks. In the terminal: `hyprdisk --print` and `--json`.
   level by level, up to 5 million items; an incomplete search says so.
 - **Tabs that look like tabs**, a **Location** column for search results,
   recent files and the trash, and a menu on the volumes of the side bar.
+- **3D models** (`.glb`) in Quick Look: Space shows the model, drag to turn it.
 - ***Show in folder*** from a browser or a chat application opens KFiles
   when it is your file manager, even if Nautilus or Dolphin is installed.
 
@@ -122,7 +127,8 @@ trash in two clicks. In the terminal: `hyprdisk --print` and `--json`.
 ## KNotes, KTerm, LYRA, the bar
 
 - **KNotes**: select and copy in the Markdown preview, copy a block, a
-  section or the whole document, and an outline of the headings.
+  section or the whole document, and an outline of the headings,
+  which opens by itself in the **Read** view.
 - **KTerm**: tint a terminal in one of eight colors to recognize a server
   at a glance. `Ctrl` + click on a path works inside programs that take the
   mouse, such as Claude Code, vim or htop. A graphics card that stops

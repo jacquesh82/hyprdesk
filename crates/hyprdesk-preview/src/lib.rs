@@ -11,13 +11,20 @@
 //! - [`dirstats`] : occupation d'un dossier (MLG-417) et son cache ;
 //! - [`media_player`] : le lecteur des sons et des vidéos (MLG-437), un
 //!   processus à part, et son protocole ;
+//! - [`modele`], [`rendu3d`] : un modèle 3D (GLB) lu et dessiné ;
+//!   `visionneuse` (facultatif, seul à dépendre d'iced) : le widget qui le
+//!   fait tourner ;
 //! - [`categories`] : catégories de fichiers d'après l'extension.
 
 pub mod categories;
 pub mod dirstats;
 pub mod media_player;
+pub mod modele;
 pub mod quicklook;
 pub mod rendu;
+pub mod rendu3d;
+#[cfg(feature = "visionneuse")]
+pub mod visionneuse;
 
 // Traductions : `crate::tr!` et `crate::i18n` comme dans hyprdesk.
 pub use hyprdesk_i18n as i18n;

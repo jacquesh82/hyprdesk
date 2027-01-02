@@ -45,7 +45,7 @@ struct Preview {
     dialogue: super::filechooser::Dialogue,
 }
 
-const SCENES: [&str; 284] = [
+const SCENES: [&str; 285] = [
     "desktop",
     "typography",
     "icons",
@@ -347,6 +347,7 @@ const SCENES: [&str; 284] = [
     // Coup d'œil (MLG-416) : un document de bureautique converti par
     // LibreOffice, ses pages qui défilent.
     "coup-doeil-document",
+    "coup-doeil-modele",
     // Dialogue de fichiers hyprdesk (MLG-380) : ouvrir, filtres et options
     // de l'application ; enregistrer, la confirmation avant d'écraser.
     "dialogue-fichiers-ouvrir",
@@ -6770,6 +6771,61 @@ feuille de style et image relatives comprises.</p>\n<img src=photo.jpg alt=''>\n
 const SAMPLE_CSS: &str = "body { font-family: sans-serif; margin: 40px; \
 background: #f6f2ea; color: #222; } h1 { color: #2a5bb0; } \
 img { max-width: 100%; border-radius: 12px; }";
+
+/// Un modèle 3D de démonstration (GLB) : un anneau à facettes, ses couleurs
+/// portées par ses sommets.
+fn sample_glb() -> Vec<u8> {
+    use std::f32::consts::TAU;
+    const TOUR: u16 = 36;
+    const TUBE: u16 = 14;
+    let (mut positions, mut couleurs, mut indices) = (Vec::new(), Vec::new(), Vec::new());
+    for i in 0..TOUR {
+        let (sa, ca) = (TAU * f32::from(i) / f32::from(TOUR)).sin_cos();
+        for j in 0..TUBE {
+            let (sb, cb) = (TAU * f32::from(j) / f32::from(TUBE)).sin_cos();
+            let r = 1.0 + 0.42 * cb;
+            for x in [r * ca, 0.42 * sb, -r * sa] {
+                positions.extend(x.to_le_bytes());
+            }
+            for x in [0.15 + 0.35 * (1.0 + ca), 0.35, 0.3 + 0.35 * (1.0 + sa)] {
+                couleurs.extend(x.to_le_bytes());
+            }
+            let s = |i: u16, j: u16| (i % TOUR) * TUBE + j % TUBE;
+            let (a, b, c, d) = (s(i, j), s(i + 1, j), s(i, j + 1), s(i + 1, j + 1));
+            for k in [a, b, c, c, b, d] {
+                indices.extend(k.to_le_bytes());
+            }
+        }
+    }
+    let (n, k) = (positions.len(), indices.len());
+    let mut json = format!(
+        r#"{{"asset":{{"version":"2.0"}},"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0}}],
+"meshes":[{{"primitives":[{{"attributes":{{"POSITION":0,"COLOR_0":1}},"indices":2}}]}}],
+"buffers":[{{"byteLength":{total}}}],"bufferViews":[{{"buffer":0,"byteLength":{n}}},
+{{"buffer":0,"byteOffset":{n},"byteLength":{n}}},{{"buffer":0,"byteOffset":{suite},"byteLength":{k}}}],
+"accessors":[{{"bufferView":0,"componentType":5126,"count":{sommets},"type":"VEC3"}},
+{{"bufferView":1,"componentType":5126,"count":{sommets},"type":"VEC3"}},
+{{"bufferView":2,"componentType":5123,"count":{coins},"type":"SCALAR"}}]}}"#,
+        total = 2 * n + k,
+        suite = 2 * n,
+        sommets = n / 12,
+        coins = k / 2,
+    )
+    .into_bytes();
+    json.resize(json.len().next_multiple_of(4), b' ');
+    let bin = [positions, couleurs, indices].concat();
+    let mot = |n: usize| (n as u32).to_le_bytes();
+    let mut out = b"glTF".to_vec();
+    out.extend(mot(2));
+    out.extend(mot(28 + json.len() + bin.len()));
+    out.extend(mot(json.len()));
+    out.extend(b"JSON");
+    out.extend(json);
+    out.extend(mot(bin.len()));
+    out.extend(b"BIN\0");
+    out.extend(bin);
+    out
+}
 
 /// Un PDF d'une page A5, un titre et deux lignes, à la table de renvois
 /// calculée.

@@ -140,8 +140,8 @@ generic name, keywords, and command (“scout”, “files”…).
 Press **Space** on a file for **Quick Look**, a real window you move with
 `ALT + drag`. It shows images, PDFs, office documents (first pages through
 LibreOffice), web pages as rendered (Firefox headless, network and
-JavaScript off), and plays video and audio with a seek bar, volume, and
-`K` to pause. On a folder, it charts what takes the space, by category and
+JavaScript off), 3D models (GLB) you turn with the mouse, and plays video
+and audio with a seek bar, volume, and `K` to pause. On a folder, it charts what takes the space, by category and
 subfolder. A loading indicator appears when a preview takes time.
 
 Every app's **Open** and **Save** dialog is hyprdesk's: a real window
