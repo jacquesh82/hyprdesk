@@ -2621,7 +2621,7 @@ impl App {
                     };
                     // Sans image : icône générique plutôt qu'un « ? ».
                     let img: Element<'_, Msg> = self
-                        .tray_icon(t, isz, alpha)
+                        .tray_icon(t, isz, fg, alpha)
                         .or_else(|| self.icon_named("application-x-executable-symbolic", isz, fg))
                         .unwrap_or_else(|| {
                             self.label(
@@ -2987,8 +2987,13 @@ impl App {
         &self,
         t: &crate::tray::TrayItem,
         size: f32,
+        fg: Color,
         alpha: f32,
     ) -> Option<Element<'_, Msg>> {
+        // Outil du système : glyphe de la barre, au trait de ses voisins.
+        if let Some(glyph) = t.glyph() {
+            return self.icon_named_weighted(glyph, size, fg, LABEL_WEIGHT);
+        }
         if let Some((_, h)) = self.tray_imgs.get(&t.key) {
             return Some(
                 iced::widget::image(h.clone())
@@ -2999,7 +3004,11 @@ impl App {
             );
         }
         let name = t.icon_name.as_deref()?;
-        // Les icônes de la zone de notification gardent leurs couleurs.
+        // Une icône symbolique n'a pas de couleur à elle : celle de la barre.
+        if name.ends_with("-symbolic") {
+            return self.icon_named_weighted(name, size, fg, LABEL_WEIGHT);
+        }
+        // Les icônes des autres applications gardent leurs couleurs.
         match self.named_icons.get(name).copied().unwrap_or(IconImg::None) {
             IconImg::None => None,
             img => self.img_element(img, size, alpha),
