@@ -1,4 +1,6 @@
 //! Mouvement local de la barre : dessin et redessins uniquement pendant le geste.
+//! Positions sur les ressorts de `wonderful_iced` (un geste repris en route
+//! garde sa vitesse), opacités en fondu.
 //! Les dispositions et les boîtes de clic ne suivent jamais les transformations.
 use std::time::{Duration, Instant};
 
@@ -7,6 +9,7 @@ use iced::advanced::{
     widget::{Tree, tree},
 };
 use iced::{Border, Color, Element, Event, Length, Rectangle, Size, Transformation, Vector};
+use wonderful_iced::motion::{Pace, Spring};
 
 use crate::ui::{Fade, Msg};
 
@@ -151,22 +154,96 @@ pub(in crate::ui) fn surface<'a>(
     })
 }
 
+/// Pixels par unité de ressort : il s'arrête à un millième d'unité, soit un
+/// dixième de pixel. Compté en pixels, il redessinerait la barre pour rien.
+const UNIT: f32 = 100.0;
+
+/// Allure d'un ressort qui dure `share` fois `duration` ; immédiate sans
+/// mouvement ou en mouvement réduit.
+fn pace(duration: Duration, share: f32, bounce: f32) -> Pace {
+    Pace {
+        duration: duration.mul_f32(share),
+        bounce,
+    }
+    .effective()
+}
+
+/// Les deux bords de la capsule sur un axe. Celui de devant part plus vite :
+/// elle s'étire en route comme une goutte, puis se rassemble.
+#[derive(Clone, Copy, Debug)]
+struct Span {
+    near: Spring,
+    far: Spring,
+}
+
+impl Span {
+    fn rest(at: f32, length: f32) -> Self {
+        Self {
+            near: Spring::rest(at / UNIT),
+            far: Spring::rest((at + length) / UNIT),
+        }
+    }
+
+    fn retarget(&mut self, at: f32, length: f32, now: Instant, duration: Duration) {
+        let (near, far) = (at / UNIT, (at + length) / UNIT);
+        let lead = pace(duration, 0.9, 0.15);
+        let follow = pace(duration, 1.4, 0.1);
+        let forward = near > self.near.target();
+        self.near
+            .retarget(near, if forward { follow } else { lead }, now);
+        self.far
+            .retarget(far, if forward { lead } else { follow }, now);
+    }
+
+    /// Début et longueur, en pixels.
+    fn value(&self, now: Instant) -> (f32, f32) {
+        let (near, far) = (self.near.value(now), self.far.value(now));
+        (near * UNIT, ((far - near) * UNIT).max(0.0))
+    }
+
+    fn done(&self, now: Instant) -> bool {
+        self.near.done(now) && self.far.done(now)
+    }
+}
+
+/// Course de la capsule vers `to`.
 #[derive(Clone, Copy, Debug)]
 struct Travel {
-    from: Rectangle,
     to: Rectangle,
-    fade: Fade,
+    x: Span,
+    y: Span,
 }
 
 impl Travel {
-    fn value(self, now: Instant) -> Rectangle {
-        let t = self.fade.value(now);
-        Rectangle {
-            x: self.from.x + (self.to.x - self.from.x) * t,
-            y: self.from.y + (self.to.y - self.from.y) * t,
-            width: self.from.width + (self.to.width - self.from.width) * t,
-            height: self.from.height + (self.to.height - self.from.height) * t,
+    fn rest(to: Rectangle) -> Self {
+        Self {
+            to,
+            x: Span::rest(to.x, to.width),
+            y: Span::rest(to.y, to.height),
         }
+    }
+
+    fn retarget(&mut self, to: Rectangle, now: Instant, duration: Duration) {
+        self.to = to;
+        self.x.retarget(to.x, to.width, now, duration);
+        self.y.retarget(to.y, to.height, now, duration);
+    }
+
+    fn value(&self, now: Instant) -> Rectangle {
+        if self.done(now) {
+            return self.to;
+        }
+        let ((x, width), (y, height)) = (self.x.value(now), self.y.value(now));
+        Rectangle {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    fn done(&self, now: Instant) -> bool {
+        self.x.done(now) && self.y.done(now)
     }
 }
 
@@ -175,8 +252,8 @@ struct State {
     anchor: Option<(iced::window::Id, String, Rectangle)>,
     travel: Option<Travel>,
     visibility: Option<Fade>,
-    press: Option<Fade>,
-    lift: Option<Fade>,
+    press: Option<Spring>,
+    lift: Option<Spring>,
 }
 
 impl State {
@@ -184,17 +261,14 @@ impl State {
         if let Some(to) = target
             && self.travel.is_none_or(|t| t.to != to)
         {
-            let from = self.travel.map_or(to, |t| t.value(now));
-            self.travel = Some(Travel {
-                from,
-                to,
-                fade: Fade {
-                    from: 0.0,
-                    to: 1.0,
-                    start: now,
-                    dur: duration,
-                },
-            });
+            // Invisible, elle naît sur place au lieu de traverser la barre.
+            let hidden = self
+                .visibility
+                .is_none_or(|f| f.to == 0.0 && f.value(now) <= 0.0);
+            match &mut self.travel {
+                Some(travel) if !hidden => travel.retarget(to, now, duration),
+                travel => *travel = Some(Travel::rest(to)),
+            }
         }
         let to = if target.is_some() { 1.0 } else { 0.0 };
         if self.visibility.is_none_or(|f| f.to != to) {
@@ -211,19 +285,24 @@ impl State {
         self.visibility.is_some_and(|f| !f.done(now))
             || self.press.is_some_and(|f| !f.done(now))
             || self.lift.is_some_and(|f| !f.done(now))
-            || self.travel.is_some_and(|t| !t.fade.done(now))
+            || self.travel.is_some_and(|t| !t.done(now))
     }
 
     /// Recible la montée de la touche : elle part toujours de la hauteur
     /// affichée, les changements rapides convergent sans rejouer les étapes.
     fn retarget_lift(&mut self, to: f32, now: Instant, dur: Duration) {
-        if self.lift.is_none_or(|f| f.to != to) {
-            self.lift = Some(Fade {
-                from: self.lift.map_or(0.0, |f| f.value(now)),
-                to,
-                start: now,
-                dur,
-            });
+        let lift = self.lift.get_or_insert_with(|| Spring::rest(0.0));
+        if lift.target() != to {
+            lift.retarget(to, pace(dur, 1.0, 0.2), now);
+        }
+    }
+
+    /// L'appui s'enfonce net ; relâché, il revient avec un léger rebond.
+    fn retarget_press(&mut self, to: f32, now: Instant, dur: Duration) {
+        let press = self.press.get_or_insert_with(|| Spring::rest(0.0));
+        if press.target() != to {
+            let (share, bounce) = if to > 0.0 { (1.0, 0.0) } else { (1.8, 0.35) };
+            press.retarget(to, pace(dur, share, bounce), now);
         }
     }
 }
@@ -336,15 +415,8 @@ impl Widget<Msg, iced::Theme, iced::Renderer> for Motion<'_> {
                 }
                 _ => None,
             };
-            if let Some(to) = to
-                && state.press.is_none_or(|f| f.to != to)
-            {
-                state.press = Some(Fade {
-                    from: state.press.map_or(0.0, |f| f.value(now)),
-                    to,
-                    start: now,
-                    dur: self.duration.min(Duration::from_millis(90)),
-                });
+            if let Some(to) = to {
+                state.retarget_press(to, now, self.duration.min(Duration::from_millis(90)));
             }
         }
         if let Some(dur) = self.lift {
@@ -445,7 +517,7 @@ impl Widget<Msg, iced::Theme, iced::Renderer> for Motion<'_> {
         let lift = self.lift.map_or(0.0, |_| {
             state.lift.map_or(0.0, |f| {
                 if self.duration.is_zero() {
-                    f.to
+                    f.target()
                 } else {
                     f.value(now)
                 }
@@ -553,50 +625,112 @@ impl Widget<Msg, iced::Theme, iced::Renderer> for Motion<'_> {
 mod tests {
     use super::*;
     use iced::Point;
-    #[test]
-    fn retargets_from_the_visible_position_and_stops() {
-        let now = Instant::now();
-        let duration = Duration::from_millis(180);
-        let a = Rectangle::new(Point::ORIGIN, Size::new(28.0, 28.0));
-        let b = a + Vector::new(100.0, 0.0);
-        let c = a + Vector::new(200.0, 0.0);
-        let mut s = State::default();
-        s.retarget(Some(a), now, duration);
-        s.retarget(Some(b), now, duration);
-        let halfway = now + Duration::from_millis(90);
-        let visible = s.travel.unwrap().value(halfway);
-        s.retarget(Some(c), halfway, duration);
-        assert_eq!(s.travel.unwrap().value(halfway), visible);
-        assert!(!s.animating(halfway + duration));
-        s.retarget(None, halfway + duration, duration);
-        assert_eq!(s.visibility.unwrap().to, 0.0);
-        assert!(!s.animating(halfway + duration * 2));
+
+    const DUR: Duration = Duration::from_millis(180);
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
     }
+
+    /// Une touche de 28 px, à `x`.
+    fn key(x: f32) -> Rectangle {
+        Rectangle::new(Point::new(x, 0.0), Size::new(28.0, 28.0))
+    }
+
+    #[test]
+    fn la_capsule_reprend_sa_course_sans_saut_et_s_arrete() {
+        let now = Instant::now();
+        let mut s = State::default();
+        s.retarget(Some(key(0.0)), now, DUR);
+        s.retarget(Some(key(100.0)), now + ms(200), DUR);
+        let half = now + ms(260);
+        let (before, speed) = (
+            s.travel.unwrap().value(half),
+            s.travel.unwrap().x.far.sample(half).1,
+        );
+        assert!(before.x > 0.0 && before.x < 100.0, "{before:?}");
+        // Reprise en route : même place, même vitesse.
+        s.retarget(Some(key(200.0)), half, DUR);
+        let after = s.travel.unwrap().value(half);
+        assert!((after.x - before.x).abs() < 0.01 && (after.width - before.width).abs() < 0.01);
+        assert!((s.travel.unwrap().x.far.sample(half).1 - speed).abs() < 0.01);
+        // Plus aucun redessin une demi-seconde après, exactement à sa place.
+        assert!(!s.animating(half + ms(600)));
+        assert_eq!(s.travel.unwrap().value(half + ms(600)), key(200.0));
+        s.retarget(None, half + ms(600), DUR);
+        assert_eq!(s.visibility.unwrap().to, 0.0);
+        assert!(!s.animating(half + ms(900)));
+    }
+
+    #[test]
+    fn la_capsule_s_etire_vers_sa_cible_dans_les_deux_sens() {
+        for (from, to) in [(0.0, 100.0), (100.0, 0.0)] {
+            let now = Instant::now();
+            let mut s = State::default();
+            s.retarget(Some(key(from)), now, DUR);
+            s.retarget(Some(key(to)), now + ms(200), DUR);
+            let travel = s.travel.unwrap();
+            assert!(travel.value(now + ms(260)).width > 32.0, "{from} vers {to}");
+            for n in 0..700 {
+                let r = travel.value(now + ms(200 + n));
+                assert!(r.width > 20.0, "écrasée à {n} ms : {r:?}");
+                assert!(
+                    r.x > -4.0 && r.x + r.width < 132.0,
+                    "sortie à {n} ms : {r:?}"
+                );
+                assert_eq!(r.height, 28.0);
+            }
+        }
+    }
+
+    #[test]
+    fn la_capsule_disparue_renait_sous_le_pointeur() {
+        let now = Instant::now();
+        let mut s = State::default();
+        s.retarget(Some(key(0.0)), now, DUR);
+        s.retarget(None, now + ms(300), DUR);
+        s.retarget(Some(key(900.0)), now + ms(900), DUR);
+        assert_eq!(s.travel.unwrap().value(now + ms(900)), key(900.0));
+    }
+
     #[test]
     fn no_motion_uses_the_target_immediately() {
         let now = Instant::now();
-        let b = Rectangle::new(Point::new(24.0, 0.0), Size::new(28.0, 28.0));
         let mut s = State::default();
-        s.retarget(Some(b), now, Duration::ZERO);
-        assert_eq!(s.travel.unwrap().value(now), b);
+        s.retarget(Some(key(24.0)), now, Duration::ZERO);
+        s.retarget(Some(key(90.0)), now, Duration::ZERO);
+        s.retarget_press(1.0, now, Duration::ZERO);
+        assert_eq!(s.travel.unwrap().value(now), key(90.0));
         assert_eq!(s.visibility.unwrap().value(now), 1.0);
         assert!(!s.animating(now));
     }
+
     #[test]
     fn la_touche_redescend_de_sa_hauteur_affichee() {
         let now = Instant::now();
-        let dur = Duration::from_millis(170);
+        let dur = ms(170);
         let mut s = State::default();
         s.retarget_lift(1.0, now, dur);
-        let half = now + Duration::from_millis(85);
+        let half = now + ms(60);
         let visible = s.lift.unwrap().value(half);
-        // La redescense part de la hauteur affichée (convergence rapide).
+        assert!(visible > 0.1 && visible < 1.0);
+        // La redescente part de la hauteur affichée.
         s.retarget_lift(0.0, half, dur);
-        let f = s.lift.unwrap();
-        assert_eq!(f.value(half), visible);
-        assert_eq!(f.to, 0.0);
+        assert!((s.lift.unwrap().value(half) - visible).abs() < 1e-4);
+        assert_eq!(s.lift.unwrap().target(), 0.0);
         // Sans mouvement : la touche saute à sa hauteur cible.
         s.retarget_lift(1.0, half, Duration::ZERO);
         assert_eq!(s.lift.unwrap().value(half), 1.0);
+    }
+
+    #[test]
+    fn l_appui_revient_et_s_arrete() {
+        let now = Instant::now();
+        let mut s = State::default();
+        s.retarget_press(1.0, now, ms(90));
+        assert!(s.press.unwrap().value(now + ms(90)) > 0.9);
+        s.retarget_press(0.0, now + ms(90), ms(90));
+        assert!(!s.animating(now + ms(700)));
+        assert_eq!(s.press.unwrap().value(now + ms(700)), 0.0);
     }
 }
