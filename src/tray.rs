@@ -186,6 +186,8 @@ pub struct TrayItem {
     pub key: String,
     pub bus: String,
     pub path: String,
+    /// Nom que se donne l'application (`nm-applet`, `CopyQ_copyq`…).
+    pub id: String,
     pub title: String,
     pub icon_name: Option<String>,
     pub icon_theme_path: Option<String>,
@@ -195,6 +197,53 @@ pub struct TrayItem {
     pub item_is_menu: bool,
     /// `Passive` : l'application demande à être masquée.
     pub passive: bool,
+}
+
+impl TrayItem {
+    /// Glyphe de la barre pour cet élément, s'il en a un.
+    pub fn glyph(&self) -> Option<&'static str> {
+        bar_glyph(&self.id, self.icon_name.as_deref().unwrap_or_default())
+    }
+}
+
+/// Glyphe du jeu de la barre qui remplace l'icône en couleur d'un outil du
+/// système : réseau (nm-applet), Bluetooth (Blueman), presse-papiers (CopyQ).
+/// L'état que dit le nom de l'icône est gardé. `None` : l'application garde
+/// son image, sa marque.
+pub fn bar_glyph(id: &str, icon: &str) -> Option<&'static str> {
+    let id = id.to_ascii_lowercase();
+    let icon = icon.strip_suffix("-symbolic").unwrap_or(icon);
+    if id.starts_with("copyq") {
+        return Some("edit-paste-symbolic");
+    }
+    if id.starts_with("blueman") || icon.starts_with("blueman") {
+        return Some(if icon.ends_with("-disabled") {
+            "bluetooth-disabled-symbolic"
+        } else if icon.ends_with("-active") {
+            "bluetooth-active-symbolic"
+        } else {
+            "bluetooth-symbolic"
+        });
+    }
+    let nm = icon.strip_prefix("nm-")?;
+    if let Some(signal) = nm.strip_prefix("signal-") {
+        // `nm-signal-75`, `nm-signal-75-secure` : mêmes seuils que le widget
+        // Réseau.
+        let n: u32 = signal.split('-').next()?.parse().ok()?;
+        return Some(match n {
+            75.. => "network-wireless-signal-excellent-symbolic",
+            50.. => "network-wireless-signal-good-symbolic",
+            25.. => "network-wireless-signal-ok-symbolic",
+            _ => "network-wireless-signal-weak-symbolic",
+        });
+    }
+    match nm {
+        "no-connection" => Some("network-offline-symbolic"),
+        "device-wired" | "device-wired-secure" => Some("network-wired-symbolic"),
+        "device-wireless" | "adhoc" => Some("network-wireless-symbolic"),
+        // Connexion en cours, VPN, mobile : pas de glyphe qui le dise.
+        _ => None,
+    }
 }
 
 /// `":1.42/org/ayatana/NotificationItem/x"` ou `"org.kde.StatusNotifierItem-12-1"`.
@@ -301,10 +350,11 @@ async fn item(conn: &zbus::Connection, service: &str) -> Option<TrayItem> {
     let title = p
         .title
         .filter(|s| !s.trim().is_empty())
-        .or(p.id)
+        .or_else(|| p.id.clone())
         .unwrap_or_default();
     Some(TrayItem {
         key: format!("{bus}{path}"),
+        id: p.id.unwrap_or_default(),
         title,
         icon_name: p.icon_name.filter(|s| !s.is_empty()),
         icon_theme_path: p.icon_theme_path.filter(|s| !s.is_empty()),
@@ -1176,6 +1226,60 @@ mod tests {
         let p = ItemProps::from_values(&props);
         assert_eq!(p.title.as_deref(), Some("App"));
         assert!(p.menu.is_none());
+    }
+
+    /// Les outils du système prennent le glyphe de la barre, avec leur état ;
+    /// les autres applications gardent leur image.
+    #[test]
+    fn glyphes_de_la_barre() {
+        for (id, icon, want) in [
+            (
+                "nm-applet",
+                "nm-signal-100",
+                "network-wireless-signal-excellent-symbolic",
+            ),
+            (
+                "nm-applet",
+                "nm-signal-75",
+                "network-wireless-signal-excellent-symbolic",
+            ),
+            (
+                "nm-applet",
+                "nm-signal-50-secure",
+                "network-wireless-signal-good-symbolic",
+            ),
+            (
+                "nm-applet",
+                "nm-signal-25",
+                "network-wireless-signal-ok-symbolic",
+            ),
+            (
+                "nm-applet",
+                "nm-signal-00",
+                "network-wireless-signal-weak-symbolic",
+            ),
+            ("nm-applet", "nm-device-wired", "network-wired-symbolic"),
+            ("nm-applet", "nm-no-connection", "network-offline-symbolic"),
+            ("blueman", "blueman-tray", "bluetooth-symbolic"),
+            (
+                "blueman",
+                "blueman-tray-active",
+                "bluetooth-active-symbolic",
+            ),
+            (
+                "blueman",
+                "blueman-tray-disabled",
+                "bluetooth-disabled-symbolic",
+            ),
+            ("CopyQ_copyq", "", "edit-paste-symbolic"),
+        ] {
+            assert_eq!(bar_glyph(id, icon), Some(want), "{id} {icon}");
+            assert!(crate::ui::icons::get(want).is_some(), "{want} non dessiné");
+        }
+        assert_eq!(bar_glyph("discord", "discord-tray"), None);
+        assert_eq!(bar_glyph("nm-applet", "nm-stage01-connecting01"), None);
+        assert_eq!(bar_glyph("nm-applet", "nm-signal-"), None);
+        assert_eq!(bar_glyph("", ""), None);
     }
 
     #[test]

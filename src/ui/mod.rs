@@ -7044,7 +7044,10 @@ impl App {
                     .retain(|key, _| items.iter().any(|item| &item.key == key));
                 let mut tasks = Vec::new();
                 for t in &items {
-                    if let Some((w, h, data)) = &t.pixmap {
+                    if let Some(glyph) = t.glyph() {
+                        self.tray_imgs.remove(&t.key);
+                        tasks.push(self.want_icon(glyph));
+                    } else if let Some((w, h, data)) = &t.pixmap {
                         use std::hash::{Hash, Hasher};
                         let mut hs = std::collections::hash_map::DefaultHasher::new();
                         data.hash(&mut hs);
