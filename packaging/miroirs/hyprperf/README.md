@@ -14,7 +14,7 @@ also manages **cgroups**, with or without systemd.
   *End* or *Kill*; the session and the desktop are protected
   (`hyprperf --pressure` opens it directly).
 - **Processes**: by application (one entry per window, with its child
-  processes, *Go to window* under Hyprland), as a list or as a tree; end,
+  processes, *Go to window* under Hyprland and Kinesis), as a list or as a tree; end,
   stop, resume, change priority; details (executable, folder, age, open
   files, environment).
 - **Groups**: your cgroups (slices and scopes), their CPU weight and
@@ -38,9 +38,12 @@ also manages **cgroups**, with or without systemd.
 ![Rules: one scope per application, program → group rules, and what the hyprdesk daemon does on its own](screenshots/rules.png)
 
 KPerf is part of **[hyprdesk](https://github.com/jacquesh82/hyprdesk)**, a
-desktop for Hyprland, where `SUPER + ALT + Delete` opens it and its daemon
-adds a foreground boost, runaway warnings, a memory guard for the desktop and
+desktop for [Hyprland](https://hyprland.org) and for
+[Kinesis](https://github.com/lelabnet-creator/mindlog.kinesis), where
+`SUPER + ALT + Delete` opens it and its daemon adds a foreground boost, runaway warnings, a memory guard for the desktop and
 the 24-hour history. It also runs on its own, in any Linux session.
+
+The others of the family: [KFiles](https://github.com/jacquesh82/kfiles) · [KTerm](https://github.com/jacquesh82/kterm) · [KNotes](https://github.com/jacquesh82/knotes) · [KCalc](https://github.com/jacquesh82/kcalc) · [KDisk](https://github.com/jacquesh82/kdisk) · [KStore](https://github.com/jacquesh82/hyprdesk/tree/main/kapps/kstore) · [HyprIndex](https://github.com/jacquesh82/hyprindex).
 
 > **This repository is a mirror.** KPerf is developed in the hyprdesk
 > repository (`kapps/kperf`), which is the source of truth. Every
@@ -50,6 +53,12 @@ the 24-hour history. It also runs on its own, in any Linux session.
 > [hyprdesk](https://github.com/jacquesh82/hyprdesk/issues).
 
 ## Install
+
+Packages for Debian and Ubuntu (`.deb`), Fedora and openSUSE (`.rpm`) and Arch
+Linux (`.pkg.tar.zst`) come with each
+[hyprdesk release](https://github.com/jacquesh82/hyprdesk/releases/latest): take the one named
+`hyprperf`; it does not need the desktop.
+This page follows the latest code, so a release may lack its newest features.
 
 From source, with Rust 1.99 or later:
 

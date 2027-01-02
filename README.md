@@ -73,13 +73,16 @@ installer.
 
 | Application | What it does |
 | --- | --- |
-| **[KFiles](docs/hyprfiles/README.md)** ([repository](https://github.com/jacquesh82/kfiles)) | File manager: tabs, four views with zoom, thumbnails for images and videos, Quick Look, Get Info with access rights, Btrfs compression and backup, encrypted archives, and a hyprdesk, macOS, or Windows 11 behavior in one click |
-| **[KTerm](docs/hyprterm/README.md)** ([repository](https://github.com/jacquesh82/kterm)) | Terminal with kitty's engine: profiles, split tabs where the keyboard follows the mouse, command palette, sandboxed Lua plugins, images, passwords from the keyring |
+| **[KFiles](docs/hyprfiles/README.md)** ([repository](https://github.com/jacquesh82/kfiles)) | File manager: tabs, four views with zoom, thumbnails for images and videos, Quick Look (3D models included), copies you can pause, partitions and formatting, Get Info with access rights, Btrfs compression and backup, encrypted archives, and a hyprdesk, macOS, or Windows 11 behavior in one click |
+| **[KTerm](docs/hyprterm/README.md)** ([repository](https://github.com/jacquesh82/kterm)) | Terminal with kitty's engine: profiles, split tabs where the keyboard follows the mouse, saved layouts, a tint per terminal, command palette, sandboxed Lua plugins, images, passwords from the keyring |
 | **KNotes** ([repository](https://github.com/jacquesh82/knotes)) | Text editor for notes, Markdown and configuration files: tabs and windows, file explorer and search, outline, syntax colors (JSON, YAML, XML, TOML, INI), JSON path and XPath, auto format, column selection, files of any size (gigabytes of logs), LYRA and Lua plugins |
 | **KCalc** ([repository](https://github.com/jacquesh82/kcalc)) | Standard and scientific calculator with graphs of up to six functions, also usable from the terminal (`hyprcalc '2*(3+4)'`) |
-| **KDisk** | Disk usage analyzer: rings or map of any folder, file types, largest files, and the trash in two clicks; the whole tree is kept in memory, so entering a folder is immediate. Also in the terminal (`hyprdisk --print`, `--json`) |
+| **KDisk** ([repository](https://github.com/jacquesh82/kdisk)) | Disk usage analyzer: rings or map of any folder, file types, largest files, the trash in two clicks, partitions and formatting; the whole tree is kept in memory, so entering a folder is immediate. Also in the terminal (`hyprdisk --print`, `--json`) |
 | **KPerf** ([repository](https://github.com/jacquesh82/kperf)) | System monitor that caps, freezes, or stops each application as a group |
-| **KStore** (preview) | Software center: browses and searches the pacman repositories (Arch), with AppStream descriptions and screenshots; installing comes in a later release |
+| **[KStore](kapps/kstore/README.md)** (preview) | Software center: browses and searches the pacman repositories (Arch), with AppStream descriptions and screenshots; installing comes in a later release |
+
+Two more come with the desktop: **[KChat](kapps/kchat/README.md)**, the window of
+LYRA, and **[KGreeter](kapps/kgreeter/README.md)**, the login screen.
 
 | ![KNotes: a Markdown note with its text on the left and its preview on the right, next to the list of notes](packaging/miroirs/hyprnote/screenshots/split.png) | ![KCalc in scientific mode: the keys and the history on the left, three functions drawn in different colors on the right](packaging/miroirs/hyprcalc/screenshots/scientific.png) |
 | --- | --- |

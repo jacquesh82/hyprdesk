@@ -25,8 +25,12 @@ with graphs.
 ![Standard mode](screenshots/standard.png)
 
 KCalc is part of **[hyprdesk](https://github.com/jacquesh82/hyprdesk)**, a
-desktop for Hyprland, and takes its colors when hyprdesk is there. It also runs
-on its own, in any Linux Wayland or X11 session.
+desktop for [Hyprland](https://hyprland.org) and for
+[Kinesis](https://github.com/lelabnet-creator/mindlog.kinesis), and takes its colors
+when that desktop is there. It also runs on its own, in any Linux Wayland or X11
+session.
+
+The others of the family: [KFiles](https://github.com/jacquesh82/kfiles) · [KTerm](https://github.com/jacquesh82/kterm) · [KNotes](https://github.com/jacquesh82/knotes) · [KDisk](https://github.com/jacquesh82/kdisk) · [KPerf](https://github.com/jacquesh82/kperf) · [KStore](https://github.com/jacquesh82/hyprdesk/tree/main/kapps/kstore) · [HyprIndex](https://github.com/jacquesh82/hyprindex).
 
 > **This repository is a mirror.** KCalc is developed in the hyprdesk
 > repository (`kapps/kcalc`), which is the source of truth, and synced here
@@ -35,6 +39,11 @@ on its own, in any Linux Wayland or X11 session.
 > [hyprdesk](https://github.com/jacquesh82/hyprdesk/issues).
 
 ## Install
+
+Packages for Debian and Ubuntu (`.deb`), Fedora and openSUSE (`.rpm`) and Arch
+Linux (`.pkg.tar.zst`) come with each
+[hyprdesk release](https://github.com/jacquesh82/hyprdesk/releases/latest): take the one named
+`hyprcalc`; it does not need the desktop.
 
 From source, with Rust 1.99 or later:
 

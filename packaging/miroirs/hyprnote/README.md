@@ -1,6 +1,7 @@
 # KNotes
 
-A notepad for Linux, in plain text and Markdown, written in Rust with iced.
+A text editor for Linux, for notes, Markdown and configuration files, written in
+Rust with iced.
 Your notes are ordinary `.md` and `.txt` files in an ordinary folder: no
 database, no account, no format of its own.
 
@@ -16,7 +17,8 @@ database, no account, no format of its own.
   a heading to copy its whole section, as Markdown; “Copy all” takes the
   document.
 - **Outline**: the headings of the note in the side pane. Click one to go
-  there; the section you are in stays marked.
+  there; the section you are in stays marked. **Read** opens it by itself, and
+  leaving Read brings back the panel you had.
 - **Find anything**: search every note at once, without caring about case or
   accents (`ete` finds `Été`), or inside the open note.
 - **Nothing lost**: files are replaced atomically. If a note changed on disk
@@ -26,6 +28,13 @@ database, no account, no format of its own.
   the notes folder, nothing is written until you press `Ctrl + S`. JSON, YAML,
   XML, INI and TOML files get syntax colors and a monospace font. Line
   numbers and line wrapping are one click away.
+- **Files of any size**: gigabytes of logs open at once and can be edited, a few
+  megabytes at a time.
+- **Made for JSON and XML**: auto format re-indents a document or the selection
+  without changing its content, and the right-click menu copies the JSON path or
+  the XPath under the cursor.
+- **Column selection**: `Alt` + drag selects a rectangle, then typing, pasting
+  and deleting work on every line.
 - **Ask LYRA**: a side panel to summarize, explain, proofread, translate or
   continue the open document (or its selection), or ask anything about it.
   Changes come back as suggestions, shown line by line: you apply them, one
@@ -40,8 +49,12 @@ database, no account, no format of its own.
 ![Search across notes: each result shows the line that matches](screenshots/search.png)
 
 KNotes is part of **[hyprdesk](https://github.com/jacquesh82/hyprdesk)**, a
-desktop for Hyprland, and takes its colors when hyprdesk is there. It also runs
-on its own, in any Linux Wayland or X11 session.
+desktop for [Hyprland](https://hyprland.org) and for
+[Kinesis](https://github.com/lelabnet-creator/mindlog.kinesis), and takes its colors
+when that desktop is there. It also runs on its own, in any Linux Wayland or X11
+session.
+
+The others of the family: [KFiles](https://github.com/jacquesh82/kfiles) · [KTerm](https://github.com/jacquesh82/kterm) · [KCalc](https://github.com/jacquesh82/kcalc) · [KDisk](https://github.com/jacquesh82/kdisk) · [KPerf](https://github.com/jacquesh82/kperf) · [KStore](https://github.com/jacquesh82/hyprdesk/tree/main/kapps/kstore) · [HyprIndex](https://github.com/jacquesh82/hyprindex).
 
 > **This repository is a mirror.** KNotes is developed in the hyprdesk
 > repository (`kapps/knotes`), which is the source of truth, and synced here
@@ -50,6 +63,12 @@ on its own, in any Linux Wayland or X11 session.
 > [hyprdesk](https://github.com/jacquesh82/hyprdesk/issues).
 
 ## Install
+
+Packages for Debian and Ubuntu (`.deb`), Fedora and openSUSE (`.rpm`) and Arch
+Linux (`.pkg.tar.zst`) come with each
+[hyprdesk release](https://github.com/jacquesh82/hyprdesk/releases/latest): take the one named
+`hyprnote`; it does not need the desktop.
+This page follows the latest code, so a release may lack its newest features.
 
 From source, with Rust 1.99 or later:
 
@@ -108,6 +127,8 @@ editing it twice.
 | `Ctrl + Shift + C` | Copy the whole document |
 | `Ctrl + F` / `Ctrl + Shift + F` | Find in the note / in every note |
 | `Ctrl + Z` / `Ctrl + Shift + Z` | Undo / redo |
+| `Ctrl + Shift + I` | Auto format (JSON, XML) |
+| `Alt` + drag, `Alt + Shift` + arrows | Column selection |
 | `Ctrl + B`, `I`, `E`, `K` | Bold, italic, code, link |
 | `Tab` / `Shift + Tab` | Indent / unindent |
 | `Ctrl + +`, `-`, `0` | Text size |

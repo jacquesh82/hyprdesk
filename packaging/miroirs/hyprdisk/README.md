@@ -18,13 +18,22 @@ space, go into it, and send it to the trash.
   what they really use. Other mounted volumes are left out of a scan.
 - **To the trash, never deleted**: two clicks, and the figures follow. Your home
   folder, mount points and folders you cannot write to have no trash button.
+- **Partitions and formatting**: the disk drawn to scale, to create, resize,
+  rename, format or delete a partition, or erase a whole disk (GPT or MBR), in
+  ext4, Btrfs, XFS, exFAT, FAT32 or NTFS depending on the tools installed. What
+  erases data asks you to type the name of the volume, and the disk of the
+  running system cannot be changed. UDisks2 does the work.
 - **In the terminal too**: `hyprdisk --print ~/Downloads`.
 
 ![The same folder as a map, next to its largest files](screenshots/map.png)
 
 KDisk is part of **[hyprdesk](https://github.com/jacquesh82/hyprdesk)**, a
-desktop for Hyprland, and takes its colors when hyprdesk is there. It also runs
-on its own, in any Linux Wayland or X11 session.
+desktop for [Hyprland](https://hyprland.org) and for
+[Kinesis](https://github.com/lelabnet-creator/mindlog.kinesis), and takes its colors
+when that desktop is there. It also runs on its own, in any Linux Wayland or X11
+session.
+
+The others of the family: [KFiles](https://github.com/jacquesh82/kfiles) · [KTerm](https://github.com/jacquesh82/kterm) · [KNotes](https://github.com/jacquesh82/knotes) · [KCalc](https://github.com/jacquesh82/kcalc) · [KPerf](https://github.com/jacquesh82/kperf) · [KStore](https://github.com/jacquesh82/hyprdesk/tree/main/kapps/kstore) · [HyprIndex](https://github.com/jacquesh82/hyprindex).
 
 > **This repository is a mirror.** KDisk is developed in the hyprdesk
 > repository (`kapps/kdisk`), which is the source of truth, and synced here
@@ -33,6 +42,12 @@ on its own, in any Linux Wayland or X11 session.
 > [hyprdesk](https://github.com/jacquesh82/hyprdesk/issues).
 
 ## Install
+
+Packages for Debian and Ubuntu (`.deb`), Fedora and openSUSE (`.rpm`) and Arch
+Linux (`.pkg.tar.zst`) come with each
+[hyprdesk release](https://github.com/jacquesh82/hyprdesk/releases/latest): take the one named
+`hyprdisk`; it does not need the desktop. It joins the releases after
+0.5.2; until then, build it from source.
 
 From source, with Rust 1.99 or later:
 

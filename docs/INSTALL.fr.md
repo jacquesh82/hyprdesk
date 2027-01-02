@@ -109,13 +109,14 @@ Sur Arch, `makepkg -si` dans [`packaging/hyprfiles/`](../packaging/hyprfiles/) o
 
 ## Miroirs publics
 
-KFiles, KTerm, KPerf, KNotes, KCalc et
+KFiles, KTerm, KPerf, KNotes, KCalc, KDisk et
 HyprIndex (le démon d'index de fichiers, `crates/hyprdesk-index`) ont chacun
-leur dépôt ([kinesis-scout](https://github.com/jacquesh82/kfiles),
-[kinesis-term](https://github.com/jacquesh82/kterm),
-[kinesis-perfmon](https://github.com/jacquesh82/kperf),
-[kinesis-note](https://github.com/jacquesh82/knotes),
-[kinesis-calc](https://github.com/jacquesh82/kcalc),
+leur dépôt ([kfiles](https://github.com/jacquesh82/kfiles),
+[kterm](https://github.com/jacquesh82/kterm),
+[kperf](https://github.com/jacquesh82/kperf),
+[knotes](https://github.com/jacquesh82/knotes),
+[kcalc](https://github.com/jacquesh82/kcalc),
+[kdisk](https://github.com/jacquesh82/kdisk),
 [hyprindex](https://github.com/jacquesh82/hyprindex)), avec leur paquet et
 leur CI. Ce dépôt-ci fait foi : chaque push sur
 `main` qui les touche est synchronisé par `scripts/miroir.sh`

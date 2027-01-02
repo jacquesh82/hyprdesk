@@ -6,14 +6,28 @@ escape codes, the kitty keyboard protocol, wide characters and emoji,
 scrollback reflowed on resize, hyperlinks, shell integration marks. The
 application provides tabs, panes like kitty and a right-click menu.
 
+- **Split tabs**: the keyboard follows the mouse from pane to pane. The menu of a
+  pane's ⠿ handle splits, maximizes, moves, tints or closes it.
+- **Saved layouts**: keep a window's tabs and panes, with their folders, profiles,
+  tints and programs, and open it again from the menu or with `--layout`.
+- **Tints**: eight colors to recognize a server or a project at a glance, for one
+  pane or a whole tab.
+- **Profiles, a command palette, images, sandboxed Lua plugins**, and passwords
+  taken from the session's keyring.
+- **Light on memory**: scrollback is kept compact, and given back to the system
+  when you clear it or close a tab.
+
 ![KTerm: three tabs in the title bar, a shell and vim side by side](screenshots/tabs-and-panes.png)
 
 KTerm is part of **[hyprdesk](https://github.com/jacquesh82/hyprdesk)**, a
-complete desktop environment for Hyprland built on the
+complete desktop environment for [Hyprland](https://hyprland.org) and
+[Kinesis](https://github.com/lelabnet-creator/mindlog.kinesis), built on the
 [freedesktop.org](https://www.freedesktop.org) standards. It also runs on
 its own on any Wayland desktop and on Windows 11 x64. When
 hyprdesk is there, KTerm follows its theme live (16 ANSI colors, accent,
 font) and its `SUPER + Return` shortcut opens it.
+
+The others of the family: [KFiles](https://github.com/jacquesh82/kfiles) · [KNotes](https://github.com/jacquesh82/knotes) · [KCalc](https://github.com/jacquesh82/kcalc) · [KDisk](https://github.com/jacquesh82/kdisk) · [KPerf](https://github.com/jacquesh82/kperf) · [KStore](https://github.com/jacquesh82/hyprdesk/tree/main/kapps/kstore) · [HyprIndex](https://github.com/jacquesh82/hyprindex).
 
 > **This repository is a mirror.** KTerm is developed in the hyprdesk
 > repository (`kapps/kterm`, `crates/hyprterm-*`), which is the
@@ -37,7 +51,10 @@ Download [hyprterm-windows-x64.exe](https://github.com/jacquesh82/kterm/releases
 `pwsh.exe` and `wsl.exe` require PowerShell 7 or WSL respectively. Use the
 `+` button or Ctrl+Shift+T to open a tab. Each launch from a shortcut or
 shell opens its own KTerm instance. Moving tabs and panes between
-windows by dragging is available on Hyprland.
+windows by dragging is available on Hyprland and Kinesis.
+
+The Windows program is the one of release 0.2.0: what was added since is on
+Linux only for now.
 
 ## Linux integration
 
@@ -64,6 +81,15 @@ curl -fsSL https://raw.githubusercontent.com/jacquesh82/kterm/main/install.sh | 
 It installs the latest release under `~/.local` (or builds from source when
 there is none for your machine). Add `-s -- --default` after `bash` to make
 KTerm your default terminal; `-s -- --uninstall` removes it again.
+
+That release is 0.2.0, older than what this page describes: to get all of it, add
+`-s -- --from-source`.
+
+Packages for Debian and Ubuntu (`.deb`), Fedora and openSUSE (`.rpm`) and Arch
+Linux (`.pkg.tar.zst`) come with each
+[hyprdesk release](https://github.com/jacquesh82/hyprdesk/releases/latest): take the one named
+`hyprterm`; it does not need the desktop.
+This page follows the latest code, so a release may lack its newest features.
 
 From a release by hand: download `hyprterm-<version>-x86_64-linux.tar.gz` and copy
 its `usr/` tree under `/usr` or `~/.local`.
@@ -92,17 +118,19 @@ hyprterm                  a window with your shell
 hyprterm -d ~/project     in this folder
 hyprterm -e htop          this program instead of the shell (--hold keeps the window)
 hyprterm --tab            a tab in the last window
+hyprterm --layout work    a layout you saved
 ```
 
 ![Right-click menu: copy, paste, split, close, new tab or window](screenshots/context-menu.png)
 
 Tabs and panes move with the mouse. Drag a tab along the bar to reorder it,
-out of the bar to open it in a new window, or onto another KTerm window:
-near a pane's edge it splits that pane on that side, in the middle or in the
-bar it becomes a tab, and the target shows where it will go. Each pane of a
+out of the bar to open it in a new window, or onto a terminal, in its own window
+or another one: near a pane's edge it splits that pane on that side, and the
+target shows where it will go. In the middle of another window, or in its bar, it
+becomes a tab there. Each pane of a
 split tab has a ⠿ grip in its top-right corner that moves that pane alone,
-within its window or to another one. Programs keep running. On Hyprland the
-target window is found through its IPC; elsewhere a dragged tab is detached.
+within its window or to another one. Programs keep running. On Hyprland
+and Kinesis the target window is found through their IPC; elsewhere a dragged tab is detached.
 
 Shortcuts are kitty's and gnome-terminal's; see
 [docs/hyprterm/README.md](docs/hyprterm/README.md) (in French).

@@ -22,8 +22,11 @@ file?" from the first letter, across your home and your mounted drives
 - **One daemon per session**, on a private unix socket (JSON lines).
 
 HyprIndex is part of **[hyprdesk](https://github.com/jacquesh82/hyprdesk)**, a
-desktop for Hyprland, where it serves the launcher's `:f` search, KFiles
-and the file chooser. It also runs on its own, in any Linux session.
+desktop for [Hyprland](https://hyprland.org) and for
+[Kinesis](https://github.com/lelabnet-creator/mindlog.kinesis), where it serves the
+launcher's `:f` search, KFiles and the file chooser. It also runs on its own, in any Linux session.
+
+The others of the family: [KFiles](https://github.com/jacquesh82/kfiles) · [KTerm](https://github.com/jacquesh82/kterm) · [KNotes](https://github.com/jacquesh82/knotes) · [KCalc](https://github.com/jacquesh82/kcalc) · [KDisk](https://github.com/jacquesh82/kdisk) · [KPerf](https://github.com/jacquesh82/kperf) · [KStore](https://github.com/jacquesh82/hyprdesk/tree/main/kapps/kstore).
 
 > **This repository is a mirror.** HyprIndex is developed in the hyprdesk
 > repository (`crates/hyprdesk-index`), which is the source of truth. Every
@@ -59,9 +62,6 @@ With systemd, the user unit of this repository also restarts it if it stops:
 install -Dm644 hyprindex.service ~/.config/systemd/user/hyprindex.service
 systemctl --user daemon-reload && systemctl --user enable --now hyprindex
 ```
-
-From a release: download `hyprindex-<version>-x86_64-linux.tar.gz` and copy
-its `usr/` tree under `/usr` or `~/.local`.
 
 With hyprdesk, there is nothing to do: hyprdesk installs `hyprdesk-index`
 and starts it with your `index.*` settings.
