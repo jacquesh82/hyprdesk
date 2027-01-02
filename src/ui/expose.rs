@@ -167,6 +167,7 @@ impl App {
             // Une seule surface à clavier exclusif à la fois.
             self.close_switcher(),
             self.close_force_quit(),
+            self.close_islands(),
             self.close_quicklook(),
             self.destroy_overview(),
             Task::done(Msg::NewLayerShell {

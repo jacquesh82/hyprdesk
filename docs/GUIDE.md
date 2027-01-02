@@ -913,6 +913,9 @@ on the screen you are on:
 | `SUPER + ALT + Space` (with `SHIFT`: previous) | Next layout |
 | `SUPER + ALT + U` (with `SHIFT`: previous) | Next universe |
 | `SUPER + ALT + A` | See every workspace of the screen |
+| `SUPER` + wheel | Zoom in and out around the pointer |
+| `SUPER + ALT` + wheel | Next, previous workspace (if yours are on `SUPER`) |
+| `SUPER + I` | Name and color a group of windows |
 
 At startup, hyprdesk moves the `hl.bind` lines of `hyprland.lua` into
 `binds.lua`, next to it, which `hyprland.lua` loads with
@@ -965,13 +968,22 @@ and disabled bindings are kept. A hand-written file is copied
   infinite plane has no workspaces: every window floats on a single plane, the
   view moves over it like a camera, and the numbers are places to come back to.
   On a touchpad, three fingers move the view anywhere, and pinching with three
-  (two outside a window) zooms the plane; a gesture set in Settings comes first. Set them
+  (two outside a window) zooms the plane; a gesture set in Settings comes first.
+  With the mouse, `SUPER` + wheel zooms around the pointer, and `SUPER` + drag on
+  an empty spot moves the view. Set them
   from the bar's **desktop** menu (the universe first, then the layout, except on
   the infinite plane, which follows none), in **Settings → Layouts**, or with
   `hyprdesk layout next`, `hyprdesk universe globe`, and `hyprdesk workspaces 6`.
   See [the shortcuts](#screen-shortcuts). When you change workspace, their map
   shows for a moment in the middle of the screen: a frame travels from the one
   you leave to the one you reach.
+- **Window islands** (on Kinesis). On the infinite plane, or with the free layout,
+  windows that belong together form an island, with a name and a color: its frame
+  and its name show up close and from afar. `SUPER + I` opens its card: it groups
+  the active window and the ones snapped to it (or all those in view), renames,
+  changes the color, ungroups, and lists the islands of the screen to go to one or
+  join it. With the mouse, dragging the name moves the whole island, a click goes
+  there, a right click opens the card.
 - **Layouts and zones.** Pick a layout per workspace, or per screen on Kinesis
   (Dwindle, Master, Scrolling, or Monocle). **Settings → Screens → Zones** splits one screen
   into 1×2, 1×3, 2×2, or 3×3 zones. Each window stays in its zone, and

@@ -46,6 +46,7 @@ pub(crate) mod filechooser;
 mod focus;
 mod force_quit;
 pub mod install_wizard;
+mod islands;
 mod key_conflict;
 mod occupation_graphe;
 mod osd;
@@ -357,6 +358,8 @@ pub enum Msg {
     Switcher(switcher::SwMsg),
     /// Boîte « Forcer à quitter » (HIG ENT-10).
     ForceQuit(force_quit::FqMsg),
+    /// Carte des îlots (MLG-894).
+    Islands(islands::IslMsg),
     /// Coup d'œil sur un fichier (MLG-362).
     QuickLook(quicklook::QlMsg),
     /// Répétition d'Entrée maintenue : sans effet dans la boîte « Forcer à
@@ -684,6 +687,8 @@ pub struct App {
     switcher: Option<switcher::Switcher>,
     /// Boîte « Forcer à quitter » ouverte (HIG ENT-10).
     force_quit: Option<force_quit::ForceQuit>,
+    /// Carte des îlots (`hyprdesk islands`, MLG-894), si ouverte.
+    islands: Option<islands::Islands>,
     /// Coup d'œil ouvert (MLG-362).
     quicklook: Option<quicklook::QuickLook>,
     /// Écran « Espaces de travail » ouvert (organisation des fenêtres).
@@ -1351,6 +1356,7 @@ impl App {
             icon_menu: None,
             switcher: None,
             force_quit: None,
+            islands: None,
             quicklook: None,
             overview: None,
             expose: None,
@@ -2476,6 +2482,7 @@ impl App {
             || self.search.is_some()
             || self.switcher.is_some()
             || self.force_quit.is_some()
+            || self.islands.is_some()
             || self.quicklook.is_some()
             || self.overview.is_some()
             || self.expose.is_some()
@@ -5378,6 +5385,7 @@ impl App {
                 control::Command::Snap(key) => self.snap_window(key),
                 // Boîte « Forcer à quitter » (HIG ENT-10) : ouvre, ou referme.
                 control::Command::ForceQuit => self.force_quit_toggle(),
+                control::Command::Islands => self.islands_toggle(),
                 // Coup d'œil (MLG-362) : le premier chemin, les autres en voisins.
                 // Comme « Forcer à quitter », la même commande referme la carte
                 // (fermeture sans clavier, utile aux scripts et aux essais).
@@ -5558,6 +5566,7 @@ impl App {
                 }
             }
             Msg::Hypr(hypr::Update::TitleDrag(d)) => self.title_drag(d),
+            Msg::Hypr(hypr::Update::Island(name)) => Self::islands_open(Some(name)),
             Msg::Hypr(hypr::Update::Urgent(addr)) => {
                 // La relecture des fenêtres suit dans le flux : la barre saura
                 // où placer son losange.
@@ -5644,7 +5653,7 @@ impl App {
             },
             Msg::Atlas => Task::perform(
                 async {
-                    let open = || hyprpanel_core::ipc::dispatch("kinesis.dsp.atlas()");
+                    let open = || crate::hypr::dispatch_kinesis("kinesis.dsp.atlas()");
                     let _ = tokio::task::spawn_blocking(open).await;
                 },
                 |_| Msg::Noop,
@@ -6330,6 +6339,7 @@ impl App {
             Msg::GridMenu(id) => self.open_grid_menu(id),
             Msg::Switcher(m) => self.switcher_update(m),
             Msg::ForceQuit(m) => self.force_quit_update(m),
+            Msg::Islands(m) => self.islands_update(m),
             Msg::QuickLook(m) => self.quicklook_update(m),
             Msg::EnterRepeat(id) => {
                 if self.force_quit.as_ref().is_some_and(|f| f.win == id)
@@ -7135,6 +7145,10 @@ impl App {
                     self.force_quit = None;
                     return Task::none();
                 }
+                if self.islands.as_ref().is_some_and(|i| i.win == id) {
+                    self.islands = None;
+                    return Task::none();
+                }
                 // Fenêtre du Coup d'œil fermée par Hyprland (MLG-435) : comme
                 // Échap (clavier rendu au dialogue, bureau levé resynchronisé).
                 if self.quicklook.as_ref().is_some_and(|q| q.win == id) {
@@ -7288,6 +7302,15 @@ impl App {
                         }
                         keyboard::Key::Named(Named::ArrowUp) => {
                             self.force_quit_update(force_quit::FqMsg::Move(false))
+                        }
+                        _ => Task::none(),
+                    };
+                }
+                // Carte des îlots : Échap referme, le reste va au nom.
+                if self.islands.as_ref().is_some_and(|i| i.win == id) {
+                    return match key {
+                        keyboard::Key::Named(keyboard::key::Named::Escape) => {
+                            self.islands_update(islands::IslMsg::Cancel)
                         }
                         _ => Task::none(),
                     };
@@ -7701,6 +7724,12 @@ impl App {
             iced::window::resize_events().map(|(id, s)| Msg::Resized(id, s)),
             iced::window::close_events().map(Msg::Closed),
         ];
+        // La carte des îlots prend le curseur dès qu'elle paraît.
+        if self.islands.is_some() {
+            subs.push(
+                iced::window::open_events().map(|id| Msg::Islands(islands::IslMsg::Shown(id))),
+            );
+        }
         // Mise à jour de hyprdesk depuis son dépôt cloné (MLG-506) : relancée
         // quand le réglage change.
         if self.cfg.general.self_update != crate::self_update::Mode::Off {
@@ -8072,6 +8101,9 @@ impl App {
         }
         if self.force_quit.as_ref().is_some_and(|f| f.win == id) {
             return self.view_force_quit();
+        }
+        if self.islands.as_ref().is_some_and(|i| i.win == id) {
+            return self.view_islands();
         }
         if self.quicklook.as_ref().is_some_and(|q| q.win == id) {
             return self.view_quicklook();

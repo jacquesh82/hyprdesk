@@ -62,6 +62,8 @@ pub enum Command {
     /// Ouvre la boîte « Forcer à quitter », ou la referme (raccourci
     /// `keys.force_quit`, HIG ENT-10).
     ForceQuit,
+    /// Carte des îlots de fenêtres : ouvre, ou referme (Kinesis, MLG-894).
+    Islands,
     /// Coup d'œil (MLG-362) : aperçu du premier chemin, les suivants en
     /// voisins (chemins absolus).
     QuickLook(Vec<String>),
@@ -219,6 +221,7 @@ impl Command {
                 Command::Focus(m[6..].trim().to_string())
             }
             "force-quit" => Command::ForceQuit,
+            "islands" => Command::Islands,
             // Les chemins voyagent en tableau JSON : une requête tient sur une ligne.
             m if m.starts_with("quicklook ") => {
                 let paths: Vec<String> = serde_json::from_str(&m[10..]).ok()?;
@@ -319,6 +322,7 @@ impl Command {
             Command::ToggleSettings => "toggle-settings",
             Command::Focus(_) => "focus",
             Command::ForceQuit => "force-quit",
+            Command::Islands => "islands",
             Command::QuickLook(_) => "quicklook",
             Command::KeyboardAccess => "keyboard-access",
             Command::Menu(_) => "menu",
@@ -665,6 +669,7 @@ mod tests {
             Command::ToggleSettings,
             Command::Focus("dock".into()),
             Command::ForceQuit,
+            Command::Islands,
             Command::KeyboardAccess,
             Command::LauncherOnly,
             Command::ToggleLauncher,

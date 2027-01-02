@@ -95,6 +95,7 @@ impl App {
             Surface::Fenêtre(settings) => Task::batch([
                 self.close_switcher(),
                 self.close_force_quit(),
+                self.close_islands(),
                 Task::done(Msg::NewBaseWindow { settings, id: win }),
                 self.sync_modes(),
                 load,
@@ -102,6 +103,7 @@ impl App {
             Surface::Calque(settings) => Task::batch([
                 self.close_switcher(),
                 self.close_force_quit(),
+                self.close_islands(),
                 Task::done(Msg::NewLayerShell { settings, id: win }),
                 load,
             ]),

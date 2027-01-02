@@ -45,7 +45,7 @@ struct Preview {
     dialogue: super::filechooser::Dialogue,
 }
 
-const SCENES: [&str; 285] = [
+const SCENES: [&str; 287] = [
     "desktop",
     "typography",
     "icons",
@@ -297,6 +297,9 @@ const SCENES: [&str; 285] = [
     // Boîte « Forcer à quitter » et sa confirmation (HIG ENT-10).
     "forcer-quitter",
     "forcer-quitter-confirmation",
+    // Carte des îlots (MLG-894) : un nouveau, puis un connu avec un refus.
+    "ilots",
+    "ilots-connu",
     // Échelle des curseurs des Réglages (HIG SEL-09) : Thème → Composants,
     // bornes sous chaque curseur, graduations sous ceux de dix pas au plus.
     "reglages-echelle",
@@ -2034,6 +2037,8 @@ impl Preview {
         } else {
             None
         };
+        self.app.islands = matches!(scene, "ilots" | "ilots-connu")
+            .then(|| super::islands::Islands::demo(scene == "ilots-connu"));
         // Coup d'œil (MLG-362) : l'aperçu est lu aussitôt (les scènes
         // n'exécutent pas les tâches), sur le dossier de démonstration.
         self.app.quicklook = {
@@ -6517,6 +6522,14 @@ impl Preview {
         if self.app.force_quit.is_some() {
             layers.push(
                 container(self.app.view_force_quit())
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .into(),
+            );
+        }
+        if self.app.islands.is_some() {
+            layers.push(
+                container(self.app.view_islands())
                     .width(Length::Fill)
                     .height(Length::Fill)
                     .into(),

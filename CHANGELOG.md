@@ -35,8 +35,21 @@ and this project adheres to
 - **A map of the free plane** — on Kinesis, `ALT + N` shows it in a corner; a
   click leads the view there. It stays off until you ask (MLG-882).
 
+- **Islands have a name, a color and a card** — on Kinesis, `SUPER + I` opens a
+  card that groups the active window with those stuck to it, or all the windows
+  in view, under a name and one of eight colors; it also renames, changes the
+  color, ungroups, and lists the islands of the screen to go to one or join it.
+  The frame and the name of an island stay visible, close up and from afar:
+  drag the name to move the whole island, click it to go there, right-click it
+  to open the card (MLG-892, MLG-894).
+- **`SUPER` + wheel zooms the plane** — on Kinesis, around the pointer, without
+  opening the overview first (MLG-893).
+
 ### Changed
 
+- **The wheel changes workspace on `SUPER + ALT`** — on Kinesis, when your
+  workspaces are on `SUPER`, whose wheel now zooms. Nothing changes on Hyprland,
+  nor if your workspaces are on another key (MLG-893).
 - **KNotes opens the outline when you read** — the **Read** view shows the note's
   outline in the side panel. Leaving it brings back the panel as it was, unless
   you changed it meanwhile.
@@ -92,6 +105,11 @@ and this project adheres to
 
 ### Fixed
 
+- **The free layout stays on its screen in a row, a grid or a globe** — on
+  Kinesis, windows piled up below the screen and changing workspace led the view
+  away from where you were. Only the infinite plane has no edges now (MLG-891).
+- **The bar's menu shows all the workspaces again** — on Kinesis, its entry for
+  seeing them from afar did nothing.
 - **Monocle can be the default layout on Kinesis** — chosen in Settings →
   Layouts, it was never passed on to Kinesis, which kept the previous one
   (MLG-886).
