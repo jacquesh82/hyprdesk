@@ -195,6 +195,18 @@ pub const CATALOGUE: &[Essential] = &[
         true,
     ),
     e(
+        "space-zoom",
+        Group::Workspaces,
+        "Molette : zoomer le plan autour de la souris",
+        true,
+    ),
+    e(
+        "islands",
+        Group::Windows,
+        "Nommer et colorer un groupe de fenêtres (îlot)",
+        false,
+    ),
+    e(
         "space-layout",
         Group::Screens,
         "Disposition suivante / précédente de l'écran",
@@ -248,6 +260,8 @@ const DETAILS: &[&str] = &[
     "redimensionner",
     "suivant",
     "précédent",
+    "approcher",
+    "reculer",
     "zone",
     "écran",
     "fenêtre",
@@ -689,6 +703,13 @@ impl Ctx {
                 &["focus({workspace=\"previous"],
             )],
             "ws-wheel" => {
+                // Sur Kinesis, SUPER + molette zoome le plan (`space-zoom`) :
+                // les workspaces passent alors avec le reste de l'espace.
+                let ws = if self.univers && ws == "SUPER" {
+                    "SUPER + ALT"
+                } else {
+                    ws.as_str()
+                };
                 let mut v = vec![
                     want(
                         "suivant",
@@ -708,7 +729,8 @@ impl Ctx {
                 }
                 v
             }
-            "space-go" | "space-carry" | "space-atlas" | "space-layout" | "space-universe" => {
+            "space-go" | "space-carry" | "space-atlas" | "space-zoom" | "space-layout"
+            | "space-universe" | "islands" => {
                 if self.univers {
                     space_wants(id)
                 } else {
@@ -824,6 +846,30 @@ fn space_wants(id: &str) -> Vec<Want> {
     match id {
         "space-layout" => steps("Space", "layout"),
         "space-universe" => steps("U", "universe"),
+        // Un cran : un cinquième de plus, ou l'inverse, pour que l'aller et le
+        // retour reviennent au même point.
+        "space-zoom" => [
+            ("approcher", "mouse_down", "1.2"),
+            ("reculer", "mouse_up", "1 / 1.2"),
+        ]
+        .map(|(detail, key, by)| {
+            let mut w = want(
+                detail,
+                format!("SUPER + {key}"),
+                &format!("kinesis.dsp.scale({{ by = {by} }})"),
+                &[],
+            );
+            w.key_like = Some("mouse_");
+            w.calls = vec![format!("scale(&by={}", by.replace(' ', ""))];
+            w
+        })
+        .into(),
+        "islands" => vec![want(
+            "",
+            "SUPER + I".into(),
+            "hl.dsp.exec_cmd(\"hyprdesk islands\")",
+            &["exec_cmd(&hyprdesk&islands"],
+        )],
         "space-atlas" => vec![want(
             "",
             "SUPER + ALT + A".into(),
@@ -874,6 +920,8 @@ fn slot_of(id: &str, w: &Want) -> String {
         "bas" => "down",
         "suivant" => "next",
         "précédent" => "prev",
+        "approcher" => "in",
+        "reculer" => "out",
         "déplacer" => "drag",
         "redimensionner" => "resize",
         other => other,
@@ -1586,6 +1634,30 @@ mod tests {
 
     /// La config de Jacques : AZERTY, workspaces 1 à 7, molette du layout
     /// scrolling en dwindle, envoi vers un écran sur SHIFT + 1.
+    #[test]
+    fn la_molette_se_partage() {
+        // Kinesis : SUPER + molette zoome, les workspaces passent sur
+        // SUPER + ALT. Hyprland, qui n'a pas de plan : rien ne bouge.
+        let combos = |c: &Ctx, id: &str| -> Vec<String> {
+            c.wants(id).into_iter().map(|w| w.combo).collect()
+        };
+        let [mut c, _] = Ctx::bare();
+        assert_eq!(
+            combos(&c, "space-zoom"),
+            ["SUPER + mouse_down", "SUPER + mouse_up"]
+        );
+        assert_eq!(
+            combos(&c, "ws-wheel"),
+            ["SUPER + ALT + mouse_down", "SUPER + ALT + mouse_up"]
+        );
+        c.univers = false;
+        assert!(combos(&c, "space-zoom").is_empty());
+        assert_eq!(
+            combos(&c, "ws-wheel"),
+            ["SUPER + mouse_down", "SUPER + mouse_up"]
+        );
+    }
+
     #[test]
     fn essentiels_face_a_hyprland_lua() {
         let lua = r#"

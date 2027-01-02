@@ -213,6 +213,12 @@ pub fn set_layout(name: &str) -> Result<(), ipc::IpcError> {
     Ok(())
 }
 
+/// Une commande propre à Kinesis (`kinesis.dsp.…`). `ipc::dispatch` ne connaît
+/// que `hl.` : il prendrait celle-ci pour un nom de raccourci global.
+pub fn dispatch_kinesis(order: &str) -> Result<String, ipc::IpcError> {
+    ipc::request(&format!("/dispatch {order}"))
+}
+
 pub fn focus_monitor(name: &str) {
     let _ = ipc::dispatch(&format!(
         "hl.dsp.focus({{ monitor = \"{}\" }})",
@@ -419,6 +425,9 @@ pub enum Update {
     Monitors(Vec<Monitor>),
     /// Fenêtres, et leurs géométries (minimaps) tirées de la même lecture.
     Clients(Vec<Client>, Vec<WindowGeo>),
+    /// Kinesis demande à nommer cet îlot : clic droit sur son étiquette
+    /// (`island>>edit,nom`).
+    Island(String),
     Workspaces(Vec<Workspace>),
     ActiveWindow(Option<(String, String)>),
     /// Une fenêtre est marquée urgente (`urgent>>adresse`) : la barre place
@@ -556,6 +565,8 @@ pub struct Pending {
     /// Partages d'écran commencés (`true`) ou arrêtés (`screencast>>`, v1
     /// seule : la v2 du même changement ne compte pas deux fois).
     pub screencasts: Vec<bool>,
+    /// Dernier îlot à nommer (`island>>edit,nom`, Kinesis).
+    pub island: Option<String>,
 }
 
 impl Pending {
@@ -598,6 +609,9 @@ impl Pending {
             self.urgent
                 .push(format!("0x{}", a.strip_prefix("0x").unwrap_or(a)));
             self.clients = true;
+        }
+        if let Some(name) = line.strip_prefix("island>>edit,") {
+            self.island = Some(name.to_string());
         }
         if let Some(Partage::V1 { actif, .. }) = parse_screencast(line) {
             self.screencasts.push(actif);
@@ -785,6 +799,9 @@ pub fn stream() -> impl Stream<Item = Update> {
                             }
                             for d in p.drags {
                                 let _ = out.send(Update::TitleDrag(d)).await;
+                            }
+                            if let Some(name) = p.island {
+                                let _ = out.send(Update::Island(name)).await;
                             }
                             if p.clients {
                                 let (clients, geos) = clients_and_geos_async().await;
@@ -2974,6 +2991,13 @@ mod tests {
         );
         let mut q = Pending::default();
         q.note("fullscreen>>1");
+        // L'îlot à nommer (Kinesis), une virgule dans son nom comprise ; les
+        // autres événements d'îlot ne demandent rien.
+        let mut i = Pending::default();
+        i.note("island>>join,veille");
+        assert!(i.is_empty());
+        i.note("island>>edit,veille, lecture");
+        assert_eq!(i.island.as_deref(), Some("veille, lecture"));
         assert!(q.workspaces && !q.monitors);
         let mut r = Pending::default();
         r.note("windowtitlev2>>abc,titre");

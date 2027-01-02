@@ -74,6 +74,7 @@ impl App {
             // La boîte « Forcer à quitter » se referme (HIG ENT-10) : deux
             // cartes à clavier exclusif ne se superposent pas.
             self.close_force_quit(),
+            self.close_islands(),
             Task::done(Msg::NewLayerShell {
                 settings: NewLayerShellSettings {
                     size: Some(((WIDTH + 2.0 * SHADOW) as u32, h as u32)),

@@ -197,6 +197,7 @@ fn cartes(r: &Report, k: &Keys) -> Vec<Carte> {
 }
 
 fn carte_zoom(r: &Report) -> Option<Carte> {
+    let molette = essentiel(r, "space-zoom", &[]);
     let vers = |z: Zoom| du_compositeur(r, move |c, t| zoom(c, t) == Some(z));
     let appel = |nom: &'static str| {
         ensemble(du_compositeur(r, move |c, _| {
@@ -222,6 +223,7 @@ fn carte_zoom(r: &Report) -> Option<Carte> {
             "S'approcher",
             ensemble(lisible(vers(Zoom::Approcher), "2e touche après le 0")),
         ),
+        ("À la molette", ensemble(molette)),
         ("Revenir à 100 %", ensemble(vers(Zoom::Cent))),
         ("Voir tous les écrans", appel("atlas")),
         ("Déplacer la vue", appel("pan")),

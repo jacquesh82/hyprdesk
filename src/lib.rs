@@ -213,6 +213,8 @@ Commandes :
                     settings (Réglages) ; rien ne se referme, le mode ne change pas
   force-quit        ouvre la boîte « Forcer à quitter » (raccourci keys.force_quit), ou la
                     referme : une ligne par application, confirmation en deux temps
+  islands           ouvre la carte des îlots : nommer et colorer un groupe de fenêtres du plan
+                    libre, aller à un autre ou y entrer ; ou la referme (Kinesis)
   keyboard-access   bascule l'accès clavier complet : Tab atteint chaque commande des Réglages
                     (raccourci keys.keyboard_access)
   a11y dump         imprime l'arbre d'accessibilité des surfaces, tel qu'un lecteur d'écran le lit

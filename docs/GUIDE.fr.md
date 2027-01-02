@@ -953,6 +953,9 @@ combinaison ; **Par défaut** rend sa valeur d'origine.
 | `SUPER + ALT + Espace` (avec `MAJ` : précédente) | Disposition suivante |
 | `SUPER + ALT + U` (avec `MAJ` : précédent) | Univers suivant |
 | `SUPER + ALT + A` | Voir tous les workspaces de l'écran |
+| `SUPER` + molette | Approcher, reculer autour de la souris |
+| `SUPER + ALT` + molette | Workspace suivant, précédent (si vos workspaces sont sur `SUPER`) |
+| `SUPER + I` | Nommer et colorer un groupe de fenêtres |
 
 Au démarrage, hyprdesk range les lignes `hl.bind` de `hyprland.lua` dans
 `binds.lua`, à côté, que `hyprland.lua` charge par `require("binds")`. Les
@@ -1002,13 +1005,21 @@ application : `hyprdesk binds generate --write`.
   fenêtres flottent sur un seul plan, la vue s'y déplace comme une caméra, et
   les numéros sont des lieux où revenir. Au pavé tactile, trois doigts mènent la
   vue partout, et pincer à trois doigts (à deux hors d'une fenêtre) zoome le
-  plan ; un geste des Réglages passe avant. Tout se règle dans le menu **bureau**
+  plan ; un geste des Réglages passe avant. À la souris, `SUPER` + molette zoome
+  autour du pointeur et `SUPER` + glisser sur le vide déplace la vue. Tout se règle dans le menu **bureau**
   de la barre (l'univers d'abord, puis la disposition, sauf sur le plan infini
   qui n'en suit aucune), dans
   **Réglages → Layouts**, ou par `hyprdesk layout next`, `hyprdesk universe globe`
   et `hyprdesk workspaces 6`. Voir [les raccourcis](#raccourcis-de-lécran).
   Quand vous changez de workspace, leur carte paraît un instant au centre de
   l'écran : un cadre y va de celui que vous quittez à celui où vous arrivez.
+- **Îlots de fenêtres** (sur Kinesis). Sur le plan infini, ou en disposition
+  libre, des fenêtres qui vont ensemble forment un îlot, avec un nom et une
+  couleur : son cadre et son nom se voient de près comme de loin. `SUPER + I`
+  ouvre sa carte : elle réunit la fenêtre active et celles qui lui sont collées
+  (ou toutes celles en vue), renomme, change la couleur, défait, et liste les
+  îlots de l'écran pour y aller ou y entrer. À la souris, glisser le nom déplace
+  tout l'îlot, un clic y mène, un clic droit ouvre la carte.
 - **Layouts et zones.** Choisissez un layout par workspace, ou par écran sur
   Kinesis (Dwindle, Master, Scrolling ou Monocle). **Réglages → Écrans → Zones** découpe un écran en
   1×2, 1×3, 2×2 ou 3×3. Chaque fenêtre reste dans sa zone, et maximiser ne
