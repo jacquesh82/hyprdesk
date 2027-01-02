@@ -143,7 +143,8 @@ fn valeur(nom: &str, passage: Passage, v: &Value) -> Option<Value> {
     let entier = |v: &Value| v.as_f64().map(|n| n.round() as i64);
     match passage {
         Passage::Tel if nom == "windows.layout" => {
-            matches!(v.as_str()?, "dwindle" | "master" | "scrolling" | "free").then(|| v.clone())
+            let connus = crate::compositeur::Compositeur::Kinesis.rangements();
+            connus.contains(&v.as_str()?).then(|| v.clone())
         }
         Passage::Tel => Some(v.clone()),
         Passage::Logique => Some(match v.as_f64() {
@@ -862,6 +863,11 @@ mod tests {
                 "general.layout",
                 "\"master\"",
                 voulu("windows.layout", json!("master")),
+            ),
+            (
+                "general.layout",
+                "\"monocle\"",
+                voulu("windows.layout", json!("monocle")),
             ),
             ("general.layout", "\"lua:hyprdesk-x\"", None),
             ("group.groupbar.text_color_inactive", "-1", None),

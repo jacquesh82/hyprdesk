@@ -26,7 +26,8 @@ DISTRIBUTIONS=("$@")
 HYPRDESK_ROOT="$PWD"
 # shellcheck source=deps.sh disable=SC1091
 source scripts/deps.sh
-BUREAU="${HYPRDESK_BINARIES[*]} hyprdesk-helper $HYPRDESK_REGLAGES"
+# hyprdesk-greeter : le nom de kgreeter jusqu'à la 0.5.2, un lien depuis.
+BUREAU="${HYPRDESK_BINARIES[*]} hyprdesk-greeter hyprdesk-helper $HYPRDESK_REGLAGES"
 
 # Dans le conteneur : <gestionnaire> <programmes attendus> <fichiers…>, et APPS,
 # les commandes et les programmes de packaging/applications.tsv.
@@ -54,7 +55,7 @@ retirer() {
 # Les programmes de hyprdesk présents (hyprland, hyprctl… ne sont pas à lui).
 presents() {
     local b n
-    for b in /usr/bin/hyprdesk /usr/bin/hyprdesk-* $(printf '/usr/bin/%s ' $APPS) /usr/bin/kinesis_desktop; do
+    for b in /usr/bin/hyprdesk /usr/bin/hyprdesk-* /usr/bin/kgreeter $(printf '/usr/bin/%s ' $APPS) /usr/bin/kinesis_desktop; do
         [ -e "$b" ] && { n="${b##*/}"; printf '%s\n' "$n"; }
     done | sort
 }
@@ -70,7 +71,7 @@ done
 for b in $attendus; do
     case "$b" in
         # Les compagnons du bureau n'ont pas tous --version.
-        hyprdesk-lock|kgreeter|hyprdesk-polkit|hyprdesk-portal|hyprdesk-theme-engine|hyprdesk-index|hyprdesk-screensaver) continue ;;
+        hyprdesk-lock|kgreeter|hyprdesk-greeter|hyprdesk-polkit|hyprdesk-portal|hyprdesk-theme-engine|hyprdesk-index|hyprdesk-screensaver) continue ;;
     esac
     v="$("$b" --version 2>&1 </dev/null | head -1)"
     case "$v" in *[0-9].[0-9]*) ;; *) ko "$b --version : $v" ;; esac
